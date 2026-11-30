@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { TMouseWheelBehavior, TWheelInputDevice } from "@gravity-ui/graph";
+import type { TMouseWheelBehavior } from "@gravity-ui/graph";
 import {
   ECanDrag,
   Graph,
@@ -35,13 +35,9 @@ const GRAPH_SETTINGS: NonNullable<HookGraphParams["settings"]> = {
 
 type WheelIntentProbeStoryProps = {
   mouseWheelBehavior: TMouseWheelBehavior;
-  wheelInputDevice: TWheelInputDevice;
 };
 
-function WheelIntentProbeStory({
-  mouseWheelBehavior,
-  wheelInputDevice,
-}: WheelIntentProbeStoryProps): React.ReactElement {
+function WheelIntentProbeStory({ mouseWheelBehavior }: WheelIntentProbeStoryProps): React.ReactElement {
   const [entries, setEntries] = useState<TWheelProbeLogEntry[]>([]);
   const [paused, setPaused] = useState(false);
   const nextIdRef = useRef(1);
@@ -52,27 +48,19 @@ function WheelIntentProbeStory({
     pausedRef.current = paused;
   }, [paused]);
 
-  const baseResolveWheelIntent = useMemo(() => createWheelIntentResolver(), []);
+  const baseResolveWheelIntent = useMemo(() => createWheelIntentResolver({ mouseWheelBehavior }), [mouseWheelBehavior]);
 
   const graphParams = useMemo<HookGraphParams>(
     () => ({
-      viewConfiguration: {
-        constants: {
-          camera: {
-            MOUSE_WHEEL_BEHAVIOR: mouseWheelBehavior,
-            WHEEL_INPUT_DEVICE: wheelInputDevice,
-          },
-        },
-      },
       settings: {
         ...GRAPH_SETTINGS,
-        resolveWheelIntent: (event: WheelEvent, options) => {
+        resolveWheelIntent: (event: WheelEvent) => {
           pendingRawRef.current = snapshotRawWheelEvent(event);
-          return baseResolveWheelIntent(event, options);
+          return baseResolveWheelIntent(event);
         },
       },
     }),
-    [mouseWheelBehavior, wheelInputDevice, baseResolveWheelIntent]
+    [baseResolveWheelIntent]
   );
 
   const { graph, setEntities, start } = useGraph(graphParams);
@@ -160,7 +148,6 @@ function WheelIntentProbeStory({
           <WheelEventLogPanel
             entries={entries}
             mouseWheelBehavior={mouseWheelBehavior}
-            wheelInputDevice={wheelInputDevice}
             paused={paused}
             onPausedChange={setPaused}
             onClear={() => setEntries([])}
@@ -187,17 +174,11 @@ const meta: Meta<typeof WheelIntentProbeStory> = {
     mouseWheelBehavior: {
       control: "select",
       options: ["scroll", "zoom"],
-      description: "MOUSE_WHEEL_BEHAVIOR constant passed to the resolver.",
-    },
-    wheelInputDevice: {
-      control: "select",
-      options: ["auto", "mouse", "trackpad"],
-      description: "Camera constant WHEEL_INPUT_DEVICE: skip ambiguous heuristics when set to mouse or trackpad.",
+      description: "Action for mouse wheel ticks in the heuristic resolver.",
     },
   },
   args: {
     mouseWheelBehavior: "zoom",
-    wheelInputDevice: "auto",
   },
 };
 

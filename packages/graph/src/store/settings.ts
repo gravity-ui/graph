@@ -10,8 +10,8 @@ import type { TSceneRenderer } from "../lib/scene/types";
 import { defaultGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
 import type { TGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
 import { mergeDefined } from "../utils/functions/mergeDefined";
-import type { EWheelIntent, TResolveWheelIntent, TResolveWheelIntentOptions } from "../utils/functions/wheelIntent";
-import { createWheelIntentResolver } from "../utils/functions/wheelIntent";
+import type { EWheelIntent, TResolveWheelIntent } from "../utils/functions/wheelIntent";
+import { defaultResolveWheelIntent } from "../utils/functions/wheelIntent";
 
 import { TConnection } from "./connection/ConnectionState";
 
@@ -87,13 +87,7 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
    * Default: false
    */
   retargetHoverOnCameraChange: boolean;
-  /**
-   * Classifies wheel input as pan or zoom intent so Camera can route without knowing device type.
-   * Receives `mouseWheelBehavior` and `wheelInputDevice` from camera constants so wheel policy
-   * stays in the input layer, not Camera.
-   *
-   * @default {@link createWheelIntentResolver} — gesture-shape heuristics (pan vs zoom intent).
-   */
+  /** Defaults to pan. Ctrl or Cmd with the wheel zooms at the cursor. */
   resolveWheelIntent: TResolveWheelIntent;
   /**
    * Maps camera scale to block zoom tier (minimalistic / schematic / detailed).
@@ -153,7 +147,7 @@ export const DefaultSettings: TGraphSettingsConfig = {
   blockComponents: {},
   connection: undefined,
   background: undefined,
-  resolveWheelIntent: createWheelIntentResolver(),
+  resolveWheelIntent: defaultResolveWheelIntent,
   getCameraBlockScaleLevel: defaultGetCameraBlockScaleLevel,
   renderer: "canvas",
   yieldBeforeSceneLoad: false,
@@ -214,11 +208,8 @@ export class GraphEditorSettings {
     return this.$settings.value[key];
   }
 
-  /**
-   * Resolves wheel intent using {@link TGraphSettingsConfig.resolveWheelIntent} (typed; prefer over getConfigFlag).
-   */
-  public wheelIntentFromEvent(event: WheelEvent, options: TResolveWheelIntentOptions): EWheelIntent {
-    return this.$settings.value.resolveWheelIntent(event, options);
+  public wheelIntentFromEvent(event: WheelEvent): EWheelIntent {
+    return this.$settings.value.resolveWheelIntent(event);
   }
 
   public $connectionsSettings = computed(() => {

@@ -36,17 +36,17 @@ export type {
   TGraphConstantsPatch,
   TGraphColors,
   TGraphConstants,
-  TMouseWheelBehavior,
 } from "./graphConfig";
 export type {
   TResolveWheelIntent,
   TResolveWheelIntentOptions,
   TWheelIntentDebugEntry,
-  TWheelInputDevice,
+  TMouseWheelBehavior,
   TWheelIntentRule,
 } from "./utils/functions/wheelIntent";
 export {
   createWheelIntentResolver,
+  defaultResolveWheelIntent,
   enableWheelIntentDebug,
   isPinchZoomGesture,
   isI3WheelIntentRule,

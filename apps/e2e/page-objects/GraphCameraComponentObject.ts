@@ -47,20 +47,6 @@ export class GraphCameraComponentObject extends GraphCameraPO {
   }
 
   /**
-   * Forces `resolveWheelIntent` on graph settings for e2e.
-   * Simulates a wheel intent (`pan` | `zoom`) in the page; it does not assert
-   * real browser/vendor wheel payloads. Playwright cannot serialize functions from Node.
-   */
-  async setResolveWheelIntentOverride(intent: "pan" | "zoom"): Promise<void> {
-    await this.page.evaluate((k) => {
-      const { EWheelIntent } = window.GraphModule;
-      window.graph.updateSettings({
-        resolveWheelIntent: () => (k === "pan" ? EWheelIntent.Pan : EWheelIntent.Zoom),
-      });
-    }, intent);
-  }
-
-  /**
    * Emulate zoom with mouse wheel
    * @param deltaY - Positive = zoom out, Negative = zoom in
    * @param position - Optional position to zoom at (defaults to canvas center)
@@ -74,8 +60,6 @@ export class GraphCameraComponentObject extends GraphCameraPO {
 
     await this.page.mouse.move(mouseX, mouseY);
 
-    // Playwright mouse.wheel() emits integer PIXEL deltas, which resolveWheelIntent
-    // classifies as trackpad pan. LINE-mode events match a mechanical mouse wheel (I4 → zoom).
     const lineDeltaY = Math.max(1, Math.round(Math.abs(deltaY) / 16)) * (deltaY >= 0 ? 1 : -1);
 
     await this.page.evaluate(
@@ -90,6 +74,7 @@ export class GraphCameraComponentObject extends GraphCameraPO {
             deltaX: 0,
             deltaY: lineDeltaY,
             deltaMode: WheelEvent.DOM_DELTA_LINE,
+            ctrlKey: true,
             clientX: mouseX,
             clientY: mouseY,
             bubbles: true,
@@ -109,8 +94,7 @@ export class GraphCameraComponentObject extends GraphCameraPO {
    * under the mouse cursor.
    *
    * Camera pan handler applies move(-deltaX, -deltaY) via PAN_SPEED, so to shift the camera by
-   * (dx, dy) screen pixels we pass wheel(dx, dy) directly. A non-zero deltaX helps
-   * resolveWheelIntent classify as pan (horizontal scroll signal).
+   * (dx, dy) screen pixels we pass wheel(dx, dy) directly.
    *
    * Fires multiple small steps (≤8 px) to stay within Camera's edge-guard limits.
    *
@@ -151,8 +135,7 @@ export class GraphCameraComponentObject extends GraphCameraPO {
     const stepDy = steps > 0 ? delta.dy / steps : 0;
 
     for (let i = 0; i < steps; i++) {
-      const wheelDx = stepDx !== 0 ? stepDx : 0.1;
-      await this.page.mouse.wheel(wheelDx, stepDy);
+      await this.page.mouse.wheel(stepDx, stepDy);
       await this.graphPO.waitForFrames(1);
     }
   }
@@ -172,8 +155,7 @@ export class GraphCameraComponentObject extends GraphCameraPO {
     const stepDy = totalSteps > 0 ? dy / totalSteps : 0;
 
     for (let moved = 0; moved < totalSteps; moved++) {
-      const wheelDx = stepDx !== 0 ? -stepDx : -0.1;
-      await this.page.mouse.wheel(wheelDx, -stepDy);
+      await this.page.mouse.wheel(-stepDx, -stepDy);
       await this.graphPO.waitForFrames(1);
     }
   }

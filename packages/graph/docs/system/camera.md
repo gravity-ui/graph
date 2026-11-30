@@ -87,100 +87,19 @@ const graph = new Graph(
 );
 ```
 
-### Mouse wheel behavior
+### Wheel navigation
 
-Mouse wheel interactions can be configured to either zoom the graph or scroll it.
+Scrolling with a mouse wheel or two fingers pans the camera. Hold Ctrl or Cmd while scrolling to zoom at the cursor. A trackpad pinch delivered as Ctrl+wheel also zooms. The default uses only the modifier keys, so pauses between wheel events preserve the action.
 
-**Configuration:**
-```ts
-const graph = new Graph(canvas, {
-  constants: {
-    camera: {
-      MOUSE_WHEEL_BEHAVIOR: "zoom" // "zoom" | "scroll" (default: "zoom")
-    }
-  }
-});
-```
-
-**Behavior modes:**
-- `"zoom"` (default) – Mouse wheel zooms the graph in/out at the cursor position.
-- `"scroll"` – Mouse wheel scrolls the graph vertically by default, or horizontally when Shift key is pressed.
-
-**Scroll direction:**
-- Default: Vertical scrolling (up/down along Y axis)
-- With Shift: Horizontal scrolling (left/right along X axis)
-
-### Wheel input device (`WHEEL_INPUT_DEVICE`)
-
-Camera **constant** (alongside `MOUSE_WHEEL_BEHAVIOR`). Passed to the resolver on each wheel event. Tells the resolver how to treat **vertical** wheel input before the camera acts.
+To let the previous heuristic distinguish wheel ticks from trackpad scrolling, install one resolver per graph:
 
 ```ts
-const graph = new Graph({
-  constants: {
-    camera: {
-      MOUSE_WHEEL_BEHAVIOR: "zoom",
-      WHEEL_INPUT_DEVICE: "auto", // "auto" | "mouse" | "trackpad" (default: "auto")
-    },
-  },
-});
+import { createWheelIntentResolver } from "@gravity-ui/graph";
+
+graph.updateSettings({ resolveWheelIntent: createWheelIntentResolver() });
 ```
 
-| `WHEEL_INPUT_DEVICE` | Vertical two-finger / wheel | Pinch (Cmd/Ctrl + scroll) | Horizontal swipe |
-|----------------------|----------------------------|---------------------------|------------------|
-| **`"auto"`** | Inferred: trackpad → pan, mouse → per `MOUSE_WHEEL_BEHAVIOR` | Zoom (`PINCH_ZOOM_SPEED`) | Pan |
-| **`"trackpad"`** | Always **pan** | Zoom | Pan |
-| **`"mouse"`** | Per **`MOUSE_WHEEL_BEHAVIOR`** (`"zoom"` → zoom, `"scroll"` → pan) | Zoom | Pan |
-
-**Camera routing (all modes):**
-
-1. `resolveWheelIntent(event, { mouseWheelBehavior, wheelInputDevice })` → `pan` or `zoom`
-2. **Pan** → `handlePan` (move viewport)
-3. **Zoom** → `handleZoom` at cursor (× `PINCH_ZOOM_SPEED` when pinch gesture)
-
-Full gesture tables, Mac Chrome edge cases, and `I5:sticky-stream`: [Wheel Intent Resolution — Wheel input device modes](./wheel-intent.md#wheel-input-device-modes-wheel_input_device).
-
-**Important notes:**
-- `MOUSE_WHEEL_BEHAVIOR` applies only when input is classified as **mouse** (I4 or `WHEEL_INPUT_DEVICE: "mouse"`). Trackpad vertical scroll always pans.
-- On Mac Chrome/YaBrowser, `"auto"` may confuse trackpads and some mice (both emit integer PIXEL + `wheelDelta ≈ 3×deltaY`). Set `WHEEL_INPUT_DEVICE` explicitly if needed.
-- Inside a rapid stream (< 38 ms), intent does not flip mid-gesture (`I5:sticky-stream`).
-- Scroll direction switching with Shift is an environment-dependent behavior according to [W3C UI Events specification](https://w3c.github.io/uievents/#events-wheelevents).
-- Constants can be updated at runtime: `graph.setConstants({ camera: { WHEEL_INPUT_DEVICE: "trackpad", MOUSE_WHEEL_BEHAVIOR: "scroll" } })`.
-
-### Custom wheel intent classification
-
-The camera routes wheel input by **intent** (pan vs zoom). Classification is configured on **graph settings** (`resolveWheelIntent`). By default it uses `createWheelIntentResolver()`, which reads gesture shape directly. Replace with your own resolver if needed:
-
-```ts
-import { EWheelIntent, createWheelIntentResolver } from "@gravity-ui/graph";
-
-graph.updateSettings({
-  resolveWheelIntent: (event, { mouseWheelBehavior, wheelInputDevice }) => {
-    // Example: always zoom on vertical wheel
-    return EWheelIntent.Zoom;
-    // Or use the built-in resolver:
-    // return createWheelIntentResolver()(event, { mouseWheelBehavior, wheelInputDevice });
-  },
-});
-```
-
-See [Wheel Intent Resolution](./wheel-intent.md) for the I1–I5 heuristics.
-
-**Example (MOUSE_WHEEL_BEHAVIOR):**
-```ts
-// Configure mouse wheel to scroll instead of zooming
-graph.setConstants({
-  camera: {
-    MOUSE_WHEEL_BEHAVIOR: "scroll"
-  }
-});
-
-// Switch back to zoom mode
-graph.setConstants({
-  camera: {
-    MOUSE_WHEEL_BEHAVIOR: "zoom"
-  }
-});
-```
+The factory accepts `{ mouseWheelBehavior: "zoom" | "scroll" }` for events it classifies as mouse wheel ticks. See [Wheel intent resolution](./wheel-intent.md) for custom resolvers and debugging.
 
 ### Auto-panning
 

@@ -12,7 +12,6 @@ const MAX_ENTRIES_CAP = 500;
 type TWheelEventLogPanelProps = {
   entries: TWheelProbeLogEntry[];
   mouseWheelBehavior: string;
-  wheelInputDevice: string;
   paused: boolean;
   onPausedChange: (paused: boolean) => void;
   onClear: () => void;
@@ -21,7 +20,6 @@ type TWheelEventLogPanelProps = {
 export function WheelEventLogPanel({
   entries,
   mouseWheelBehavior,
-  wheelInputDevice,
   paused,
   onPausedChange,
   onClear,
@@ -149,8 +147,8 @@ export function WheelEventLogPanel({
           <code>WheelEvent</code> plus <code>resolveWheelIntent</code> output.
         </Text>
         <Text variant="caption-2" color="secondary">
-          Platform: {platformHint} · MOUSE_WHEEL_BEHAVIOR: <strong>{mouseWheelBehavior}</strong> · WHEEL_INPUT_DEVICE:{" "}
-          <strong>{wheelInputDevice}</strong> · {entries.length} events (max {MAX_ENTRIES_CAP})
+          Platform: {platformHint} · Mouse wheel: <strong>{mouseWheelBehavior}</strong> · {entries.length} events (max{" "}
+          {MAX_ENTRIES_CAP})
         </Text>
       </Flex>
 

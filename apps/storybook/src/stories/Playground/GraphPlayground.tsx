@@ -39,7 +39,7 @@ import "@gravity-ui/uikit/styles/styles.css";
 const generated = generatePlaygroundActionBlocks(0, 5);
 const textBlocks = [
   createTextBlock(-144, 80, 448, 0, "To create new block, drag and drop new connection from edge"),
-  createTextBlock(-64, 160, 240, 1, "Use scroll to zoom in or out"),
+  createTextBlock(-64, 160, 240, 1, "Ctrl/Cmd + scroll to zoom"),
 ];
 
 const config: HookGraphParams = {

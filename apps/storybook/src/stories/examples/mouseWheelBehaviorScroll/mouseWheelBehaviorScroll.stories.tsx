@@ -1,7 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 
-import type { TMouseWheelBehavior, TWheelInputDevice } from "@gravity-ui/graph";
-import { ECanDrag, EWheelIntent, Graph, GraphState, TBlock, enableWheelIntentDebug } from "@gravity-ui/graph";
+import type { TMouseWheelBehavior } from "@gravity-ui/graph";
+import {
+  ECanDrag,
+  EWheelIntent,
+  Graph,
+  GraphState,
+  TBlock,
+  createWheelIntentResolver,
+  defaultResolveWheelIntent,
+} from "@gravity-ui/graph";
 import { GraphBlock, GraphCanvas, HookGraphParams, useGraph, useGraphEvent } from "@gravity-ui/graph-react";
 import { Flex, Text, ThemeProvider } from "@gravity-ui/uikit";
 import type { Meta, StoryObj } from "@storybook/react-webpack5";
@@ -27,44 +35,33 @@ const INTENT_LABEL: Record<EWheelIntent, string> = {
 };
 
 type MouseWheelBehaviorStoryProps = {
-  /** Camera constant: vertical wheel when input is classified as mouse wheel. */
-  mouseWheelBehavior: TMouseWheelBehavior;
-  /** Camera constant: explicit wheel device when auto heuristics are ambiguous. */
-  wheelInputDevice: TWheelInputDevice;
+  wheelPolicy: "default" | TMouseWheelBehavior;
 };
 
-function GraphWithMouseWheelBehaviorScroll({ mouseWheelBehavior, wheelInputDevice }: MouseWheelBehaviorStoryProps) {
+function GraphWithMouseWheelBehaviorScroll({ wheelPolicy }: MouseWheelBehaviorStoryProps) {
   const [resolvedWheelIntent, setResolvedWheelIntent] = useState<EWheelIntent | null>(null);
+  const graphParams = useMemo<HookGraphParams>(() => {
+    const resolve =
+      wheelPolicy === "default"
+        ? defaultResolveWheelIntent
+        : createWheelIntentResolver({ mouseWheelBehavior: wheelPolicy });
 
-  const graphParams = useMemo<HookGraphParams>(
-    () => ({
-      viewConfiguration: {
-        constants: {
-          camera: {
-            MOUSE_WHEEL_BEHAVIOR: mouseWheelBehavior,
-            WHEEL_INPUT_DEVICE: wheelInputDevice,
-          },
+    return {
+      settings: {
+        ...GRAPH_SETTINGS,
+        resolveWheelIntent: (event) => {
+          const intent = resolve(event);
+          setResolvedWheelIntent(intent);
+          return intent;
         },
       },
-      settings: GRAPH_SETTINGS,
-    }),
-    [mouseWheelBehavior, wheelInputDevice]
-  );
-
+    };
+  }, [wheelPolicy]);
   const { graph, setEntities, start } = useGraph(graphParams);
 
   useEffect(() => {
-    enableWheelIntentDebug((entry) => {
-      setResolvedWheelIntent(entry.result);
-    });
-    return () => {
-      enableWheelIntentDebug(null);
-    };
-  }, []);
-
-  useEffect(() => {
     setResolvedWheelIntent(null);
-  }, [mouseWheelBehavior, wheelInputDevice]);
+  }, [wheelPolicy]);
 
   useGraphEvent(graph, "state-change", ({ state }) => {
     if (state === GraphState.ATTACHED) {
@@ -128,12 +125,12 @@ function GraphWithMouseWheelBehaviorScroll({ mouseWheelBehavior, wheelInputDevic
           }}
         >
           <Text variant={"body-2"}>
-            <strong>MOUSE_WHEEL_BEHAVIOR</strong> (constants): <strong>{mouseWheelBehavior}</strong> ·{" "}
-            <strong>WHEEL_INPUT_DEVICE</strong> (constants): <strong>{wheelInputDevice}</strong> — change via Storybook
-            Controls
+            {wheelPolicy === "default"
+              ? "Scroll to pan. Hold Ctrl or Cmd while scrolling to zoom."
+              : `Heuristic resolver · mouse wheel: ${wheelPolicy}`}
           </Text>
           <Text variant={"body-2"} color={"secondary"}>
-            <strong>Resolved wheel intent</strong> (from <code>resolveWheelIntent</code> / heuristics):{" "}
+            <strong>Resolved wheel intent</strong>{" "}
             {resolvedWheelIntent === null ? (
               "scroll over the canvas with a mouse or trackpad"
             ) : (
@@ -156,22 +153,14 @@ const meta: Meta<typeof GraphWithMouseWheelBehaviorScroll> = {
     layout: "fullscreen",
   },
   argTypes: {
-    mouseWheelBehavior: {
+    wheelPolicy: {
       control: "select",
-      options: ["scroll", "zoom"],
-      description:
-        "Camera constant MOUSE_WHEEL_BEHAVIOR: pan vs zoom for ambiguous mouse-wheel gestures (see resolveWheelIntent I4).",
-    },
-    wheelInputDevice: {
-      control: "select",
-      options: ["auto", "mouse", "trackpad"],
-      description:
-        "Camera constant WHEEL_INPUT_DEVICE: force mouse or trackpad classification instead of auto heuristics.",
+      options: ["default", "zoom", "scroll"],
+      description: "Choose the graph default or the heuristic resolver's mouse wheel behavior.",
     },
   },
   args: {
-    mouseWheelBehavior: "scroll",
-    wheelInputDevice: "auto",
+    wheelPolicy: "default",
   },
 };
 

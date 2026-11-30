@@ -75,6 +75,7 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `touchPolicy` | `"editor"` \| `"page"` | `"editor"` | Enables one-finger dragging and two-finger camera navigation. Choose `"page"` before contact for native scrolling and zoom in an embedded graph. |
 | `longPressDuration` | number | `500` | Hold duration in milliseconds for touch and pen |
 | `retargetHoverOnCameraChange` | boolean | `false` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
+| `resolveWheelIntent` | `(event: WheelEvent) => EWheelIntent` | `defaultResolveWheelIntent` | Scroll pans. Ctrl/Cmd + scroll zooms. See [wheel policies](./wheel-intent.md). |
 | `canDragCamera` | boolean | `true` | Controls whether the camera can be dragged (panned) |
 | `canZoomCamera` | boolean | `true` | Controls whether the camera can be zoomed in/out |
 | `canDrag` | `ECanDrag` or an object with pointer overrides | `{ default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED }` | Controls built-in component dragging. An object requires `default` and accepts optional `mouse`, `pen` and `touch` rules. |

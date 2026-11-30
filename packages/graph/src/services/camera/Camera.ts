@@ -243,11 +243,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     event.stopPropagation();
     event.preventDefault();
 
-    const intent = this.context.graph.rootStore.settings.wheelIntentFromEvent(event, {
-      mouseWheelBehavior: this.context.constants.camera.MOUSE_WHEEL_BEHAVIOR,
-      wheelInputDevice: this.context.constants.camera.WHEEL_INPUT_DEVICE,
-    });
-
+    const intent = this.context.graph.rootStore.settings.wheelIntentFromEvent(event);
     if (intent === EWheelIntent.Pan) {
       this.handlePan(event);
       return;

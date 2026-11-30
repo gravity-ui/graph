@@ -12,116 +12,83 @@ const BLOCK = {
   anchors: [],
 };
 
-/**
- * Verifies camera routing for resolved wheel intent together with `MOUSE_WHEEL_BEHAVIOR`.
- *
- * We **simulate** intent in the page via `setResolveWheelIntentOverride` — this does
- * **not** validate how real browsers or vendors emit wheel events; it only checks that
- * Camera pan/zoom actions match the resolved intent.
- */
-test.describe("MOUSE_WHEEL_BEHAVIOR for simulated wheel intents", () => {
+test.describe("Wheel navigation", () => {
   let graphPO: GraphPageObject;
 
   test.beforeEach(async ({ page }) => {
     graphPO = new GraphPageObject(page);
-    await graphPO.initialize({
-      blocks: [BLOCK],
-      connections: [],
-      settings: {
-        canDragCamera: true,
-        canZoomCamera: true,
-      },
+    await graphPO.initialize({ blocks: [BLOCK], connections: [] });
+    await graphPO.evaluate((graph) => graph.cameraService.set({ x: 100, y: 100, scale: 1 }));
+  });
+
+  test("a vertical swipe keeps panning after a delayed wheel event", async ({ page }) => {
+    const root = page.locator("#root");
+    await root.dispatchEvent("wheel", { deltaY: 13 });
+    const first = await graphPO.camera().getState();
+    expect(first).toMatchObject({ scale: 1, y: 87 });
+
+    // A busy renderer can deliver the next wheel sample past the heuristic's 38 ms window.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
+    await root.dispatchEvent("wheel", { deltaY: 100 });
+    expect(await graphPO.camera().getState()).toMatchObject({ scale: 1, y: -13 });
+  });
+
+  for (const modifier of ["ctrlKey", "metaKey"] as const) {
+    test(`wheel with ${modifier} zooms and releasing it resumes panning`, async ({ page }) => {
+      const root = page.locator("#root");
+      await root.dispatchEvent("wheel", { deltaY: 3, deltaMode: 1, [modifier]: true });
+      const zoomed = await graphPO.camera().getState();
+      expect(zoomed.scale).toBeLessThan(1);
+      await root.dispatchEvent("wheel", { deltaY: 3, deltaMode: 1 });
+      const panned = await graphPO.camera().getState();
+      expect(panned.scale).toBe(zoomed.scale);
+      expect(panned.y).toBeLessThan(zoomed.y);
     });
+  }
+
+  test("the optional resolver owns the mouse wheel behavior", async ({ page }) => {
+    const root = page.locator("#root");
+    await graphPO.evaluate((graph) =>
+      graph.updateSettings({
+        resolveWheelIntent: window.GraphModule.createWheelIntentResolver(),
+      })
+    );
+    await root.dispatchEvent("wheel", { deltaMode: 1, deltaY: 3 });
+    const zoomed = await graphPO.camera().getState();
+    expect(zoomed.scale).toBeLessThan(1);
+
+    await graphPO.evaluate((graph) =>
+      graph.updateSettings({
+        resolveWheelIntent: window.GraphModule.createWheelIntentResolver({ mouseWheelBehavior: "scroll" }),
+      })
+    );
+    await root.dispatchEvent("wheel", { deltaMode: 1, deltaY: 3 });
+    expect(await graphPO.camera().getState()).toMatchObject({ scale: zoomed.scale, y: zoomed.y - 3 });
   });
 
-  test("simulated zoom intent: vertical wheel changes scale", async () => {
-    const camera = graphPO.camera();
-    await camera.zoomToCenter();
-    await graphPO.waitForFrames(3);
-
-    // Room below max scale so zoom-in can increase scale (same pattern as camera-control.spec).
-    await camera.emulateZoom(300);
-    await graphPO.waitForFrames(2);
-
-    await camera.setResolveWheelIntentOverride("zoom");
-
-    const before = await camera.getState();
-    await camera.emulateZoom(-100);
-    const after = await camera.getState();
-
-    expect(after.scale).toBeGreaterThan(before.scale);
-  });
-
-  test("simulated pan intent: vertical wheel pans (scale unchanged)", async () => {
-    const camera = graphPO.camera();
-    await camera.zoomToCenter();
-    await graphPO.waitForFrames(3);
-
-    await camera.setResolveWheelIntentOverride("pan");
-
-    const before = await camera.getState();
-    await camera.emulateZoom(-100);
-    const after = await camera.getState();
-
-    expect(after.scale).toBeCloseTo(before.scale, 10);
+  test("a custom wheel policy survives unrelated graph updates", async ({ page }) => {
+    await graphPO.evaluate((graph) => {
+      graph.updateSettings({
+        resolveWheelIntent: (event) =>
+          event.altKey ? window.GraphModule.EWheelIntent.Zoom : window.GraphModule.EWheelIntent.Pan,
+      });
+      graph.updateSettings({ dragThreshold: 8 });
+      graph.setConstants({ block: { WIDTH: 220 } });
+    });
+    const root = page.locator("#root");
+    await root.dispatchEvent("wheel", { deltaY: 5, ctrlKey: true });
+    expect(await graphPO.camera().getState()).toMatchObject({ scale: 1, y: 95 });
+    await root.dispatchEvent("wheel", { deltaY: 5, altKey: true });
+    expect((await graphPO.camera().getState()).scale).toBeLessThan(1);
   });
 
   test("accumulates fractional pan deltas and returns to the start when reversed", async () => {
     const camera = graphPO.camera();
-    await camera.setResolveWheelIntentOverride("pan");
-    await graphPO.page.evaluate(() => window.graph.cameraService.set({ x: 100, y: 100 }));
 
     for (let i = 0; i < 4; i++) await camera.wheel(-0.5, -0.25);
     expect(await camera.getState()).toMatchObject({ x: 102, y: 101 });
 
     for (let i = 0; i < 4; i++) await camera.wheel(0.5, 0.25);
     expect(await camera.getState()).toMatchObject({ x: 100, y: 100 });
-  });
-
-  test("simulated zoom intent + MOUSE_WHEEL_BEHAVIOR scroll: override pan still pans", async () => {
-    const camera = graphPO.camera();
-    await camera.zoomToCenter();
-    await graphPO.waitForFrames(3);
-
-    await graphPO.page.evaluate(() => {
-      window.graph.setConstants({
-        camera: { MOUSE_WHEEL_BEHAVIOR: "scroll" },
-      });
-    });
-
-    await camera.setResolveWheelIntentOverride("pan");
-
-    const before = await camera.getState();
-    await camera.emulateZoom(-100);
-    const after = await camera.getState();
-
-    expect(after.scale).toBeCloseTo(before.scale, 10);
-  });
-
-  test("simulated pan intent survives unrelated setConstants update", async () => {
-    const camera = graphPO.camera();
-    await camera.zoomToCenter();
-    await graphPO.waitForFrames(3);
-    await camera.emulateZoom(300);
-    await graphPO.waitForFrames(2);
-
-    await graphPO.page.evaluate(() => {
-      window.graph.setConstants({
-        camera: { MOUSE_WHEEL_BEHAVIOR: "scroll" },
-      });
-
-      // Reproduces user flow: later partial constants update in another namespace.
-      window.graph.setConstants({
-        block: { WIDTH: 220 },
-      });
-    });
-
-    await camera.setResolveWheelIntentOverride("pan");
-
-    const before = await camera.getState();
-    await camera.emulateZoom(-100);
-    const after = await camera.getState();
-
-    expect(after.scale).toBeCloseTo(before.scale, 10);
   });
 });

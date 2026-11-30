@@ -63,7 +63,7 @@ test.describe("Camera Control", () => {
     });
   });
 
-  test("should zoom in with mouse wheel and update camera scale", async () => {
+  test("should zoom in with Ctrl+wheel and update camera scale", async () => {
     // Get camera COM
     const camera = graphPO.camera();
 
@@ -82,7 +82,7 @@ test.describe("Camera Control", () => {
     expect(newCamera.scale).toBeGreaterThan(initialScale);
   });
 
-  test("should zoom out with mouse wheel and update camera scale", async () => {
+  test("should zoom out with Ctrl+wheel and update camera scale", async () => {
     // Get camera COM
     const camera = graphPO.camera();
 

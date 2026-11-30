@@ -2,13 +2,12 @@ import { GraphComponent } from "./components/canvas/GraphComponent";
 import { Block } from "./components/canvas/blocks/Block";
 import { ESelectionStrategy } from "./services/selection";
 import { mergeDefined } from "./utils/functions/mergeDefined";
-import type { TMouseWheelBehavior, TWheelInputDevice } from "./utils/functions/wheelIntent";
 import type { Class } from "./utils/types/classes";
 
 export type {
   TResolveWheelIntent,
   TResolveWheelIntentOptions,
-  TWheelInputDevice,
+  TMouseWheelBehavior,
   TWheelIntentRule,
 } from "./utils/functions/wheelIntent";
 export {
@@ -19,7 +18,6 @@ export {
   isI4WheelIntentRule,
   WHEEL_INTENT_RULE,
 } from "./utils/functions/wheelIntent";
-export type { TMouseWheelBehavior };
 
 /** Complete colors stored by Graph and consumed by rendering. */
 export type TGraphColors = {
@@ -220,39 +218,6 @@ export type TGraphConstants = {
      */
     AUTO_PAN_SPEED: number;
     /**
-     * Controls the behavior of mouse wheel events.
-     *
-     * - **"zoom"**: Mouse wheel will zoom in/out the graph
-     * - **"scroll"**: Mouse wheel will scroll the graph vertically by default, or horizontally when Shift is pressed
-     *
-     * @remarks
-     * **Mouse wheel scrolling behavior:**
-     * - Default scroll direction is vertical (up/down)
-     * - Holding Shift key switches to horizontal scrolling (left/right)
-     * - This is an environment-dependent behavior as per W3C UI Events specification
-     * - Different browsers and operating systems may handle Shift+wheel differently
-     *
-     * **Trackpad behavior (via `resolveWheelIntent`):**
-     * - Integer PIXEL two-finger swipe resolves to pan (I3) — not affected by this constant
-     * - Pinch-to-zoom (Cmd/Ctrl + scroll) resolves to zoom with {@link PINCH_ZOOM_SPEED}
-     * - Horizontal / diagonal swipe resolves to pan (I2)
-     * - Override ambiguous Mac Chrome input with camera constant `WHEEL_INPUT_DEVICE`
-     * - See `docs/system/wheel-intent.md` for classification rules
-     *
-     * @default "zoom"
-     * @see https://w3c.github.io/uievents/#events-wheelevents - W3C UI Events Wheel Events specification
-     */
-    MOUSE_WHEEL_BEHAVIOR: TMouseWheelBehavior;
-    /**
-     * Explicit primary wheel input device passed to {@link TResolveWheelIntent}.
-     * When `"auto"`, the resolver infers trackpad vs mouse from gesture shape.
-     * Set to `"trackpad"` or `"mouse"` when the app knows the device (e.g. Mac Chrome
-     * where both emit integer PIXEL + linear wheelDelta).
-     *
-     * @default "auto"
-     */
-    WHEEL_INPUT_DEVICE: TWheelInputDevice;
-    /**
      * Multiplier for trackpad pinch-to-zoom gesture speed.
      * Applied when zooming with trackpad using pinch gesture (Cmd/Ctrl + scroll).
      *
@@ -260,8 +225,7 @@ export type TGraphConstants = {
      */
     PINCH_ZOOM_SPEED: number;
     /**
-     * Multiplier for camera pan speed applied to trackpad two-finger swipe (and
-     * mouse-wheel scroll when MOUSE_WHEEL_BEHAVIOR is "scroll"). Pointer drag
+     * Multiplier for wheel-driven camera pan. Pointer drag
      * (mouse drag and single-finger trackpad drag) tracks the cursor 1:1 and
      * is not affected — applying a multiplier there would slide the canvas
      * out from under the cursor. Does not affect auto-panning (see AUTO_PAN_SPEED)
@@ -329,8 +293,6 @@ export const initGraphConstants: TGraphConstants = {
     STEP: 0.008,
     AUTO_PAN_THRESHOLD: 50,
     AUTO_PAN_SPEED: 5,
-    MOUSE_WHEEL_BEHAVIOR: "zoom",
-    WHEEL_INPUT_DEVICE: "auto",
     PINCH_ZOOM_SPEED: 1,
     PAN_SPEED: 1,
   },

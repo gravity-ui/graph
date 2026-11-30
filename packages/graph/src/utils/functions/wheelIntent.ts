@@ -1,8 +1,5 @@
 export type TMouseWheelBehavior = "zoom" | "scroll";
 
-/** Explicit wheel input device; `"auto"` uses gesture-shape heuristics. */
-export type TWheelInputDevice = "auto" | "mouse" | "trackpad";
-
 /** Wheel input intent for camera routing (pan vs zoom). */
 export enum EWheelIntent {
   Pan = "pan",
@@ -13,7 +10,6 @@ export enum EWheelIntent {
 export const WHEEL_INTENT_RULE = {
   I1_PINCH: "I1:pinch",
   I2_HORIZONTAL_OR_DIAGONAL: "I2:horizontal-or-diagonal",
-  I3_INPUT_DEVICE_TRACKPAD: "I3:input-device-trackpad",
   I3_INTEGER_TRACKPAD: "I3:integer-trackpad",
   I3_INTEGER_TRACKPAD_SLOW: "I3:integer-trackpad-slow",
   I3_RAPID_SMALL: "I3:rapid-small",
@@ -21,7 +17,6 @@ export const WHEEL_INTENT_RULE = {
   I4_LARGE_STEP: "I4:large-step",
   I4_FRACTIONAL_MOUSE: "I4:fractional-mouse",
   I4_BURST_SMOOTHING: "I4-burst:smoothing",
-  I4_INPUT_DEVICE_MOUSE: "I4:input-device-mouse",
   I5_LAST_INTENT: "I5:last-intent",
   I5_STICKY_STREAM: "I5:sticky-stream",
 } as const;
@@ -29,7 +24,6 @@ export const WHEEL_INTENT_RULE = {
 export type TWheelIntentRule = (typeof WHEEL_INTENT_RULE)[keyof typeof WHEEL_INTENT_RULE];
 
 const WHEEL_INTENT_I3_RULES: ReadonlySet<TWheelIntentRule> = new Set([
-  WHEEL_INTENT_RULE.I3_INPUT_DEVICE_TRACKPAD,
   WHEEL_INTENT_RULE.I3_INTEGER_TRACKPAD,
   WHEEL_INTENT_RULE.I3_INTEGER_TRACKPAD_SLOW,
   WHEEL_INTENT_RULE.I3_RAPID_SMALL,
@@ -40,7 +34,6 @@ const WHEEL_INTENT_I4_RULES: ReadonlySet<TWheelIntentRule> = new Set([
   WHEEL_INTENT_RULE.I4_LARGE_STEP,
   WHEEL_INTENT_RULE.I4_FRACTIONAL_MOUSE,
   WHEEL_INTENT_RULE.I4_BURST_SMOOTHING,
-  WHEEL_INTENT_RULE.I4_INPUT_DEVICE_MOUSE,
 ]);
 
 /** Returns true when the rule id belongs to trackpad classification (I3). */
@@ -53,26 +46,21 @@ export function isI4WheelIntentRule(rule: TWheelIntentRule): boolean {
   return WHEEL_INTENT_I4_RULES.has(rule);
 }
 
-/**
- * Camera wheel policy passed to {@link TResolveWheelIntent} (from graph constants).
- */
+/** Options for the opt-in heuristic resolver. */
 export type TResolveWheelIntentOptions = {
-  mouseWheelBehavior: TMouseWheelBehavior;
-  wheelInputDevice?: TWheelInputDevice;
+  mouseWheelBehavior?: TMouseWheelBehavior;
 };
 
-/**
- * Classifies a wheel event as pan or zoom intent.
- * Configured as `resolveWheelIntent` on graph settings (`TGraphSettingsConfig`).
- */
-export type TResolveWheelIntent = (event: WheelEvent, options: TResolveWheelIntentOptions) => EWheelIntent;
+export type TResolveWheelIntent = (event: WheelEvent) => EWheelIntent;
+
+export function defaultResolveWheelIntent(event: WheelEvent): EWheelIntent {
+  return event.ctrlKey || event.metaKey ? EWheelIntent.Zoom : EWheelIntent.Pan;
+}
 
 /** Snapshot of resolver inputs, derived signals, session state, and the winning rule. */
 export type TWheelIntentDebugEntry = {
   /** {@link TResolveWheelIntentOptions.mouseWheelBehavior}. */
   mouseWheelBehavior: TMouseWheelBehavior;
-  /** {@link TResolveWheelIntentOptions.wheelInputDevice} (defaults to `"auto"`). */
-  inputDevice: TWheelInputDevice;
   /** Raw {@link WheelEvent} fields passed into the resolver. */
   input: {
     deltaX: number;
@@ -385,19 +373,9 @@ function isDominantAxisLargeWheel(ctx: TWheelContext): boolean {
   );
 }
 
-function isPinchZoomWheelEvent(ctx: TWheelContext): boolean {
-  const { event, isPixelDeltaMode } = ctx;
-  // Trackpads always emit PIXEL deltas. A held modifier means zoom on every platform:
-  // Mac Cmd (metaKey), pinch (ctrlKey), Windows/Linux Ctrl+scroll (ctrlKey).
-  return isPixelDeltaMode && (event.ctrlKey || event.metaKey);
-}
-
-/**
- * Returns true when a trackpad modifier-zoom gesture is active (PIXEL mode + ctrl/meta).
- * Used by Camera for {@link PINCH_ZOOM_SPEED}; mechanical wheels (LINE/PAGE) are excluded.
- */
+/** Pixel-mode modifier zoom uses the camera's pinch speed. */
 export function isPinchZoomGesture(event: WheelEvent): boolean {
-  return isPinchZoomWheelEvent(createWheelContext(event));
+  return event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && (event.ctrlKey || event.metaKey);
 }
 
 /** Horizontal movement dominates — ignores deltaX noise on predominantly vertical wheel ticks. */
@@ -417,7 +395,7 @@ function isDiagonalScroll(ctx: TWheelContext): boolean {
 
 function buildWheelSignals(ctx: TWheelContext): TWheelIntentDebugEntry["signals"] {
   return {
-    isPinchZoom: isPinchZoomWheelEvent(ctx),
+    isPinchZoom: isPinchZoomGesture(ctx.event),
     isDiagonalScroll: isDiagonalScroll(ctx),
     isPredominantHorizontalScroll: isPredominantHorizontalScroll(ctx),
     isClassicMouseWheelStep: isClassicMouseWheelStep(ctx),
@@ -459,7 +437,6 @@ function applyRapidStreamStickyIntent(
 function emitDebugEntry(
   ctx: TWheelContext,
   mouseWheelBehavior: TMouseWheelBehavior,
-  inputDevice: TWheelInputDevice,
   timeSinceLastWheel: number,
   isRapidStream: boolean,
   isInMouseWheelBurst: boolean,
@@ -478,7 +455,6 @@ function emitDebugEntry(
 
   debugLogger({
     mouseWheelBehavior,
-    inputDevice,
     input: {
       deltaX: event.deltaX,
       deltaY: event.deltaY,
@@ -507,35 +483,10 @@ function emitDebugEntry(
   });
 }
 
-/**
- * Creates the default wheel intent resolver (`TGraphSettingsConfig.resolveWheelIntent`).
- *
- * Classifies **intent** from gesture shape — not from inferred device type:
- *
- * | Signal                                | Intent          |
- * |---------------------------------------|-----------------|
- * | ctrlKey / metaKey + PIXEL scroll       | Zoom (I1)       |
- * | Horizontal or diagonal movement       | Pan  (I2)       |
- * | Integer PIXEL delta (trackpad, auto)   | Pan  (I3)       |
- * | wheelInputDevice `"trackpad"`         | Pan  (I3:input-device-trackpad) |
- * | wheelInputDevice `"mouse"`            | Zoom/Pan (I4:* per behavior) |
- * | Large isolated integer PIXEL step     | Zoom/Pan (I4)*  |
- * | Classic mouse wheel step (fractional) | Zoom/Pan (I4)*  |
- * | Rapid stream + small delta (fractional)| Pan  (I3)      |
- * | Anything else                         | Last intent (I5)|
- * | Rapid stream + confident-rule flip    | Sticky prior (I5:sticky-stream) |
- *
- * *I4 respects `mouseWheelBehavior`: `"scroll"` → Pan, `"zoom"` → Zoom.
- *
- * Trackpad: small integer PIXEL ticks, or large integer PIXEL inside a rapid stream → pan (I3).
- * Isolated large integer PIXEL (Chromium mouse on Windows) → I4 per `mouseWheelBehavior`.
- * LINE/PAGE mode (`deltaMode !== 0`) is never trackpad — always mouse (I4).
- * See `docs/system/wheel-intent.md` for rationale.
- *
- * Pass `wheelInputDevice` at resolve time (camera constant `WHEEL_INPUT_DEVICE`) when the app
- * knows the primary wheel device and Mac Chrome/YaBrowser heuristics are ambiguous.
- */
-export function createWheelIntentResolver(): TResolveWheelIntent {
+/** Creates a stateful resolver that distinguishes mouse wheel ticks from trackpad scrolling. */
+export function createWheelIntentResolver({
+  mouseWheelBehavior = "zoom",
+}: TResolveWheelIntentOptions = {}): TResolveWheelIntent {
   let lastIntent: EWheelIntent = EWheelIntent.Zoom;
   let lastRule: TWheelIntentRule = WHEEL_INTENT_RULE.I5_LAST_INTENT;
   let lastTimestamp: number | null = null;
@@ -547,45 +498,7 @@ export function createWheelIntentResolver(): TResolveWheelIntent {
 
   const isInMouseWheelBurst = (now: number): boolean => mouseWheelBurstUntil !== null && now <= mouseWheelBurstUntil;
 
-  const resolveExplicitMouseIntent = (
-    ctx: TWheelContext,
-    signals: TWheelIntentDebugEntry["signals"],
-    mouseWheelBehavior: TMouseWheelBehavior,
-    isRapidStream: boolean,
-    inMouseWheelBurst: boolean,
-    now: number
-  ): { intent: EWheelIntent; rule: TWheelIntentRule } => {
-    if (signals.isDominantAxisLargeWheel || signals.isClassicMouseWheelStep || signals.hasLegacyMouseWheelDelta) {
-      markMouseWheelBurst(now);
-      return {
-        intent: intentFromMouseWheelBehavior(mouseWheelBehavior),
-        rule: signals.isClassicMouseWheelStep ? WHEEL_INTENT_RULE.I4_MOUSE_WHEEL_STEP : WHEEL_INTENT_RULE.I4_LARGE_STEP,
-      };
-    }
-    if (isSlowFractionalMouseWheelStep(ctx, isRapidStream, inMouseWheelBurst)) {
-      markMouseWheelBurst(now);
-      return {
-        intent: intentFromMouseWheelBehavior(mouseWheelBehavior),
-        rule: WHEEL_INTENT_RULE.I4_FRACTIONAL_MOUSE,
-      };
-    }
-    if (inMouseWheelBurst && signals.isVerticalOnly && isTrackpadLikeRapidSmall(ctx, isRapidStream)) {
-      markMouseWheelBurst(now);
-      return {
-        intent: intentFromMouseWheelBehavior(mouseWheelBehavior),
-        rule: WHEEL_INTENT_RULE.I4_BURST_SMOOTHING,
-      };
-    }
-    markMouseWheelBurst(now);
-    return {
-      intent: intentFromMouseWheelBehavior(mouseWheelBehavior),
-      rule: WHEEL_INTENT_RULE.I4_INPUT_DEVICE_MOUSE,
-    };
-  };
-
-  return (event: WheelEvent, options: TResolveWheelIntentOptions): EWheelIntent => {
-    const mouseWheelBehavior = options.mouseWheelBehavior;
-    const wheelInputDevice = options.wheelInputDevice ?? "auto";
+  return (event) => {
     const now = performance.now();
     const timeSince = lastTimestamp !== null ? now - lastTimestamp : Number.POSITIVE_INFINITY;
     lastTimestamp = now;
@@ -608,18 +521,6 @@ export function createWheelIntentResolver(): TResolveWheelIntent {
     } else if (signals.isDiagonalScroll || signals.isPredominantHorizontalScroll) {
       intent = EWheelIntent.Pan;
       rule = WHEEL_INTENT_RULE.I2_HORIZONTAL_OR_DIAGONAL;
-    } else if (wheelInputDevice === "trackpad") {
-      intent = EWheelIntent.Pan;
-      rule = WHEEL_INTENT_RULE.I3_INPUT_DEVICE_TRACKPAD;
-    } else if (wheelInputDevice === "mouse") {
-      ({ intent, rule } = resolveExplicitMouseIntent(
-        ctx,
-        signals,
-        mouseWheelBehavior,
-        isRapidStream,
-        inMouseWheelBurst,
-        now
-      ));
     } else if (isIntegerPixelTrackpadScroll(ctx, isRapidStream)) {
       intent = EWheelIntent.Pan;
       rule = isRapidStream ? WHEEL_INTENT_RULE.I3_INTEGER_TRACKPAD : WHEEL_INTENT_RULE.I3_INTEGER_TRACKPAD_SLOW;
@@ -664,7 +565,6 @@ export function createWheelIntentResolver(): TResolveWheelIntent {
       emitDebugEntry(
         ctx,
         mouseWheelBehavior,
-        wheelInputDevice,
         timeSince,
         isRapidStream,
         inMouseWheelBurst,

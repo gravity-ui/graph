@@ -328,10 +328,12 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
       const listener = await graphPO.events.listen("pointerenter");
 
       // Zoom in 25 steps — block-1 grows until it covers the cursor hit area
+      await graphPO.page.keyboard.down("Control");
       for (let i = 0; i < 25; i++) {
         await graphPO.page.mouse.wheel(0, -100);
         await graphPO.waitForFrames(1);
       }
+      await graphPO.page.keyboard.up("Control");
       await graphPO.waitForFrames(5);
 
       const entries = await listener.analyze((events) =>
