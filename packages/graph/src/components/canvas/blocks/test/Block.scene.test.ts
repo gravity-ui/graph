@@ -104,7 +104,7 @@ describe("Block in the scene", () => {
 
   it("rebuilds a block only for settings that change its look", () => {
     const draw = jest.spyOn(view("a") as unknown as { schematic(): unknown }, "schematic");
-    graph.updateSettings({ canDragCamera: false });
+    graph.updateSettings({ camera: { navigation: false } });
     frames();
     expect(draw).not.toHaveBeenCalled();
     graph.updateSettings({ scaleFontSize: 2 });

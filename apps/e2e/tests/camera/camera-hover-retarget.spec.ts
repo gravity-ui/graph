@@ -32,11 +32,6 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
       await graphPO.initialize({
         blocks: [BLOCK_1, BLOCK_2],
         connections: [],
-        settings: {
-          canDragCamera: true,
-          canZoomCamera: true,
-          // retargetHoverOnCameraChange NOT set → defaults to false
-        },
       });
     });
 
@@ -79,8 +74,6 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
         blocks: [BLOCK_1, BLOCK_2],
         connections: [],
         settings: {
-          canDragCamera: true,
-          canZoomCamera: true,
           retargetHoverOnCameraChange: true,
         },
       });

@@ -612,6 +612,24 @@ describe("pointer activation", () => {
     expect(events).toEqual([]);
   });
 
+  it.each([
+    [{ x: 200 }, { x: 220, y: 37.5, scale: 0.25 }],
+    [{ y: 65 }, { x: 180, y: 57.5, scale: 0.25 }],
+    [{ scale: 1 }, { x: 180, y: 37.5, scale: 0.5 }],
+  ])("continues a pinch from the latest camera after an external change to %j", (change, expected) => {
+    const first = { pointerType: "touch", pointerId: 2 };
+    const second = { pointerType: "touch", pointerId: 3 };
+    send("pointerdown", 240, first);
+    send("pointerdown", 400, second);
+    send("pointermove", 320, second);
+    expect(graph.$camera.peek()).toMatchObject({ x: 120, y: 25, scale: 0.5 });
+
+    graph.cameraService.set(change);
+    // The distance halves again and the midpoint moves from (280, 50) to (260, 50).
+    send("pointermove", 280, second);
+    expect(graph.$camera.peek()).toMatchObject(expected);
+  });
+
   it("lets two fingers navigate after a block declines a drag", () => {
     graph.updateSettings({ touchPolicy: "editor" });
     const pinch = jest.fn();

@@ -40,11 +40,17 @@ block.on("press", ({ signal }) => {
 });
 ```
 
+A component drag keeps the original entity binding of every participant. A claim keeps the original press target and its scene path. If a binding disappears or a view is reused for another entity, the next pointer update, camera-driven update or release cancels the operation.
+
 A claimed drag commits through `end` on normal completion. Cancelling it through the returned handle, the layer lifetime, or `graph.dragService.cancel()` calls its optional `cancel` callback. The scene retains the initial hover target for the duration of a claim. A connection tool can still look up its drop port independently.
+
+`graph.dragService.cancel()` cancels component drags, claims and operations created by `startDrag()`. It also suppresses drag starts for pending presses. An active background camera pan or pinch has its own lifetime. Escape, pointer cancellation, loss of pointer capture, window blur, a hidden document or stopping the graph interrupts navigation. To reserve navigation for a tool from the outset, veto `press` or `pinch` start.
 
 ### Activation
 
-A primary-button release on the press target within `clickTolerance` qualifies as an activation. Two activations of the same pointer type on the same target can form a pair within `doubleClickInterval` and `doubleClickDistance`. Each event carries its releasing PointerEvent. A native HTML `click` without a pointer sequence, including Enter and Space on a button, belongs entirely to the control. Pointer presses on an associated HTML label or a control inside an open shadow root also stay with that control. A closed-shadow widget can stop its own `pointerdown` before it reaches the graph.
+A live press receives `release` on its original scene path, including outside the graph. A primary-button release within `clickTolerance` can produce a `click` only when both the physical DOM surface and the scene hit still belong to the original target. With pointer capture, lifting a finger outside the graph or over a newly opened HTML control ends the press without activating the scene. Two activations of the same pointer type on the same target can form a pair within `doubleClickInterval` and `doubleClickDistance`. Each event carries its releasing PointerEvent. A native HTML `click` without a pointer sequence, including Enter and Space on a button, belongs entirely to the control. Pointer presses on an associated HTML label or a control inside an open shadow root also stay with that control. A closed-shadow widget can stop its own `pointerdown` before it reaches the graph.
+
+After click delivery, the nearest interactive component on the original path that handles selection takes its default action. A background click clears selection. Calling `stopPropagation()` in capture, on a component, or in bubble controls which listeners run. Call `preventDefault()` on the click to veto the selection change.
 
 | Graph setting | Single activation | Qualifying pair |
 | --- | --- | --- |
@@ -59,7 +65,11 @@ The graph stylesheet suppresses native text selection on the scene surface. Text
 
 ### Two-finger navigation
 
-The default `settings.touchPolicy` is `"editor"`. A swipe on the background pans the camera, a draggable component can claim a one-finger drag, and two fingers can pan and zoom. For an embedded graph that should let the host page scroll and zoom, set `settings.touchPolicy` to `"page"` before contact. Both policies support taps and holds.
+The default `settings.touchPolicy` is `"editor"`. With `settings.camera.navigation` enabled, a swipe on the background pans the camera and two fingers can pan and zoom. Disabling camera navigation keeps component dragging and pinch event delivery available to tools. For an embedded graph that should let the host page scroll and zoom, set `settings.touchPolicy` to `"page"` before contact. Both policies support taps and holds. In editor mode, a swipe that starts on the scene stays with the graph when it crosses the edge. A swipe that starts on the surrounding page stays with the page.
+
+In `"page"` mode, the graph leaves the host's CSS `touch-action` in effect. The first touch on the scene emits `press`. A second touch cancels a pending tap or hold, and the graph skips touch `dragstart` and `pinch`. When the browser takes over for scrolling or zooming, a native `pointercancel` aborts the press signal without a graph `release`. If the browser delivers `pointerup` after a drag, the graph emits `release` and skips the click.
+
+An embedded editor can offer an “Edit graph” button that switches to `"editor"` before the next gesture. Switching on the second finger cannot reclaim a gesture the browser already owns. See [how browsers determine touch behavior](https://www.w3.org/TR/pointerevents3/#determining-supported-direct-manipulation-behavior).
 
 ```ts
 block.on("pinch", ({ phase, point, distance, preventDefault }) => {
@@ -68,7 +78,7 @@ block.on("pinch", ({ phase, point, distance, preventDefault }) => {
 });
 ```
 
-A second finger can join a pending touch or a background camera pan. The nearest interactive ancestor shared by both touches receives `pinch`, or the graph receives it when they have separate scene paths. The target, route and scale filter stay fixed until `end` or `cancel`. Each event carries both pointers in down order, their midpoint as `point`, and their separation in CSS pixels as `distance`. A synchronous veto on `start` reserves navigation for the listener. Otherwise the camera applies translation and zoom together after `update` listeners. Lifting either finger leaves the other ready to pan from its current position. After a port or block has claimed a drag, only its initiating contact can move or finish it. A third finger or a mixed pen/touch pair cannot take over.
+A second finger can join a pending touch or a background camera pan. The nearest interactive ancestor shared by both touches receives `pinch`, or the graph receives it when they have separate scene paths. The target, route and scale filter stay fixed until `end` or `cancel`. Each event carries both pointers in down order, their midpoint as `point`, and their separation in CSS pixels as `distance`. A synchronous veto on `start` reserves navigation for the listener. With camera navigation enabled and no veto, the camera applies translation and zoom together after `update` listeners. If the application moves or scales the camera during the gesture, the next update continues from that transform and the previous finger positions. Lifting either finger leaves the other ready to pan from its current position. After a port or block has claimed a drag, only its initiating contact can move or finish it. A third finger or a mixed pen/touch pair cannot take over.
 
 ### The model: events walk up the component tree
 

@@ -20,8 +20,8 @@ function belongsToGraph(target: EventTarget | null, root: HTMLElement): target i
   return target instanceof Element && target.closest(`.${GRAPH_ROOT_CLASS_NAME}`) === root;
 }
 
-function isScenePress(event: PointerEvent, root: HTMLElement): boolean {
-  for (const node of event.composedPath()) {
+function isSceneSurface(path: Iterable<EventTarget>, root: HTMLElement): boolean {
+  for (const node of path) {
     if (!(node instanceof Element)) continue;
     if (
       node.matches("button,input,select,textarea,a[href],details > summary:first-of-type,:read-write") ||
@@ -33,17 +33,27 @@ function isScenePress(event: PointerEvent, root: HTMLElement): boolean {
   return false;
 }
 
-function releasedInGraph(event: PointerEvent, root: HTMLElement): boolean {
-  const path = event.composedPath();
-  const tree = root.getRootNode();
-  if (tree instanceof ShadowRoot && !path.includes(tree)) {
-    // A closed shadow ancestor hides the true release target from document capture.
-    for (let shadow: Node = tree; shadow instanceof ShadowRoot; shadow = shadow.host.getRootNode()) {
-      if (path.includes(shadow.host)) return belongsToGraph(tree.elementFromPoint(event.clientX, event.clientY), root);
-    }
-    return false;
+function* physicalPath(tree: Document | ShadowRoot, event: PointerEvent): Iterable<Element> {
+  const { clientX, clientY } = event;
+  let hit = tree.elementFromPoint(clientX, clientY);
+  while (hit?.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint?.(clientX, clientY);
+    if (!inner || inner === hit) break;
+    hit = inner;
   }
-  return path.find((node) => node instanceof Element && node.classList.contains(GRAPH_ROOT_CLASS_NAME)) === root;
+  while (hit) {
+    yield hit;
+    const parent = hit.parentNode;
+    hit = hit.assignedSlot ?? (parent instanceof ShadowRoot ? parent.host : hit.parentElement);
+  }
+}
+
+function releasedOnScene(event: PointerEvent, root: HTMLElement): boolean {
+  const tree = root.getRootNode();
+  const surface = tree instanceof ShadowRoot ? tree : root.ownerDocument;
+  // The event path can name a capture owner, including one retargeted through a closed shadow root.
+  const path = typeof surface.elementFromPoint === "function" ? physicalPath(surface, event) : event.composedPath();
+  return isSceneSurface(path, root);
 }
 
 export class PointerInput {
@@ -200,7 +210,7 @@ export class PointerInput {
 
   private press = (event: PointerEvent): void => {
     const root = this.graph.layers.$root;
-    if (!root || event.defaultPrevented || !isScenePress(event, root)) return;
+    if (!root || event.defaultPrevented || !isSceneSurface(event.composedPath(), root)) return;
     if (event.button !== 0 && event.button !== 1) return;
     const first = this.activePresses.values().next().value;
     if (this.cancelSurfacePress || (first && !this.canPair(first, event))) {
@@ -248,7 +258,8 @@ export class PointerInput {
       signal: session.pressLifetime.signal,
     });
     session.allowDefaults &&= !press.defaultPrevented && !event.defaultPrevented;
-    if (session.allowDefaults && settings.canDragCamera && event.button === 1) event.preventDefault();
+    if (session.allowDefaults && event.button === 1 && this.graph.rootStore.settings.$settings.peek().camera.navigation)
+      event.preventDefault();
     return session;
   }
 
@@ -299,7 +310,7 @@ export class PointerInput {
     session.latest = event;
     if (event.clientX === previous.clientX && event.clientY === previous.clientY) return;
     if (this.pinch) this.pinch.deliver("update", event);
-    else if (session.allowDefaults && this.graph.rootStore.settings.getConfigFlag("canDragCamera")) {
+    else if (session.allowDefaults && this.graph.rootStore.settings.$settings.peek().camera.navigation) {
       this.graph.cameraService.move(event.clientX - previous.clientX, event.clientY - previous.clientY);
     }
   }
@@ -327,7 +338,7 @@ export class PointerInput {
     });
     if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
     const { down, owner, start } = session;
-    const move = { event, crossing };
+    const move = { event, crossing, hasLiveTarget: session.hasLiveTarget };
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,
@@ -368,7 +379,7 @@ export class PointerInput {
     }
     if (hasHover(event)) this.hover.releaseAt(event);
     const point = this.graph.getPointInCameraSpace(event);
-    const eligible = session.acceptsClick(event) && releasedInGraph(event, root);
+    const eligible = session.acceptsClick(event) && releasedOnScene(event, root);
     session.phase = "released";
     this.activePresses.delete(event.pointerId);
     const release = session.hasLiveTarget()
@@ -448,10 +459,10 @@ export class PointerInput {
 
   private deliverClick(session: PressSession, event: PointerEvent, point: CameraPoint, isLive: () => boolean): void {
     const { path, hit, level } = session;
-    dispatchGesture(this.graph, path, event, point, level, "click", (click, delivered) => {
+    dispatchGesture(this.graph, path, event, point, level, "click", (click) => {
       if (!isLive()) return;
-      for (let i = 0; i < delivered; i++) {
-        if (path[i].isInteractive() && path[i].applyClickDefault(click)) return;
+      for (const node of path) {
+        if (node.isInteractive() && node.applyClickDefault(click)) return;
       }
       if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
     });

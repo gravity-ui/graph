@@ -12,19 +12,19 @@ test("setViewConfiguration applies its argument and preserves resolved neighbors
   const { result, unmount } = renderHook(() =>
     useGraph({
       graph,
-      viewConfiguration: { colors: { block: { border: "#111111" } }, constants: { camera: { SPEED: 1 } } },
+      viewConfiguration: { colors: { block: { border: "#111111" } }, constants: { system: { GRID_SIZE: 1 } } },
     })
   );
   act(() =>
     result.current.setViewConfiguration({
       colors: { block: { border: "#222222" } },
-      constants: { camera: { SPEED: 2 } },
+      constants: { system: { GRID_SIZE: 2 } },
     })
   );
   expect(graph.graphColors.block.border).toBe("#222222");
   expect(graph.graphColors.block.background).toBeDefined();
-  expect(graph.graphConstants.camera.SPEED).toBe(2);
-  expect(graph.graphConstants.camera.PAN_SPEED).toBe(1);
+  expect(graph.graphConstants.system.GRID_SIZE).toBe(2);
+  expect(graph.graphConstants.system.USABLE_RECT_GAP).toBe(400);
   unmount();
   graph.unmount();
 });

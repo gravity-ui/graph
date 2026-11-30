@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 
-import { ECanDrag, Graph, TGraphConfig, TGraphSettingsConfig, TStyleRule } from "@gravity-ui/graph";
+import { ECanDrag, Graph, TGraphConfig, TGraphSettingsPatch, TStyleRule } from "@gravity-ui/graph";
 import { ThemeProvider } from "@gravity-ui/uikit";
 import type { Meta } from "@storybook/react-webpack5";
 
@@ -11,13 +11,15 @@ export const GraphApp = ({
   constants,
   rules,
   canDrag,
+  cameraNavigation,
   ...settings
 }: {
   config: TGraphConfig;
   constants?: TGraphComponentProps["constants"];
   /** Style rules of the story's custom blocks, registered on the graph's scene while the story is mounted. */
   rules?: readonly TStyleRule[];
-} & Partial<TGraphSettingsConfig>) => {
+  cameraNavigation?: boolean;
+} & TGraphSettingsPatch) => {
   const graphRef = useRef<Graph | undefined>(undefined);
 
   useEffect(() => graphRef.current?.scene.styles.add(rules ?? []), [rules]);
@@ -33,9 +35,12 @@ export const GraphApp = ({
 
   useEffect(() => {
     if (graphRef.current) {
-      graphRef.current.updateSettings(settings);
+      graphRef.current.updateSettings({
+        ...settings,
+        camera: { ...settings.camera, navigation: cameraNavigation ?? settings.camera?.navigation },
+      });
     }
-  }, [settings, graphRef]);
+  }, [settings, cameraNavigation]);
 
   return (
     <ThemeProvider theme={"light"}>
@@ -50,13 +55,10 @@ export const graphEditorMeta: Meta<typeof GraphApp> = {
     layout: "fullscreen",
   },
   argTypes: {
-    canDragCamera: {
+    cameraNavigation: {
+      name: "camera.navigation",
       control: "boolean",
-      description: "Allow drag camera's viewport",
-    },
-    canZoomCamera: {
-      control: "boolean",
-      description: "Allow zoom camera",
+      description: "Enable built-in camera pan and zoom gestures",
     },
     canDrag: {
       control: "select",
@@ -81,10 +83,9 @@ export const graphEditorMeta: Meta<typeof GraphApp> = {
     },
   },
   args: {
+    cameraNavigation: true,
     useBezierConnections: true,
     showConnectionLabels: false,
-    canDragCamera: true,
-    canZoomCamera: true,
     scaleFontSize: 1,
     showConnectionArrows: true,
     viewportCulling: true,

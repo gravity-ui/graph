@@ -349,7 +349,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
     function startPressed(settings: Record<string, unknown> = {}): void {
       const root = document.body.appendChild(document.createElement("div"));
       Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-      graph = new Graph({ settings: { canDragCamera: false, ...settings } }, root);
+      graph = new Graph({ settings: { camera: { navigation: false }, ...settings } }, root);
       graph.setEntities({ blocks: [{ ...block("p", 100), y: 80, width: 200, height: 100 }], connections: [] });
       graph.cameraService.set({ width: 1000, height: 800, x: 0, y: 0, scale: 1 });
       graph.start();

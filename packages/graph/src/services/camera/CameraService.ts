@@ -19,8 +19,6 @@ export type TCameraState = {
   width: number;
   height: number;
   scale: number;
-  scaleMin: number;
-  scaleMax: number;
   relativeX: number;
   relativeY: number;
   relativeWidth: number;
@@ -80,8 +78,6 @@ export const getInitCameraState = (): TCameraState => {
     relativeWidth: 0,
     relativeHeight: 0,
     scale: 0.5,
-    scaleMax: 1,
-    scaleMin: 0.01,
     viewportInsets: { left: 0, right: 0, top: 0, bottom: 0 },
     autoPanningEnabled: false,
   };
@@ -282,23 +278,21 @@ export class CameraService extends Emitter {
    */
   public zoom(x: number, y: number, scale: number) {
     const center = Point(x, y);
-    this.set(anchoredTransform(this.state, center, center, clamp(scale, this.state.scaleMin, this.state.scaleMax)));
+    const { scaleMin, scaleMax } = this.graph.rootStore.settings.$settings.peek().camera;
+    this.set(anchoredTransform(this.state, center, center, clamp(scale, scaleMin, scaleMax)));
   }
 
   /** @internal Returns false when the next sample should start from the current committed camera. */
   public applyPinch(baseline: PinchCameraBaseline, center: TPoint, distance: number): boolean {
-    const settings = this.graph.rootStore.settings;
-    const pan = settings.getConfigFlag("canDragCamera");
-    const zoom = settings.getConfigFlag("canZoomCamera");
-    if (!pan && !zoom) return false;
+    const { navigation, scaleMin, scaleMax } = this.graph.rootStore.settings.$settings.peek().camera;
+    if (!navigation) return false;
 
     // Subpixel separations have no stable scale ratio. The midpoint can still pan the camera.
     const stable = baseline.distance >= 1 && distance >= 1;
-    const scale =
-      zoom && stable
-        ? clamp((baseline.camera.scale * distance) / baseline.distance, this.state.scaleMin, this.state.scaleMax)
-        : this.state.scale;
-    const transform = anchoredTransform(baseline.camera, baseline.center, pan ? center : baseline.center, scale);
+    const scale = stable
+      ? clamp((baseline.camera.scale * distance) / baseline.distance, scaleMin, scaleMax)
+      : this.state.scale;
+    const transform = anchoredTransform(baseline.camera, baseline.center, center, scale);
     if (transform.x !== this.state.x || transform.y !== this.state.y || scale !== this.state.scale) {
       this.set(transform);
     }
@@ -318,8 +312,9 @@ export class CameraService extends Emitter {
     } else {
       viewportSize = useVisible ? Math.max(0, this.state.height - insets.top - insets.bottom) : this.state.height;
     }
-    if (size === 0) return this.state.scaleMax;
-    return clamp(Number(viewportSize / size), this.state.scaleMin, this.state.scaleMax);
+    const { scaleMin, scaleMax } = this.graph.rootStore.settings.$settings.peek().camera;
+    if (size === 0) return scaleMax;
+    return clamp(Number(viewportSize / size), scaleMin, scaleMax);
   }
 
   public getScaleRelativeDimensions(width: number, height: number, options?: { respectInsets?: boolean }) {

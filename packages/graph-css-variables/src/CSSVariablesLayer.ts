@@ -4,7 +4,12 @@ import merge from "lodash/merge";
 import StyleObserver from "style-observer";
 
 import { DEFAULT_CSS_VARIABLES_LAYER_PROPS, SUPPORTED_CSS_VARIABLES } from "./constants";
-import { filterSupportedCSSChanges, mapCSSChangesToGraphColors, mapCSSChangesToGraphConstants } from "./mapping";
+import {
+  filterSupportedCSSChanges,
+  mapCSSChangesToGraphColors,
+  mapCSSChangesToGraphConstants,
+  mapCSSChangesToGraphSettings,
+} from "./mapping";
 import type { CSSVariableChange, CSSVariablesLayerProps, CSSVariablesLayerState } from "./types";
 
 interface CSSVariablesObserver {
@@ -30,18 +35,13 @@ function fromProxyValue(value: string): string {
   return value.trim() === UNSET_VALUE ? "" : value;
 }
 
-/**
- * CSSVariablesLayer: Synchronizes CSS variables with graph colors and constants
- *
- * Creates an empty HTML div with specified CSS class and monitors CSS variable changes
- * using style-observer package. Automatically maps CSS variables to TGraphColorsPatch and
- * TGraphConstantsPatch and applies changes via graph.setColors() and graph.setConstants().
- */
+/** Applies observed CSS variables to graph colors, constants and camera settings. */
 export class CSSVariablesLayer extends Layer<CSSVariablesLayerProps, LayerContext, CSSVariablesLayerState> {
   public state: CSSVariablesLayerState = {
     isObserving: false,
     colors: {},
     constants: {},
+    settings: {},
   };
 
   private containerElement: HTMLDivElement | null = null;
@@ -301,32 +301,24 @@ export class CSSVariablesLayer extends Layer<CSSVariablesLayerProps, LayerContex
     }
   }
 
-  /**
-   * Applies CSS variable changes to graph colors and constants
-   */
   private applyChangesToGraph(changes: CSSVariableChange[]): void {
     try {
-      // Map changes to graph colors
-      const colorChanges = mapCSSChangesToGraphColors(changes);
-      const constantChanges = mapCSSChangesToGraphConstants(changes);
+      const colors = mapCSSChangesToGraphColors(changes);
+      const constants = mapCSSChangesToGraphConstants(changes);
+      const settings = mapCSSChangesToGraphSettings(changes);
+      const previous = this.getState();
 
-      if (Object.keys(colorChanges).length === 0 && Object.keys(constantChanges).length === 0) {
-        return;
+      if (Object.keys(colors).length) {
+        this.context.graph.setColors(colors);
+        this.setState({ colors: merge({}, previous.colors, colors) });
       }
-
-      const colors = merge({}, this.state.colors, colorChanges);
-      const constants = merge({}, this.state.constants, constantChanges);
-
-      this.setState({ colors, constants });
-
-      this.context.graph.setColors(colors);
-      if (this.props.debug) {
-        console.log("CSSVariablesLayer: Applied color changes:", colorChanges);
+      if (Object.keys(constants).length) {
+        this.context.graph.setConstants(constants);
+        this.setState({ constants: merge({}, previous.constants, constants) });
       }
-
-      this.context.graph.setConstants(constants);
-      if (this.props.debug) {
-        console.log("CSSVariablesLayer: Applied constant changes:", constantChanges);
+      if (Object.keys(settings).length) {
+        this.context.graph.updateSettings(settings);
+        this.setState({ settings: merge({}, previous.settings, settings) });
       }
     } catch (error) {
       console.error("CSSVariablesLayer: Failed to apply changes to graph:", error);

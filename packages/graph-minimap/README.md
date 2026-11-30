@@ -21,7 +21,7 @@ graph.addLayer(MiniMapLayer, {
 graph.start();
 ```
 
-A tap on the minimap centers the graph camera. With the default `touchPolicy: "editor"`, dragging the viewport with a finger moves the camera. Set the graph’s `touchPolicy` to `"page"` to let a swipe scroll the host page. Detaching the minimap cancels its pending or active drag.
+With the default `settings.camera.navigation: true`, tapping the minimap centers the graph camera. Set `navigation: false` to display the viewport while disabling minimap clicks and drags. With the default `touchPolicy: "editor"`, dragging the viewport with a finger moves the camera. Set the graph’s `touchPolicy` to `"page"` to let a swipe scroll the host page. Detaching the minimap cancels its pending or active drag.
 
 ## What it draws
 

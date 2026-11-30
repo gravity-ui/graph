@@ -24,8 +24,7 @@ if (!container) throw new Error("No #graph-container element");
 const graph = new Graph(
   {
     settings: {
-      canDragCamera: true,
-      canZoomCamera: true,
+      camera: { navigation: true },
       useBezierConnections: true,
       // other settings...
     },
@@ -75,9 +74,7 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `touchPolicy` | `"editor"` \| `"page"` | `"editor"` | Enables one-finger dragging and two-finger camera navigation. Choose `"page"` before contact for native scrolling and zoom in an embedded graph. |
 | `longPressDuration` | number | `500` | Hold duration in milliseconds for touch and pen |
 | `retargetHoverOnCameraChange` | boolean | `false` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
-| `resolveWheelIntent` | `(event: WheelEvent) => EWheelIntent` | `defaultResolveWheelIntent` | Scroll pans. Ctrl/Cmd + scroll zooms. See [wheel policies](./wheel-intent.md). |
-| `canDragCamera` | boolean | `true` | Controls whether the camera can be dragged (panned) |
-| `canZoomCamera` | boolean | `true` | Controls whether the camera can be zoomed in/out |
+| `camera` | object | See below | Built-in navigation, zoom limits, wheel behavior and drag edge scrolling. |
 | `canDrag` | `ECanDrag` or an object with pointer overrides | `{ default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED }` | Controls built-in component dragging. An object requires `default` and accepts optional `mouse`, `pen` and `touch` rules. |
 | `scaleFontSize` | number | `1` | Scale factor for font sizes throughout the graph |
 | `showConnectionArrows` | boolean | `true` | Controls visibility of arrows at the end of connections |
@@ -95,11 +92,32 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `webglBackend` | () => Promise<ISceneBackendModule> | built-in dynamic import | Loader of the WebGL backend module, used when `renderer` is `'webgl'` |
 | `cameraAwareText` | boolean | `true` | Whether scene texts may follow the camera. `cameraAware` texts keep a fixed screen size and re-fit their box as the camera zooms; `false` makes every scene text world-sized, whatever its primitive and the styles say. It is the switch for weak devices, which an app may hand to its users. A change redraws the scene (WebGL lays its camera-aware texts out again); no block rebuilds its look. `graph.scene.$cameraAwareText` is the setting as a signal, and `graph.scene.explain()` reports `cameraAwareText: "forced-off"` while it is off. See [Text primitives](./scene.md#text-primitives) |
 
+### Camera settings
+
+Pass only the fields you want to configure under `settings.camera`. To update a running graph, use
+`graph.updateSettings({ camera: { wheel: { panSpeed: 2 } } })`. This preserves the resolver and other wheel settings.
+`graph.resetSettings(["camera"])` restores the camera configuration from the constructor.
+
+| Field in `settings.camera` | Default | Purpose |
+| --- | --- | --- |
+| `navigation` | `true` | Allow built-in user navigation on the canvas and minimap, including drag edge scrolling. Set to `false` to keep the viewport under application control. |
+| `scaleMin` / `scaleMax` | `0.01` / `1` | Minimum and maximum scale for zoom, pinch and fit-to-content. Both must be finite and satisfy `0 < scaleMin <= scaleMax`. |
+| `wheel.resolveIntent` | `defaultResolveWheelIntent` | Choose pan or zoom for a native wheel event. Ordinary scrolling pans and Ctrl/Cmd + scrolling zooms. [Wheel policies](./wheel-intent.md) |
+| `wheel.panSpeed` | `1` | Multiplier for wheel pan, including trackpad scrolling. |
+| `wheel.zoomSpeed` | `1` | Multiplier for wheel zoom. |
+| `wheel.zoomStep` | `0.008` | Base step in log scale for wheel zoom. Equal steps in opposite directions are reciprocal. |
+| `wheel.pinchZoomSpeed` | `1` | Additional wheel zoom multiplier for pixel-mode Ctrl/Cmd input, including trackpad pinch. |
+| `autoPan.threshold` | `50` | Distance from a viewport edge in CSS pixels at which an active drag begins to scroll. |
+| `autoPan.speed` | `5` | Maximum edge scrolling speed in CSS pixels per frame. |
+
+`navigation: false` leaves programmatic camera control, component dragging and selection available.
+Use the top-level `touchPolicy: "page"` when the browser should handle page scrolling and zooming on touch.
+
 ### Dragging selected blocks on touch
 
 By default a mouse or pen can start dragging an unselected block once it has moved 5 CSS pixels from the press. A finger can drag a block that was selected when the touch began.
 
-In editor touch mode, swiping the body of an unselected block pans the camera when `canDragCamera` is enabled. Tap the block to select it, then drag it with the next touch. The graph checks which components were selected when that touch began. With `clickPolicy: "exclusive"`, wait for selection to appear before starting the drag. A layer can still claim a drag on a port to create a connection.
+In editor touch mode, swiping the body of an unselected block pans the camera when `camera.navigation` is enabled. Tap the block to select it, then drag it with the next touch. The graph checks which components were selected when that touch began. With `clickPolicy: "exclusive"`, wait for selection to appear before starting the drag. A layer can still claim a drag on a port to create a connection.
 
 Set `canDrag: ECanDrag.NONE` to keep blocks fixed for all pointers, or `ECanDrag.ALL` to allow direct dragging for all pointers. In the object form, omitted and unrecognized pointer types use `default`.
 
@@ -170,13 +188,6 @@ Constants control the sizing, spacing, and other numerical values used throughou
 | `CAMERA_VIEWPORT_TRESHOLD` | `0.5` | Threshold for camera viewport |
 | `VISIBILITY_TILE_SIZE` | `1024` | Edge of a visibility tile in world units (see `viewportCulling`); read when a layer applies culling: at construction, when `viewportCulling` is turned back on, and on `updateCulling()`; connection batches also read it (with `PATH2D_CHUNK_TILES`) when the connections component is constructed |
 
-### Camera Constants
-
-| Constant | Default | Description |
-|----------|---------|-------------|
-| `SPEED` | `1` | Multiplier for the relative camera zoom speed |
-| `STEP` | `0.008` | Base log-scale step for camera zoom; equal zoom-in and zoom-out steps are reciprocal |
-
 ### Block Constants
 
 | Constant | Default | Description |
@@ -222,8 +233,7 @@ graph.updateSettings({
 
 ```typescript
 graph.updateSettings({
-  canDragCamera: true,
-  canZoomCamera: true,
+  camera: { navigation: true },
   canDrag: ECanDrag.NONE,
 });
 // Connection creation is off unless ConnectionEditingLayer from @gravity-ui/graph-connection-editing is mounted.
@@ -233,8 +243,7 @@ graph.updateSettings({
 
 ```typescript
 graph.updateSettings({
-  canDragCamera: true,
-  canZoomCamera: true,
+  camera: { navigation: true },
   showConnectionArrows: true,
   showConnectionLabels: true,
   useBlocksAnchors: true,

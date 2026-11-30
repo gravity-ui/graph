@@ -35,9 +35,49 @@ export enum ECanDrag {
   NONE = "none",
 }
 
+export type TCameraSettings = {
+  /** Allow built-in camera navigation through the scene, minimap and drag edge autopan. */
+  navigation: boolean;
+  scaleMin: number;
+  scaleMax: number;
+  wheel: {
+    /** Defaults to pan, or zoom when Ctrl or Cmd is held. */
+    resolveIntent: TResolveWheelIntent;
+    panSpeed: number;
+    zoomSpeed: number;
+    /** Logarithmic scale increment per wheel unit, before speed multipliers. */
+    zoomStep: number;
+    /** Extra multiplier for trackpad pinch reported as a wheel event. */
+    pinchZoomSpeed: number;
+  };
+  autoPan: {
+    /** Distance from the viewport edge in CSS pixels. */
+    threshold: number;
+    /** Base distance in CSS pixels per frame. */
+    speed: number;
+  };
+};
+
+type TCameraSettingsPatch = Partial<Omit<TCameraSettings, "wheel" | "autoPan">> & {
+  wheel?: Partial<TCameraSettings["wheel"]>;
+  autoPan?: Partial<TCameraSettings["autoPan"]>;
+};
+
+function mergeCameraSettings(current: TCameraSettings, patch?: TCameraSettingsPatch): TCameraSettings {
+  if (!patch) return current;
+  const { wheel, autoPan, ...settings } = patch;
+  const camera = mergeDefined(current, settings);
+  const { scaleMin, scaleMax } = camera;
+  if (!Number.isFinite(scaleMin) || !Number.isFinite(scaleMax) || scaleMin <= 0 || scaleMin > scaleMax) {
+    throw new RangeError("Camera scale limits must be finite and satisfy 0 < scaleMin <= scaleMax");
+  }
+  camera.wheel = mergeDefined(current.wheel, wheel);
+  camera.autoPan = mergeDefined(current.autoPan, autoPan);
+  return camera;
+}
+
 export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection extends TConnection = TConnection> = {
-  canDragCamera: boolean;
-  canZoomCamera: boolean;
+  camera: TCameraSettings;
   /** One rule for all pointers, or a default with overrides for individual pointer types. */
   canDrag: ECanDrag | { default: ECanDrag; mouse?: ECanDrag; pen?: ECanDrag; touch?: ECanDrag };
   /**
@@ -87,8 +127,6 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
    * Default: false
    */
   retargetHoverOnCameraChange: boolean;
-  /** Defaults to pan. Ctrl or Cmd with the wheel zooms at the cursor. */
-  resolveWheelIntent: TResolveWheelIntent;
   /**
    * Maps camera scale to block zoom tier (minimalistic / schematic / detailed).
    * Always set at runtime; `setupSettings` falls back to the exported `defaultGetCameraBlockScaleLevel` when omitted.
@@ -118,14 +156,20 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
 /** Partial public settings input. Undefined never resets or clears a value. */
 export type TGraphSettingsPatch<B extends TBlock = TBlock, C extends TConnection = TConnection> = Omit<
   Partial<TGraphSettingsConfig<B, C>>,
-  "blockComponents"
+  "blockComponents" | "camera"
 > & {
+  camera?: TCameraSettingsPatch;
   blockComponents?: Partial<TGraphSettingsConfig<B, C>["blockComponents"]>;
 };
 
 export const DefaultSettings: TGraphSettingsConfig = {
-  canDragCamera: true,
-  canZoomCamera: true,
+  camera: {
+    navigation: true,
+    scaleMin: 0.01,
+    scaleMax: 1,
+    wheel: { resolveIntent: defaultResolveWheelIntent, panSpeed: 1, zoomSpeed: 1, zoomStep: 0.008, pinchZoomSpeed: 1 },
+    autoPan: { threshold: 50, speed: 5 },
+  },
   canDrag: { default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED },
   dragThreshold: 5,
   clickTolerance: 3,
@@ -147,7 +191,6 @@ export const DefaultSettings: TGraphSettingsConfig = {
   blockComponents: {},
   connection: undefined,
   background: undefined,
-  resolveWheelIntent: defaultResolveWheelIntent,
   getCameraBlockScaleLevel: defaultGetCameraBlockScaleLevel,
   renderer: "canvas",
   yieldBeforeSceneLoad: false,
@@ -190,9 +233,10 @@ export class GraphEditorSettings {
 
   public setupSettings(config: TGraphSettingsPatch = {}) {
     const current = this.$settings.value;
-    const { blockComponents, ...settings } = config;
+    const { blockComponents, camera, ...settings } = config;
     this.$settings.value = {
       ...mergeDefined(current, settings),
+      camera: mergeCameraSettings(current.camera, camera),
       blockComponents: mergeDefined(current.blockComponents, blockComponents),
     };
   }
@@ -209,7 +253,7 @@ export class GraphEditorSettings {
   }
 
   public wheelIntentFromEvent(event: WheelEvent): EWheelIntent {
-    return this.$settings.value.resolveWheelIntent(event);
+    return this.$settings.value.camera.wheel.resolveIntent(event);
   }
 
   public $connectionsSettings = computed(() => {

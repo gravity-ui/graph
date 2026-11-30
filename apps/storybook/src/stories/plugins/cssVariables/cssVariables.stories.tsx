@@ -28,12 +28,7 @@ const SAMPLE_BLOCKS = generatePrettyBlocks({ layersCount: 3, connectionsPerLayer
 function CSSVariablesExample() {
   const [theme, setTheme] = useState<"light" | "dark" | "custom">("light");
 
-  const { graph, setEntities, start } = useGraph({
-    settings: {
-      canDragCamera: true,
-      canZoomCamera: true,
-    },
-  });
+  const { graph, setEntities, start } = useGraph({});
 
   // Add CSS Variables Layer
   useLayer(graph, CSSVariablesLayer, {
@@ -86,7 +81,7 @@ function CSSVariablesExample() {
               <code>--graph-connection-background</code>
             </li>
             <li>
-              <code>--graph-canvas-background</code>
+              <code>--graph-camera-pan-speed</code>
             </li>
           </ul>
         </div>
@@ -111,7 +106,7 @@ This example demonstrates the CSS Variables Layer plugin which allows styling th
 
 Key features:
 - Real-time CSS variable monitoring
-- Automatic mapping to graph colors and constants
+- Automatic mapping to graph colors, constants and camera wheel settings
 - Live debugging in DevTools
 - Theme switching support
 - Performance optimized with empty container div
@@ -124,12 +119,7 @@ Try changing themes or open DevTools to modify CSS variables directly!
 };
 
 function AdvancedExample() {
-  const { graph, setEntities, start } = useGraph({
-    settings: {
-      canDragCamera: true,
-      canZoomCamera: true,
-    },
-  });
+  const { graph, setEntities, start } = useGraph({});
 
   useLayer(graph, CSSVariablesLayer, {
     containerClass: "graph-container",

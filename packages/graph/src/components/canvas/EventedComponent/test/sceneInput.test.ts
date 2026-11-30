@@ -234,21 +234,44 @@ describe("scene input delivery", () => {
     expect(state?.selected).toBe(true);
   });
 
-  it("keeps an ancestor's click default off a stopped child path, while the target can run its own default", () => {
-    const state = graph.rootStore.blocksList.getBlockState("a");
+  it("keeps the block's default when a child stops click delivery", () => {
     button?.on("click", (event) => event.stopPropagation());
-    block.on("click", (event) => {
-      log.push("block");
-      event.stopPropagation();
-    });
+    block.on("click", () => log.push("block"));
     graph.on("click", () => log.push("graph"));
     click(BUTTON);
     expect(log).toEqual([]);
-    expect(state?.selected).toBe(false);
-    click(BODY);
-    expect(log).toEqual(["block"]);
-    expect(state?.selected).toBe(true);
+    expect(graph.blocks.getBlockState("a")?.selected).toBe(true);
   });
+
+  it.each([true, false])(
+    "separates click delivery from selection on the block and background (capture=%s)",
+    (capture) => {
+      const state = graph.blocks.getBlockState("a");
+      let veto = false;
+      graph.on(
+        "click",
+        (event) => {
+          event.stopPropagation();
+          if (veto) event.preventDefault();
+        },
+        { capture }
+      );
+      block.on("click", () => log.push("block"));
+
+      click(BODY);
+      expect(log).toEqual(capture ? [] : ["block"]);
+      expect(state?.selected).toBe(true);
+      veto = true;
+      click(EMPTY);
+      expect(state?.selected).toBe(true);
+      veto = false;
+      click(EMPTY);
+      expect(state?.selected).toBe(false);
+      veto = true;
+      click(BODY);
+      expect(state?.selected).toBe(false);
+    }
+  );
 
   it("gives a draggable child its own claimed updates in world units and its initiating release", () => {
     const updates: number[][] = [];

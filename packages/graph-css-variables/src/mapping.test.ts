@@ -1,11 +1,13 @@
-import type { TGraphColors, TGraphConstants } from "@gravity-ui/graph";
+import type { TGraphColors, TGraphConstants, TGraphSettingsConfig } from "@gravity-ui/graph";
 
 import {
   filterSupportedCSSChanges,
   mapCSSChangesToGraphColors,
   mapCSSChangesToGraphConstants,
+  mapCSSChangesToGraphSettings,
   mapGraphColorsToCSSVariables,
   mapGraphConstantsToCSSVariables,
+  mapGraphSettingsToCSSVariables,
 } from "./mapping";
 
 describe("CSS variable mapping", () => {
@@ -15,6 +17,8 @@ describe("CSS variable mapping", () => {
     { name: "--graph-block-width", value: "240px" },
     { name: "--graph-grid-size", value: "16.7" },
     { name: "--graph-camera-speed", value: "fast" },
+    { name: "--graph-camera-step", value: "0.04" },
+    { name: "--graph-camera-pan-speed", value: "2" },
     { name: "--unrelated", value: "red" },
   ];
 
@@ -29,7 +33,20 @@ describe("CSS variable mapping", () => {
     expect(mapCSSChangesToGraphConstants(changes)).toEqual({
       block: { WIDTH: 240 },
       system: { GRID_SIZE: 16 },
-      camera: { SPEED: 0 },
+    });
+  });
+
+  it("maps the existing camera variables to wheel settings and exports the same names", () => {
+    expect(mapCSSChangesToGraphSettings(changes)).toEqual({
+      camera: { wheel: { zoomSpeed: 0, zoomStep: 0.04, panSpeed: 2 } },
+    });
+    const settings = {
+      camera: { wheel: { zoomSpeed: 3, zoomStep: 0.02, panSpeed: 1 } },
+    } as TGraphSettingsConfig;
+    expect(mapGraphSettingsToCSSVariables(settings)).toEqual({
+      "--graph-camera-speed": "3",
+      "--graph-camera-step": "0.02",
+      "--graph-camera-pan-speed": "1",
     });
   });
 

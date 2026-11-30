@@ -23,8 +23,6 @@ import "./WheelEventLogPanel.css";
 import "@gravity-ui/uikit/styles/styles.css";
 
 const GRAPH_SETTINGS: NonNullable<HookGraphParams["settings"]> = {
-  canDragCamera: true,
-  canZoomCamera: true,
   canDrag: ECanDrag.ALL,
   showConnectionArrows: false,
   scaleFontSize: 1,
@@ -54,9 +52,13 @@ function WheelIntentProbeStory({ mouseWheelBehavior }: WheelIntentProbeStoryProp
     () => ({
       settings: {
         ...GRAPH_SETTINGS,
-        resolveWheelIntent: (event: WheelEvent) => {
-          pendingRawRef.current = snapshotRawWheelEvent(event);
-          return baseResolveWheelIntent(event);
+        camera: {
+          wheel: {
+            resolveIntent: (event: WheelEvent) => {
+              pendingRawRef.current = snapshotRawWheelEvent(event);
+              return baseResolveWheelIntent(event);
+            },
+          },
         },
       },
     }),
@@ -166,7 +168,7 @@ const meta: Meta<typeof WheelIntentProbeStory> = {
     docs: {
       description: {
         component:
-          "Live capture of real WheelEvent payloads and resolveWheelIntent output. Use on Windows/macOS with mouse and trackpad, then copy JSON for heuristic tuning.",
+          "Live capture of real WheelEvent payloads and camera.wheel.resolveIntent output. Use on Windows/macOS with mouse and trackpad, then copy JSON for heuristic tuning.",
       },
     },
   },

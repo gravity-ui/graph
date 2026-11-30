@@ -112,17 +112,15 @@ export function dispatchGesture(
   point: CameraPoint,
   level: TSceneLevel,
   kind: RecognizedInput,
-  clickDefault?: (event: GraphClickEvent, delivered: number) => void
+  clickDefault?: (event: GraphClickEvent) => void
 ) {
-  let delivered = 0;
   const gesture = createInputEvent(path[0] ?? graph, event, point, kind);
   deliverGraphEvent(graph, gesture, true, level);
   for (const node of path) {
     if (gesture.propagationStopped) break;
-    delivered++;
     if (node.isInteractive()) deliverGraphEvent(node, gesture, false, level);
   }
   if (!gesture.propagationStopped) deliverGraphEvent(graph, gesture, false, level);
-  if (gesture.type === "click" && !gesture.defaultPrevented) clickDefault?.(gesture, delivered);
+  if (gesture.type === "click" && !gesture.defaultPrevented) clickDefault?.(gesture);
   return gesture;
 }

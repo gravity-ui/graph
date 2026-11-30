@@ -511,6 +511,16 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
     const { signal } = this.eventAbortController;
     let drag: ReturnType<typeof graph.dragService.startDrag> | undefined;
     let tap: PointerEvent | undefined;
+    let navigation: AbortController | undefined;
+    this.onSignal(graph.rootStore.settings.$settings, ({ camera }) => {
+      if (camera.navigation) navigation ??= new AbortController();
+      else {
+        navigation?.abort();
+        navigation = undefined;
+      }
+    });
+    signal.addEventListener("abort", () => navigation?.abort(), { once: true });
+
     const cancel = () => {
       tap = undefined;
       drag?.emit("cancel");
@@ -519,7 +529,7 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
 
     this.onCanvasEvent("pointerdown", (event) => {
       event.stopPropagation();
-      if (!event.isPrimary || !graph.input.reserveSurfacePress(event, signal, cancel)) return;
+      if (!navigation || !event.isPrimary || !graph.input.reserveSurfacePress(event, navigation.signal, cancel)) return;
       if (event.pointerType === "touch" && graph.rootStore.settings.$settings.peek().touchPolicy === "page") {
         // The browser may still take this contact for scrolling and send pointercancel.
         tap = event;

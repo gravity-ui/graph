@@ -1,103 +1,60 @@
-import type { TGraphColors, TGraphColorsPatch, TGraphConstants, TGraphConstantsPatch } from "@gravity-ui/graph";
+import type {
+  TGraphColors,
+  TGraphColorsPatch,
+  TGraphConstants,
+  TGraphConstantsPatch,
+  TGraphSettingsConfig,
+  TGraphSettingsPatch,
+} from "@gravity-ui/graph";
 import get from "lodash/get";
 import set from "lodash/set";
 
-import { CSS_VARIABLE_MAPPINGS, SUPPORTED_CSS_VARIABLES } from "./constants";
-import type { CSSVariableChange } from "./types";
-import { CSSVariableType, CSS_VALUE_CONVERTERS } from "./types";
+import { COLOR_MAPPINGS, CONSTANT_MAPPINGS, SETTINGS_MAPPINGS, SUPPORTED_CSS_VARIABLES } from "./constants";
+import type { CSSVariableChange, CSSVariableMappings } from "./types";
+import { CSS_VALUE_CONVERTERS } from "./types";
 
-/**
- * Converts CSS variable changes to TGraphColorsPatch partial update
- * @param changes - Array of CSS variable changes
- * @returns Partial TGraphColorsPatch object with changes
- */
+function mapChanges(changes: CSSVariableChange[], mappings: CSSVariableMappings) {
+  const patch = {};
+  for (const change of changes) {
+    const mapping = mappings.find((entry) => entry.cssVariable === change.name);
+    if (mapping) {
+      set(patch, mapping.graphPath, CSS_VALUE_CONVERTERS[mapping.typeConverter](change.value));
+    }
+  }
+  return patch;
+}
+
 export function mapCSSChangesToGraphColors(changes: CSSVariableChange[]): TGraphColorsPatch {
-  const result: TGraphColorsPatch = {};
-
-  for (const change of changes) {
-    if (!SUPPORTED_CSS_VARIABLES.has(change.name)) {
-      continue;
-    }
-
-    const mapping = CSS_VARIABLE_MAPPINGS.find((m) => m.cssVariable === change.name);
-    if (!mapping || mapping.typeConverter !== CSSVariableType.COLOR) {
-      continue;
-    }
-
-    const convertedValue = CSS_VALUE_CONVERTERS[mapping.typeConverter](change.value);
-    set(result, mapping.graphPath, convertedValue);
-  }
-
-  return result;
+  return mapChanges(changes, COLOR_MAPPINGS);
 }
 
-/**
- * Converts CSS variable changes to TGraphConstantsPatch partial update
- * @param changes - Array of CSS variable changes
- * @returns Partial TGraphConstantsPatch object with changes
- */
 export function mapCSSChangesToGraphConstants(changes: CSSVariableChange[]): TGraphConstantsPatch {
-  const result: TGraphConstantsPatch = {};
+  return mapChanges(changes, CONSTANT_MAPPINGS);
+}
 
-  for (const change of changes) {
-    if (!SUPPORTED_CSS_VARIABLES.has(change.name)) {
-      continue;
-    }
+export function mapCSSChangesToGraphSettings(changes: CSSVariableChange[]): TGraphSettingsPatch {
+  return mapChanges(changes, SETTINGS_MAPPINGS);
+}
 
-    const mapping = CSS_VARIABLE_MAPPINGS.find((m) => m.cssVariable === change.name);
-    if (!mapping || mapping.typeConverter === CSSVariableType.COLOR) {
-      continue;
-    }
-
-    const convertedValue = CSS_VALUE_CONVERTERS[mapping.typeConverter](change.value);
-    set(result, mapping.graphPath, convertedValue);
+function mapToCSSVariables(config: object, mappings: CSSVariableMappings): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const mapping of mappings) {
+    const value = get(config, mapping.graphPath);
+    if (value !== undefined) result[mapping.cssVariable] = String(value);
   }
-
   return result;
 }
 
-/**
- * Converts current graph colors to CSS variables object
- * @param colors - Current graph colors
- * @returns Object with CSS variable names as keys and color values as values
- */
 export function mapGraphColorsToCSSVariables(colors: TGraphColors): Record<string, string> {
-  const result: Record<string, string> = {};
-
-  for (const mapping of CSS_VARIABLE_MAPPINGS) {
-    if (mapping.typeConverter !== CSSVariableType.COLOR) {
-      continue;
-    }
-
-    const value = get(colors, mapping.graphPath);
-    if (value !== undefined) {
-      result[mapping.cssVariable] = String(value);
-    }
-  }
-
-  return result;
+  return mapToCSSVariables(colors, COLOR_MAPPINGS);
 }
 
-/**
- * Converts current graph constants to CSS variables object
- * @param constants - Current graph constants
- * @returns Object with CSS variable names as keys and constant values as values
- */
 export function mapGraphConstantsToCSSVariables(constants: TGraphConstants): Record<string, string> {
-  const result: Record<string, string> = {};
+  return mapToCSSVariables(constants, CONSTANT_MAPPINGS);
+}
 
-  for (const mapping of CSS_VARIABLE_MAPPINGS) {
-    if (mapping.typeConverter === CSSVariableType.COLOR) {
-      continue;
-    }
-
-    const value = get(constants, mapping.graphPath);
-    if (value !== undefined) {
-      result[mapping.cssVariable] = String(value);
-    }
-  }
-
-  return result;
+export function mapGraphSettingsToCSSVariables(settings: TGraphSettingsConfig): Record<string, string> {
+  return mapToCSSVariables(settings, SETTINGS_MAPPINGS);
 }
 
 /**

@@ -19,8 +19,6 @@ import { useFn } from "../../../useFn";
 import "@gravity-ui/uikit/styles/styles.css";
 
 const GRAPH_SETTINGS: NonNullable<HookGraphParams["settings"]> = {
-  canDragCamera: true,
-  canZoomCamera: true,
   canDrag: ECanDrag.ALL,
   showConnectionArrows: false,
   scaleFontSize: 1,
@@ -49,10 +47,14 @@ function GraphWithMouseWheelBehaviorScroll({ wheelPolicy }: MouseWheelBehaviorSt
     return {
       settings: {
         ...GRAPH_SETTINGS,
-        resolveWheelIntent: (event) => {
-          const intent = resolve(event);
-          setResolvedWheelIntent(intent);
-          return intent;
+        camera: {
+          wheel: {
+            resolveIntent: (event) => {
+              const intent = resolve(event);
+              setResolvedWheelIntent(intent);
+              return intent;
+            },
+          },
         },
       },
     };

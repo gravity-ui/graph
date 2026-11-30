@@ -1,3 +1,5 @@
+import { effect } from "@preact/signals-core";
+
 import { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { TGraphLayerContext } from "../../components/canvas/layers/graphLayer/GraphLayer";
 import { Component, ESchedulerPriority } from "../../lib";
@@ -11,12 +13,29 @@ import { schedule } from "../../utils/utils/schedule";
 import type { DragEmitter, DragStartMove } from "../input/dragSession";
 import { createDragSession, stopDragListening } from "../input/dragSession";
 
-import { ICamera, TCameraState } from "./CameraService";
+import { ICamera } from "./CameraService";
 
 export type TCameraProps = TComponentProps & {
   root?: HTMLElement;
   children: ChildDescriptor[];
 };
+
+function hasNativeWheelTarget(event: WheelEvent): boolean {
+  for (const element of event.composedPath()) {
+    if (element === event.currentTarget) break;
+    if (!(element instanceof Element)) continue;
+    if (element.matches("textarea,select")) return true;
+
+    const { overflowX, overflowY } = getComputedStyle(element);
+    if (
+      ((overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) ||
+      ((overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export class Camera extends EventedComponent<TCameraProps, TComponentState, TGraphLayerContext> {
   private camera: ICamera;
@@ -39,18 +58,17 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
 
     this.addWheelListener();
 
-    this.unsubscribeCamera = this.context.graph.$camera.subscribe(this.handleCameraStateChange);
+    const { graph } = this.context;
+    this.unsubscribeCamera = effect(() => {
+      const { navigation } = graph.rootStore.settings.$settings.value.camera;
+      if (!navigation && this.dragEmitter) stopDragListening(this.dragEmitter);
+
+      const { autoPanningEnabled } = graph.$camera.value;
+      if (!autoPanningEnabled) this.autoPanPointer = undefined;
+      if (autoPanningEnabled && navigation) this.startAutoPanning();
+      else this.stopAutoPanning();
+    });
   }
-
-  private handleCameraStateChange = (state: TCameraState): void => {
-    const isAutoPanningEnabled = state.autoPanningEnabled;
-
-    if (isAutoPanningEnabled) {
-      this.startAutoPanning();
-    } else {
-      this.stopAutoPanning();
-    }
-  };
 
   /** @internal Default action of activation on the canvas background. */
   public handleBackgroundClick(): void {
@@ -103,7 +121,6 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   private stopAutoPanning(): void {
-    this.autoPanPointer = undefined;
     if (this.removeAutoPanScheduler) {
       this.removeAutoPanScheduler();
       this.removeAutoPanScheduler = undefined;
@@ -128,9 +145,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     const cameraState = this.camera.getCameraState();
     const insets = cameraState.viewportInsets;
 
-    // Get auto-panning constants from graph config
-    const AUTO_PAN_THRESHOLD = this.context.constants.camera.AUTO_PAN_THRESHOLD;
-    const AUTO_PAN_SPEED = this.context.constants.camera.AUTO_PAN_SPEED;
+    const { threshold, speed } = this.context.graph.rootStore.settings.$settings.peek().camera.autoPan;
 
     // Calculate effective viewport bounds (accounting for insets)
     const viewportLeft = insets.left;
@@ -142,25 +157,25 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     let deltaY = 0;
 
     // Check left edge - move camera right to show more content on the left
-    if (pointerX < viewportLeft + AUTO_PAN_THRESHOLD && pointerX >= viewportLeft) {
-      const ratio = 1 - (pointerX - viewportLeft) / AUTO_PAN_THRESHOLD;
-      deltaX = AUTO_PAN_SPEED * ratio;
+    if (pointerX < viewportLeft + threshold && pointerX >= viewportLeft) {
+      const ratio = 1 - (pointerX - viewportLeft) / threshold;
+      deltaX = speed * ratio;
     }
     // Check right edge - move camera left to show more content on the right
-    else if (pointerX > viewportRight - AUTO_PAN_THRESHOLD && pointerX <= viewportRight) {
-      const ratio = 1 - (viewportRight - pointerX) / AUTO_PAN_THRESHOLD;
-      deltaX = -AUTO_PAN_SPEED * ratio;
+    else if (pointerX > viewportRight - threshold && pointerX <= viewportRight) {
+      const ratio = 1 - (viewportRight - pointerX) / threshold;
+      deltaX = -speed * ratio;
     }
 
     // Check top edge - move camera down to show more content on the top
-    if (pointerY < viewportTop + AUTO_PAN_THRESHOLD && pointerY >= viewportTop) {
-      const ratio = 1 - (pointerY - viewportTop) / AUTO_PAN_THRESHOLD;
-      deltaY = AUTO_PAN_SPEED * ratio;
+    if (pointerY < viewportTop + threshold && pointerY >= viewportTop) {
+      const ratio = 1 - (pointerY - viewportTop) / threshold;
+      deltaY = speed * ratio;
     }
     // Check bottom edge - move camera up to show more content on the bottom
-    else if (pointerY > viewportBottom - AUTO_PAN_THRESHOLD && pointerY <= viewportBottom) {
-      const ratio = 1 - (viewportBottom - pointerY) / AUTO_PAN_THRESHOLD;
-      deltaY = -AUTO_PAN_SPEED * ratio;
+    else if (pointerY > viewportBottom - threshold && pointerY <= viewportBottom) {
+      const ratio = 1 - (viewportBottom - pointerY) / threshold;
+      deltaY = -speed * ratio;
     }
 
     // Apply camera movement if needed
@@ -196,9 +211,8 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     session.start(move);
   }
 
-  private handlePan(event: WheelEvent): void {
+  private handlePan(event: WheelEvent, panSpeed: number): void {
     const hasWrongHorizontalScroll = event.shiftKey && Math.abs(event.deltaY) > 0.001;
-    const panSpeed = this.context.constants.camera.PAN_SPEED;
 
     this.moveWithEdges(
       (hasWrongHorizontalScroll ? -event.deltaY : -event.deltaX) * panSpeed,
@@ -206,11 +220,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     );
   }
 
-  private handleZoom(event: WheelEvent, acceleration = 1): void {
-    if (!event.deltaY) {
-      return;
-    }
-
+  private handleZoom(event: WheelEvent, speed: number): void {
     const xy = getXY(this.context.canvas, event);
 
     /**
@@ -222,7 +232,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
      */
     const pinchSpeed = Math.sign(event.deltaY) * clamp(Math.abs(event.deltaY), 1, 20);
 
-    const dScale = this.context.constants.camera.STEP * this.context.constants.camera.SPEED * pinchSpeed * acceleration;
+    const dScale = speed * pinchSpeed;
 
     const cameraScale = this.camera.getCameraScale();
 
@@ -233,24 +243,23 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   /**
-   * Routes a native wheel sample using the graph's resolveWheelIntent setting.
+   * Routes a native wheel sample using the camera wheel settings.
    */
   private handleWheelEvent = (event: WheelEvent) => {
-    if (!this.context.graph.rootStore.settings.getConfigFlag("canZoomCamera")) {
-      return;
-    }
+    const settings = this.context.graph.rootStore.settings;
+    const { navigation, wheel } = settings.$settings.peek().camera;
+    if (!navigation || event.defaultPrevented || hasNativeWheelTarget(event)) return;
 
+    if (settings.wheelIntentFromEvent(event) === EWheelIntent.Pan) {
+      if (!event.deltaX && !event.deltaY) return;
+      this.handlePan(event, wheel.panSpeed);
+    } else {
+      if (!event.deltaY) return;
+      const acceleration = isPinchZoomGesture(event) ? wheel.pinchZoomSpeed : 1;
+      this.handleZoom(event, wheel.zoomStep * wheel.zoomSpeed * acceleration);
+    }
     event.stopPropagation();
     event.preventDefault();
-
-    const intent = this.context.graph.rootStore.settings.wheelIntentFromEvent(event);
-    if (intent === EWheelIntent.Pan) {
-      this.handlePan(event);
-      return;
-    }
-
-    const acceleration = isPinchZoomGesture(event) ? this.context.constants.camera.PINCH_ZOOM_SPEED : 1;
-    this.handleZoom(event, acceleration);
   };
 
   protected moveWithEdges(deltaX: number, deltaY: number) {

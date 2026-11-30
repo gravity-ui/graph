@@ -93,7 +93,7 @@ export class GraphCameraComponentObject extends GraphCameraPO {
    * Pan the camera via trackpad wheel events so that the given world point ends up
    * under the mouse cursor.
    *
-   * Camera pan handler applies move(-deltaX, -deltaY) via PAN_SPEED, so to shift the camera by
+   * Camera pan handler applies move(-deltaX, -deltaY) using camera.wheel.panSpeed, so to shift the camera by
    * (dx, dy) screen pixels we pass wheel(dx, dy) directly.
    *
    * Fires multiple small steps (≤8 px) to stay within Camera's edge-guard limits.

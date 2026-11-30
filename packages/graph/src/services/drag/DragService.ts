@@ -14,6 +14,9 @@ import { runEach } from "./runEach";
 import type { DragContext, DragDiff, DragOperationCallbacks, DragOperationOptions, DragState } from "./types";
 import { findDragTarget } from "./utils/findDragTarget";
 
+/** The recognizer keeps the original press route alive across threshold crossing and all later samples. */
+type SceneDragStart = DragStartMove & { hasLiveTarget?: () => boolean };
+
 /**
  * DragService manages drag operations for all draggable GraphComponents.
  *
@@ -24,8 +27,8 @@ import { findDragTarget } from "./utils/findDragTarget";
  * 4. Delegates actual movement logic to components via handleDragStart/handleDrag/handleDragEnd
  */
 export class DragService {
-  /** Components participating in the current drag operation */
-  private dragComponents: GraphComponent[] = [];
+  /** A keyed view can be rebound to a new entity in place, even while it is being dragged. */
+  private readonly dragBindings = new Map<GraphComponent, ReturnType<GraphComponent["getEntityBinding"]>>();
 
   /** Starting coordinates in world space */
   private startCoords: [number, number] | null = null;
@@ -118,7 +121,7 @@ export class DragService {
   public startDefaultDrag(
     hit: GraphComponent | undefined,
     down: PointerEvent,
-    move: DragStartMove,
+    move: SceneDragStart,
     start: CameraPoint,
     signal: AbortSignal,
     selectedAtPress?: readonly GraphComponent[]
@@ -132,7 +135,7 @@ export class DragService {
       canDrag === ECanDrag.ONLY_SELECTED ? selectedAtPress : undefined
     );
     if (down.button === 1 || !target) {
-      if (settings.getConfigFlag("canDragCamera") && !isMetaKeyEvent(down)) {
+      if (settings.$settings.peek().camera.navigation && !isMetaKeyEvent(down)) {
         this.graph.getGraphLayer().$.camera?.startPan(hit, down, move, signal);
         return "camera";
       }
@@ -143,7 +146,7 @@ export class DragService {
     const components = this.collectDragComponents(target, canDrag, down.pointerType);
     if (!components.length) return undefined;
 
-    this.dragComponents = components;
+    for (const component of components) this.dragBindings.set(component, component.getEntityBinding());
     const session = createDragSession(this.graph.getGraphCanvas().ownerDocument, {
       graph: this.graph,
       initialEvent: down,
@@ -151,10 +154,11 @@ export class DragService {
       cursor: "grabbing",
       autopanning: true,
       signals: [signal],
+      hasLiveTargets: () => move.hasLiveTarget?.() !== false && components.every(this.hasDragBinding),
       onSessionEnd: (cancelled) => this.cleanup(cancelled),
     });
     this.currentDragEmitter = session
-      .on(EVENTS.DRAG_START, () => this.handleDragStart(down, [start.world.x, start.world.y]))
+      .on(EVENTS.DRAG_START, () => this.handleDragStart(down, [start.world.x, start.world.y], components))
       .on(EVENTS.DRAG_UPDATE, this.handleDragUpdate)
       .on(EVENTS.DRAG_END, (event) => this.finishComponentDrag(event, false))
       .on(EVENTS.DRAG_CANCEL, (event) => this.finishComponentDrag(event, true));
@@ -180,13 +184,16 @@ export class DragService {
     return canDrag === ECanDrag.ALL ? [target] : [];
   }
 
-  private handleDragStart = (event: PointerEvent, coords: [number, number]): void => {
+  private hasDragBinding = (component: GraphComponent): boolean =>
+    component.getEntityBinding() === this.dragBindings.get(component) && component.isEntityAvailable();
+
+  private handleDragStart = (event: PointerEvent, coords: [number, number], components: GraphComponent[]): void => {
     const emitter = this.currentDragEmitter;
     this.startCoords = coords;
     this.prevCoords = coords;
 
     // Update reactive state with event and coordinates
-    this.$state.value = this.createDragState(event, this.dragComponents, coords);
+    this.$state.value = this.createDragState(event, components, coords);
     if (this.currentDragEmitter !== emitter) return;
 
     // Create context for drag start
@@ -195,15 +202,15 @@ export class DragService {
       startCoords: coords,
       prevCoords: coords,
       currentCoords: coords,
-      components: this.dragComponents,
+      components,
     };
 
     // Notify all components about drag start
     // Raise the participants in scene order.
     this.graph.scene.batchRaises(() => {
-      for (const component of this.dragComponents) {
+      for (const component of context.components) {
         if (this.currentDragEmitter !== emitter) break;
-        if (component.isEntityAvailable()) component.handleDragStart(context);
+        if (this.hasDragBinding(component)) component.handleDragStart(context);
       }
     });
   };
@@ -239,13 +246,13 @@ export class DragService {
       startCoords: this.startCoords,
       prevCoords: this.prevCoords,
       currentCoords,
-      components: this.dragComponents,
+      components: this.$state.peek().components,
     };
 
     this.prevCoords = currentCoords;
-    for (const component of this.dragComponents) {
+    for (const component of context.components) {
       if (this.currentDragEmitter !== emitter) break;
-      if (component.isEntityAvailable()) component.handleDrag(diff, context);
+      if (this.hasDragBinding(component)) component.handleDrag(diff, context);
     }
   };
 
@@ -260,13 +267,13 @@ export class DragService {
       startCoords: this.startCoords,
       prevCoords: this.prevCoords,
       currentCoords: cancelled ? this.prevCoords : this.getWorldCoords(event),
-      components: this.dragComponents,
+      components: this.$state.peek().components,
     };
 
     try {
       const hook = cancelled ? "handleDragCancel" : "handleDragEnd";
-      runEach(this.dragComponents, (component) => {
-        if (component.isEntityAvailable()) component[hook](context);
+      runEach(context.components, (component) => {
+        if (this.hasDragBinding(component)) component[hook](context);
       });
     } finally {
       this.graph.rootStore.blocksList.flushBatchedBlocksGeometryEmit();
@@ -287,7 +294,7 @@ export class DragService {
   private cleanup(cancelled: boolean): void {
     // Reset state
     this.currentDragEmitter = null;
-    this.dragComponents = [];
+    this.dragBindings.clear();
     this.startCoords = null;
     this.prevCoords = null;
     // Update reactive state
@@ -301,7 +308,7 @@ export class DragService {
    * @param options - Drag options (document, cursor, autopanning, etc.)
    *
    * @returns The drag handle. Call `handle.emit("cancel")` to stop only this operation and call
-   * its optional `onCancel` callback. Use `cancel()` to stop all operations.
+   * its optional `onCancel` callback. Use `cancel()` to stop every drag owned by this service.
    *
    * @example
    * ```typescript
@@ -342,7 +349,7 @@ export class DragService {
   public startClaimedDrag(
     operation: GraphDragOperation,
     initialEvent: PointerEvent,
-    move: DragStartMove,
+    move: SceneDragStart,
     start: CameraPoint,
     hit: GraphComponent | undefined,
     ...signals: (AbortSignal | undefined)[]
@@ -353,6 +360,7 @@ export class DragService {
       {
         ...operation,
         component: operation.component ?? hit ?? this.graph.getGraphLayer().$.camera,
+        hasLiveTargets: move.hasLiveTarget,
         initialEvent,
         signals,
       },

@@ -17,8 +17,6 @@ export type TCameraState = {
   width: number;          // canvas width in CSS pixels
   height: number;         // canvas height in CSS pixels
   scale: number;          // zoom scale
-  scaleMin: number;
-  scaleMax: number;
   // Camera-space viewport derived from full canvas (ignores insets)
   relativeX: number;
   relativeY: number;
@@ -30,6 +28,10 @@ export type TCameraState = {
   autoPanningEnabled: boolean;
 };
 ```
+
+The configured zoom limits belong to `settings.camera`. Read them from `graph.rootStore.settings.asConfig.camera`
+and update them with `graph.updateSettings({ camera: { scaleMin: 0.25, scaleMax: 4 } })`.
+Zoom, pinch and fit-to-content use these bounds. Use `cameraService.set({ x, y, scale })` to restore an exact transform.
 
 ## Coordinate conversions
 
@@ -96,7 +98,7 @@ To let the previous heuristic distinguish wheel ticks from trackpad scrolling, i
 ```ts
 import { createWheelIntentResolver } from "@gravity-ui/graph";
 
-graph.updateSettings({ resolveWheelIntent: createWheelIntentResolver() });
+graph.updateSettings({ camera: { wheel: { resolveIntent: createWheelIntentResolver() } } });
 ```
 
 The factory accepts `{ mouseWheelBehavior: "zoom" | "scroll" }` for events it classifies as mouse wheel ticks. See [Wheel intent resolution](./wheel-intent.md) for custom resolvers and debugging.
@@ -113,16 +115,16 @@ Auto-panning automatically moves the camera when the cursor is near viewport edg
 - When enabled, the camera monitors the dragging pointer’s position relative to viewport edges (respecting `viewportInsets`).
 - If the cursor is within the threshold distance from any edge, the camera pans in the corresponding direction.
 
-**Configuration:**
-Auto-panning behavior can be customized via configuration:
+Configure the edge distance and speed through camera settings. Built-in edge scrolling requires `camera.navigation`.
+
 ```ts
-const graph = new Graph(canvas, {
-  constants: {
-    camera: {
-      AUTO_PAN_THRESHOLD: 50,  // pixels from edge to activate (default: 50)
-      AUTO_PAN_SPEED: 10,      // base pixels per frame (default: 10)
-    }
-  }
+graph.updateSettings({
+  camera: {
+    autoPan: {
+      threshold: 50, // CSS pixels from the edge
+      speed: 5,      // maximum CSS pixels per frame
+    },
+  },
 });
 ```
 

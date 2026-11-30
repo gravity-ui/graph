@@ -79,18 +79,30 @@ graph.zoomTo("center");
 function checkResolvedConfigurationTypes() {
   // Strict consumers accept partial input and read complete values without assertions.
   const configuredGraph = new Graph(
-    { settings: { dragThreshold: 0 } },
+    { settings: { dragThreshold: 0, camera: { wheel: { zoomSpeed: 2 }, autoPan: { threshold: 32 } } } },
     undefined,
     { block: { border: "#123456" } },
-    { camera: { SPEED: 2 } }
+    { system: { GRID_SIZE: 32 } }
   );
   const resolvedColors: TGraphColors = configuredGraph.api.getGraphColors();
   const resolvedConstants: TGraphConstants = configuredGraph.api.getGraphConstants();
   const resolvedSettings: TGraphSettingsConfig = configuredGraph.rootStore.settings.asConfig;
   const border: string = resolvedColors.block.border;
-  const panSpeed: number = resolvedConstants.camera.PAN_SPEED;
+  const gridSize: number = resolvedConstants.system.GRID_SIZE;
+  const panSpeed: number = resolvedSettings.camera.wheel.panSpeed;
   const dragThreshold: number = resolvedSettings.dragThreshold;
-  const canZoom: boolean = configuredGraph.rootStore.settings.getConfigFlag("canZoomCamera");
+  const navigation: boolean = configuredGraph.rootStore.settings.getConfigFlag("camera").navigation;
+  configuredGraph.updateSettings({ camera: { navigation: false, wheel: { zoomStep: 0.02 } } });
+  configuredGraph.api.setSetting("camera", { scaleMin: 0.5, scaleMax: 2, autoPan: { speed: 3 } });
+  configuredGraph.resetSettings(["camera"]);
+  // @ts-expect-error v2 has one camera navigation setting.
+  configuredGraph.updateSettings({ canDragCamera: true });
+  // @ts-expect-error wheel intent belongs to camera.wheel.
+  configuredGraph.updateSettings({ resolveWheelIntent: () => "zoom" });
+  // @ts-expect-error camera behavior is configured through settings.
+  configuredGraph.setConstants({ camera: { SPEED: 2 } });
+  // @ts-expect-error scale limits are settings, not transform state.
+  configuredGraph.cameraService.set({ scaleMax: 2 });
   configuredGraph.updateSettings({ clickPolicy: "exclusive" });
   // @ts-expect-error clickPolicy accepts only the graph's two activation policies.
   configuredGraph.updateSettings({ clickPolicy: "singleOnly" });
@@ -115,7 +127,7 @@ function checkResolvedConfigurationTypes() {
   configuredGraph.setConstants({ block: { SCALES: [0.1] } });
   // @ts-expect-error legacy drag settings are removed in v2
   configuredGraph.updateSettings({ canChangeBlockGeometry: "all" });
-  void [border, panSpeed, dragThreshold, canZoom];
+  void [border, gridSize, panSpeed, dragThreshold, navigation];
 }
 void checkResolvedConfigurationTypes;
 

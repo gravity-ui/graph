@@ -17,10 +17,53 @@ describe("Settings store", () => {
   });
 
   it("reads the default and the updated setting by key", () => {
-    expect(store.getConfigFlag("canZoomCamera")).toBe(true);
-    store.setConfigFlag("canZoomCamera", false);
-    expect(store.getConfigFlag("canZoomCamera")).toBe(false);
+    expect(store.getConfigFlag("camera").navigation).toBe(true);
+    store.setConfigFlag("camera", { navigation: false });
+    expect(store.getConfigFlag("camera").navigation).toBe(false);
   });
+
+  it("merges camera settings across constructor, updates and reset, including the resolver", () => {
+    const resolveIntent = jest.fn();
+    const configured = new Graph({
+      settings: {
+        camera: {
+          wheel: { resolveIntent, panSpeed: 2 },
+          autoPan: { speed: 3 },
+          scaleMin: 0.2,
+          scaleMax: 4,
+        },
+      },
+    });
+    configured.updateSettings({ camera: { navigation: false, wheel: { zoomSpeed: 3 }, autoPan: { threshold: 0 } } });
+    const settings = configured.rootStore.settings;
+    expect(settings.getConfigFlag("camera")).toMatchObject({
+      navigation: false,
+      wheel: { resolveIntent, panSpeed: 2, zoomSpeed: 3 },
+      autoPan: { threshold: 0, speed: 3 },
+    });
+    configured.zoom({ scale: 10 });
+    expect(configured.cameraService.getCameraScale()).toBe(4);
+    configured.updateSettings({ camera: { scaleMax: 2 } });
+    expect(configured.cameraService.getScaleRelativeDimensionsBySide(0, "width")).toBe(2);
+    configured.zoom({ scale: 0.001 });
+    expect(configured.cameraService.getCameraScale()).toBe(0.2);
+    configured.resetSettings(["camera"]);
+    expect(settings.getConfigFlag("camera")).toMatchObject({
+      navigation: true,
+      scaleMax: 4,
+      wheel: { resolveIntent, panSpeed: 2, zoomSpeed: 1 },
+      autoPan: { threshold: 50, speed: 3 },
+    });
+    configured.unmount();
+  });
+
+  it.each([{ scaleMin: 0 }, { scaleMax: Infinity }, { scaleMin: 2 }])(
+    "rejects invalid scale limits before changing any settings (%j)",
+    (limits) => {
+      expect(() => graph.updateSettings({ dragThreshold: 20, camera: limits })).toThrow(RangeError);
+      expect(store.asConfig).toEqual(DefaultSettings);
+    }
+  );
 
   it.each([ECanDrag.ALL, ECanDrag.ONLY_SELECTED, ECanDrag.NONE])("uses canDrag %s directly", (canDrag) => {
     store.setupSettings({ canDrag });
@@ -56,16 +99,19 @@ describe("Settings store", () => {
   it("ignores undefined patches, including callbacks, and preserves falsy values", () => {
     const resolveWheelIntent = jest.fn();
     const getCameraBlockScaleLevel = jest.fn();
-    store.setupSettings({ dragThreshold: 0, canZoomCamera: false, resolveWheelIntent, getCameraBlockScaleLevel });
+    store.setupSettings({
+      dragThreshold: 0,
+      camera: { navigation: false, wheel: { resolveIntent: resolveWheelIntent } },
+      getCameraBlockScaleLevel,
+    });
     store.setupSettings({
       dragThreshold: undefined,
-      canZoomCamera: undefined,
-      resolveWheelIntent: undefined,
+      camera: { navigation: undefined, wheel: { resolveIntent: undefined } },
       getCameraBlockScaleLevel: undefined,
     });
     expect(store.asConfig.dragThreshold).toBe(0);
-    expect(store.asConfig.canZoomCamera).toBe(false);
-    expect(store.asConfig.resolveWheelIntent).toBe(resolveWheelIntent);
+    expect(store.asConfig.camera.navigation).toBe(false);
+    expect(store.asConfig.camera.wheel.resolveIntent).toBe(resolveWheelIntent);
     expect(store.asConfig.getCameraBlockScaleLevel).toBe(getCameraBlockScaleLevel);
   });
 
@@ -83,7 +129,7 @@ describe("Settings store", () => {
   });
 
   it("resets one setting or all settings to defaults, clearing optional overrides", () => {
-    store.setupSettings({ dragThreshold: 0, canZoomCamera: false, getCameraBlockScaleLevel: jest.fn() });
+    store.setupSettings({ dragThreshold: 0, camera: { navigation: false }, getCameraBlockScaleLevel: jest.fn() });
     graph.resetSettings(["getCameraBlockScaleLevel"]);
     expect(store.asConfig.getCameraBlockScaleLevel).toBe(DefaultSettings.getCameraBlockScaleLevel);
     expect(store.asConfig.dragThreshold).toBe(0);
@@ -101,14 +147,14 @@ describe("Settings store", () => {
     expect(store.$blockComponents.value).toEqual({});
   });
   it("resets multiple settings atomically and preserves other values", () => {
-    store.setupSettings({ canDrag: ECanDrag.ALL, dragThreshold: 0, canZoomCamera: false });
+    store.setupSettings({ canDrag: ECanDrag.ALL, dragThreshold: 0, camera: { navigation: false } });
     const updates = jest.fn();
     const unsubscribe = store.$settings.subscribe(updates);
     updates.mockClear();
     graph.resetSettings(["canDrag", "dragThreshold", "canDrag"]);
     expect(store.asConfig.canDrag).toEqual(DefaultSettings.canDrag);
     expect(store.asConfig.dragThreshold).toBe(DefaultSettings.dragThreshold);
-    expect(store.asConfig.canZoomCamera).toBe(false);
+    expect(store.asConfig.camera.navigation).toBe(false);
     expect(updates).toHaveBeenCalledTimes(1);
     const current = store.$settings.value;
     graph.resetSettings([]);
@@ -126,11 +172,11 @@ describe("Settings store", () => {
     configured.setupGraph({
       settings: { dragThreshold: 20, canDrag: ECanDrag.NONE, getCameraBlockScaleLevel: jest.fn() },
     });
-    configured.updateSettings({ canZoomCamera: false });
+    configured.updateSettings({ camera: { navigation: false } });
     configured.resetSettings(["dragThreshold", "getCameraBlockScaleLevel"]);
     expect(settings.asConfig.dragThreshold).toBe(10);
     expect(settings.asConfig.getCameraBlockScaleLevel).toBe(callback);
-    expect(settings.asConfig.canZoomCamera).toBe(false);
+    expect(settings.asConfig.camera.navigation).toBe(false);
     expect(settings.asConfig.canDrag).toBe(ECanDrag.NONE);
     configured.resetSettings();
     expect(settings.asConfig).toEqual(initial);

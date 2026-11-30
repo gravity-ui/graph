@@ -185,9 +185,7 @@ const config = {
 ```tsx
 const config = {
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
-    canDragBlocks: true,
+    camera: { navigation: true },
     showConnectionArrows: true,
     useBezierConnections: true
   }

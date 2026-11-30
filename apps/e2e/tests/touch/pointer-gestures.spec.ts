@@ -210,6 +210,24 @@ for (const liftFirst of [1, 2]) {
   });
 }
 
+test("disabled camera navigation delivers pinch phases and leaves its one-finger continuation still", async ({
+  page,
+}) => {
+  const { graph, source, target, cdp, trace } = await editor(page);
+  await touch(cdp, "touchStart", 1, source);
+  await touch(cdp, "touchStart", 2, target);
+  const before = await graph.camera().getState();
+  await graph.evaluate((g) => g.updateSettings({ camera: { navigation: false } }));
+  const moved = { x: target.x + 40, y: target.y + 10 };
+  await touch(cdp, "touchMove", 2, moved);
+  await touch(cdp, "touchEnd", 2, moved);
+  const end = { x: source.x + 30, y: source.y };
+  await touch(cdp, "touchMove", 1, end);
+  await touch(cdp, "touchEnd", 1, end);
+  expect((await trace.jsonValue()).pinches.map((event) => event.phase)).toEqual(["start", "update", "end"]);
+  expect(await graph.camera().getState()).toEqual(before);
+});
+
 test("pinch retraces the capped scale and resumes from the committed camera after a veto", async ({ page }) => {
   const { graph, cdp } = await editor(page);
   const y = 420;
@@ -433,25 +451,163 @@ for (const end of ["button chord", "return with no pressed button"] as const) {
   });
 }
 
+function watchPageTouch(page: Page) {
+  return page.evaluateHandle(() => {
+    const graph = window.graph;
+    const log = { dom: [] as { type: string; id: number }[], gestures: [] as string[], ended: 0 };
+    const root = graph.layers.$root!;
+    const pointerEvents = [
+      "pointerdown",
+      "gotpointercapture",
+      "pointermove",
+      "pointerup",
+      "pointercancel",
+      "lostpointercapture",
+    ] as const;
+    for (const type of pointerEvents) {
+      root.addEventListener(type, (event) => log.dom.push({ type, id: event.pointerId }), { capture: true });
+    }
+    for (const type of ["press", "release", "click", "dblclick", "longpress", "dragstart", "pinch"] as const) {
+      graph.on(type, () => log.gestures.push(type), { capture: true });
+    }
+    graph.on("press", ({ signal }) => signal.addEventListener("abort", () => log.ended++), { capture: true });
+    return log;
+  });
+}
+
+test("page-mode taps select, holds emit longpress, and touch drags leave a selected block in place", async ({
+  page,
+}) => {
+  const { graph, layer, cdp } = await editor(page, "page");
+  const at = await layer.toViewport(await graph.block("source").getCenter());
+  const initial = await graph.camera().getState();
+  const events = await watchPageTouch(page);
+  const take = () =>
+    events.evaluate(({ dom, gestures }) => ({
+      dom: dom.splice(0).map((event) => event.type),
+      gestures: gestures.splice(0),
+    }));
+
+  await page.touchscreen.tap(at.x, at.y);
+  expect(await take()).toEqual({
+    dom: ["pointerdown", "gotpointercapture", "pointerup", "lostpointercapture"],
+    gestures: ["press", "release", "click"],
+  });
+  expect(await graph.block("source").isSelected()).toBe(true);
+  await touch(cdp, "touchStart", 1, at);
+  await expect.poll(() => events.evaluate((log) => log.gestures)).toContain("longpress");
+  await touch(cdp, "touchEnd", 1, at);
+  expect(await take()).toEqual({
+    dom: ["pointerdown", "gotpointercapture", "pointerup", "lostpointercapture"],
+    gestures: ["press", "longpress", "release"],
+  });
+
+  // The host reserves vertical scrolling, so Chromium delivers the horizontal drag through pointerup.
+  await page.addStyleTag({ content: "#root { touch-action: pan-y; }" });
+  const to = { x: at.x + 40, y: at.y };
+  await touch(cdp, "touchStart", 1, at);
+  await touch(cdp, "touchMove", 1, to);
+  await touch(cdp, "touchEnd", 1, to);
+  expect(await take()).toEqual({
+    dom: ["pointerdown", "gotpointercapture", "pointermove", "pointerup", "lostpointercapture"],
+    gestures: ["press", "release"],
+  });
+  expect(await graph.block("source").getGeometry()).toMatchObject({ x: 0, y: 0 });
+  expect(await graph.camera().getState()).toEqual(initial);
+});
+
+test.describe("a page-mode widget in a mobile viewport", () => {
+  test.use({ isMobile: true });
+
+  test("a two-finger spread zooms the page and cancels the graph press", async ({ page }) => {
+    const { graph, cdp } = await editor(page, "page");
+    await page.evaluate(() => {
+      const viewport = document.createElement("meta");
+      viewport.name = "viewport";
+      viewport.content = "width=device-width, initial-scale=1";
+      document.head.append(viewport);
+    });
+    const initial = await graph.camera().getState();
+    const events = await watchPageTouch(page);
+    const scale = () => page.evaluate(() => window.visualViewport!.scale);
+    await expect.poll(scale).toBe(1);
+    const y = 220;
+    await touch(cdp, "touchStart", 1, { x: 200, y });
+    expect(await events.evaluate((log) => log.gestures)).toEqual(["press"]);
+    await touch(cdp, "touchStart", 2, { x: 300, y });
+    for (const distance of [10, 30, 60, 100]) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [
+          { id: 1, x: 200 - distance, y },
+          { id: 2, x: 300 + distance, y },
+        ],
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(scale).toBeGreaterThan(1);
+    const { dom, gestures, ended } = await events.jsonValue();
+    const contacts = (type: string) => new Set(dom.filter((event) => event.type === type).map((event) => event.id));
+    expect(contacts("pointerdown").size).toBe(2);
+    expect(contacts("pointercancel")).toEqual(contacts("pointerdown"));
+    expect(gestures).toEqual(["press"]);
+    expect(ended).toBe(1);
+    expect(await graph.camera().getState()).toEqual(initial);
+  });
+});
+
+test("the default keeps a swipe with the surface where it began when it crosses the graph edge", async ({ page }) => {
+  const { graph, cdp } = await editor(page);
+  await page.addStyleTag({ content: "body { overflow: auto; min-height: 220vh; } #root { height: 50vh; }" });
+  await graph.waitForFrames(3);
+  const { height } = await graph.getBounds();
+  const inside = { x: 25, y: height - 50 };
+  const outside = { x: 25, y: height + 50 };
+  const events = await watchPageTouch(page);
+  const before = await graph.camera().getState();
+  await touch(cdp, "touchStart", 1, inside);
+  await touch(cdp, "touchMove", 1, outside);
+  await touch(cdp, "touchEnd", 1, outside);
+  const after = await graph.camera().getState();
+  expect(after.y).toBe(before.y + 100);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await touch(cdp, "touchStart", 2, outside);
+  await touch(cdp, "touchMove", 2, inside);
+  await touch(cdp, "touchEnd", 2, inside);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await graph.camera().getState()).toEqual(after);
+  expect((await events.jsonValue()).gestures.filter((type) => type === "press")).toHaveLength(1);
+});
+
 for (const policy of ["default", "page", "editor"] as const) {
   test(`a vertical swipe in ${policy} mode moves its owner`, async ({ page }) => {
     const { graph, layer, source, cdp } = await editor(page, policy);
     await page.addStyleTag({ content: "body { overflow: auto; min-height: 220vh; } #root { height: 70vh; }" });
     await graph.waitForFrames(3);
     const initial = await graph.camera().getState();
+    const events = policy === "page" ? await watchPageTouch(page) : undefined;
     // Start on a port in the embedded graph to verify that page scrolling cannot start a connection.
     const from =
-      policy === "page"
-        ? await layer.toViewport(await layer.getAnchorPoint("source", "out"))
-        : { x: 50, y: source.y };
+      policy === "page" ? await layer.toViewport(await layer.getAnchorPoint("source", "out")) : { x: 50, y: source.y };
     await touch(cdp, "touchStart", 1, from);
     for (const offset of [20, 40, 80, 120]) {
       await touch(cdp, "touchMove", 1, { x: from.x, y: from.y - offset });
     }
     await touch(cdp, "touchEnd", 1, { x: from.x, y: from.y - 120 });
-    if (policy === "page") {
+    if (events) {
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(40);
       expect(await graph.camera().getState()).toEqual(initial);
+      const { dom, gestures, ended } = await events.jsonValue();
+      expect(dom.map((event) => event.type).filter((type) => type !== "pointermove")).toEqual([
+        "pointerdown",
+        "gotpointercapture",
+        "pointercancel",
+        "lostpointercapture",
+      ]);
+      expect(dom.some((event) => event.type === "pointermove")).toBe(true);
+      expect(gestures).toEqual(["press"]);
+      expect(ended).toBe(1);
     } else {
       expect(await graph.camera().getState()).toMatchObject({ x: initial.x, y: initial.y - 120, scale: initial.scale });
       expect(await page.evaluate(() => window.scrollY)).toBe(0);

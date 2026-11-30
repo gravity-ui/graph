@@ -122,9 +122,9 @@ test("press listeners preserve capture, default prevention and abort during sync
 
 test("pinch and camera-change callbacks can each veto a real two-finger zoom before it commits", () => {
   const root = document.body.appendChild(document.createElement("div"));
-  const graph = new Graph({ settings: { touchPolicy: "editor" } }, root);
+  const graph = new Graph({ settings: { touchPolicy: "editor", camera: { scaleMax: 2 } } }, root);
   graph.start();
-  graph.cameraService.set({ x: 0, y: 0, scale: 0.5, scaleMax: 2 });
+  graph.cameraService.set({ x: 0, y: 0, scale: 0.5 });
   const before = graph.$camera.peek();
   const updates = jest.fn();
   const proposals = jest.fn();

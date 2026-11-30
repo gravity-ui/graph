@@ -71,8 +71,7 @@ import type { Graph, TBlock, TConnection } from "@gravity-ui/graph";
 const config: HookGraphParams = {
   name: "my-graph",
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
+    camera: { navigation: true },
   },
   viewConfiguration: {
     colors: {

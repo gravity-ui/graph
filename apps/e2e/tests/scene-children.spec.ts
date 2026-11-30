@@ -167,7 +167,7 @@ test.describe("child scene components", () => {
     await po.initialize({
       blocks: [makeBlock("block-1", 100), makeBlock("block-2", 400)],
       connections: [],
-      settings: { canDragCamera: false, canDrag: "none" },
+      settings: { camera: { navigation: false }, canDrag: "none" },
     });
     await po.camera().zoomToScale(0.5);
     await page.mouse.move(1, 1);
@@ -204,7 +204,7 @@ test.describe("child scene components", () => {
 
   for (const veto of [false, true]) {
     test(`delivers a mouse press before camera pan (veto: ${veto})`, async () => {
-      await po.evaluate((graph) => graph.updateSettings({ canDragCamera: true, dragThreshold: 0 }));
+      await po.evaluate((graph) => graph.updateSettings({ camera: { navigation: true }, dragThreshold: 0 }));
       const from = button(100);
       const trace = await po.events.traceChildPress(from);
       if (veto)
@@ -231,7 +231,7 @@ test.describe("child scene components", () => {
       const child = graph.getElementOverPoint(world);
       if (!(child instanceof window.GraphModule.SceneComponent)) throw new Error("Missing button");
       const log: string[] = [];
-      graph.updateSettings({ canDragCamera: true, dragThreshold: 5 });
+      graph.updateSettings({ camera: { navigation: true }, dragThreshold: 5 });
       child.on("dragstart", (gesture) => {
         if (gesture.target !== child || gesture.currentTarget !== child) throw new Error("Wrong drag target");
         log.push("child");
@@ -266,6 +266,7 @@ test.describe("child scene components", () => {
 
   test("autopanning updates a drag owner while its mouse stays at the viewport edge", async ({ page }) => {
     const updates = await page.evaluateHandle(() => {
+      window.graph.updateSettings({ camera: { navigation: true } });
       const points: { client: number; world: number; cause: string }[] = [];
       window.graph.on("dragstart", (event) => {
         event.claim({
@@ -362,7 +363,7 @@ test.describe("child scene components", () => {
     test.beforeEach(async () => {
       // The nearest draggable ancestor owns the default drag.
       await po.evaluate((graph) =>
-        graph.updateSettings({ canDrag: window.GraphModule.ECanDrag.ALL, canDragCamera: true })
+        graph.updateSettings({ canDrag: window.GraphModule.ECanDrag.ALL, camera: { navigation: true } })
       );
       await po.waitForFrames(2);
     });

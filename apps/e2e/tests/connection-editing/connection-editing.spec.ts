@@ -656,7 +656,7 @@ test.describe("ConnectionEditingLayer – port addressing mode", () => {
     await layerPO.addCustomPort({ blockId: "block-a" }, "source", from);
     await layerPO.addCustomPort({ blockId: "block-b" }, "target", to);
     await graphPO.evaluate((graph) => {
-      graph.updateSettings({ canDragCamera: true, dragThreshold: 5 });
+      graph.updateSettings({ camera: { navigation: true }, dragThreshold: 5 });
       // Keep browser-generated Pointer Events; mask compatibility events to prove which transport drives the drag.
       for (const type of ["mousemove", "mouseup"]) {
         document.addEventListener(type, (event) => event.stopImmediatePropagation(), { capture: true });

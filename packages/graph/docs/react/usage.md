@@ -353,8 +353,7 @@ const config = {
 const config = {
   settings: {
     // Camera controls
-    canDragCamera: true,
-    canZoomCamera: true,
+    camera: { navigation: true },
     
     // Block interactions
     canDrag: ECanDrag.ALL, // ECanDrag.NONE | ECanDrag.ONLY_SELECTED

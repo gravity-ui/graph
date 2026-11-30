@@ -144,7 +144,7 @@ export function WheelEventLogPanel({
         <Text variant="header-1">Wheel intent probe</Text>
         <Text variant="body-2" color="secondary">
           Scroll over the canvas with a mouse wheel, trackpad, or modifier keys. Each row is one real{" "}
-          <code>WheelEvent</code> plus <code>resolveWheelIntent</code> output.
+          <code>WheelEvent</code> plus <code>camera.wheel.resolveIntent</code> output.
         </Text>
         <Text variant="caption-2" color="secondary">
           Platform: {platformHint} · Mouse wheel: <strong>{mouseWheelBehavior}</strong> · {entries.length} events (max{" "}

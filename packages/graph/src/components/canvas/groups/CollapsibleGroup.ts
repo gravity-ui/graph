@@ -329,9 +329,9 @@ export class CollapsibleGroup<T extends TCollapsibleGroup = TCollapsibleGroup> e
     }
   }
 
-  public override handleDragEnd(context: DragContext): void {
+  protected override clearDragState(): void {
     this.dragStartCollapsedRect = null;
-    super.handleDragEnd(context);
+    super.clearDragState();
   }
 
   /**

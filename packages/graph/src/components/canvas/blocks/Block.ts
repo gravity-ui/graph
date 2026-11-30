@@ -157,7 +157,7 @@ type TExportPort = {
 /**
  * The default look's constants and the block bucket, one computed per graph (review I3). It reads the whole constants
  * and settings, but keeps its object while the values are equal, so a settings change that does not touch them
- * (`canDragCamera`, `renderer`, an inline settings object from React) keeps the prepared block primitives.
+ * (`camera.navigation`, `renderer`, an inline settings object from React) keeps the prepared block primitives.
  */
 function blockConstantsOf(graph: Graph): ReadonlySignal<TBlockConstants> {
   let constants = blockConstants.get(graph);
@@ -361,6 +361,8 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       // A rebind (the block was removed and added back with its id in one frame): the old state names nothing, and
       // the new state's hidden value applies, `false` included, as for a new component. A hide requested on the new
       // state before this bind was applied by `setViewComponent`.
+      this.lastDragEvent = undefined;
+      this.startDragCoords = [];
       this.invalidate();
       this.unbindConnectedState(previous);
       const hidden = this.connectedState.$hidden.peek();
@@ -897,13 +899,15 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * Handle drag start - emit event and initialize drag state
    */
   public override handleDragStart(context: DragContext): void {
+    const block = this.connectedState;
     this.context.graph.executеDefaultEventAction(
       "block-drag-start",
       {
         nativeEvent: context.sourceEvent,
-        block: this.connectedState.asTBlock(),
+        block: block.asTBlock(),
       },
       () => {
+        if (!block.isAttached()) return;
         this.lastDragEvent = context.sourceEvent;
         // Store start coords: [worldX, worldY, blockX, blockY]
         this.startDragCoords = [...context.startCoords, this.state.x, this.state.y];
@@ -930,6 +934,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   public override handleDrag(diff: DragDiff, context: DragContext): void {
     if (!this.startDragCoords.length) return;
 
+    const block = this.connectedState;
     this.lastDragEvent = context.sourceEvent;
 
     const [x, y] = this.calcNextDragPosition(context.currentCoords[0], context.currentCoords[1]);
@@ -938,11 +943,13 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       "block-drag",
       {
         nativeEvent: context.sourceEvent,
-        block: this.connectedState.asTBlock(),
+        block: block.asTBlock(),
         x,
         y,
       },
-      () => this.applyNextPosition(x, y)
+      () => {
+        if (block.isAttached()) this.applyNextPosition(x, y);
+      }
     );
   }
 

@@ -54,10 +54,7 @@ export function setupInterpreter(
   scene: TBenchScene,
   options: { maxRun?: number; batchConnections?: boolean } = {}
 ): TColumn {
-  const graph = new Graph(
-    { settings: { canDragCamera: true, canZoomCamera: true } } as unknown as ConstructorParameters<typeof Graph>[0],
-    root
-  );
+  const graph = new Graph({}, root);
   const store = new SceneStore(1024);
   const batch = options.batchConnections ? new ScenePathBatch({ zIndex: 1 }) : undefined;
   for (const group of scene.groups) {

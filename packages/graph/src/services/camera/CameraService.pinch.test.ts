@@ -8,8 +8,8 @@ describe("pinching the camera", () => {
   const baseline = (distance = 20) => ({ center: previous, distance, camera: graph.$camera.peek() });
 
   beforeEach(() => {
-    graph = new Graph({});
-    graph.cameraService.set({ x: 10.5, y: 8.25, scale: 0.5, scaleMin: 0.25, scaleMax: 2 });
+    graph = new Graph({ settings: { camera: { scaleMin: 0.25, scaleMax: 2 } } });
+    graph.cameraService.set({ x: 10.5, y: 8.25, scale: 0.5 });
   });
   afterEach(() => graph.unmount());
 
@@ -46,7 +46,7 @@ describe("pinching the camera", () => {
   });
 
   it("stays at the limit as the pair translates and only leaves it at the original distance ratio", () => {
-    graph.cameraService.set({ scaleMax: 1 });
+    graph.updateSettings({ camera: { scaleMax: 1 } });
     const start = baseline(100);
     expect(graph.cameraService.applyPinch(start, previous, 400)).toBe(true);
     expect(graph.cameraService.applyPinch(start, center, 300)).toBe(true);
@@ -56,23 +56,10 @@ describe("pinching the camera", () => {
     expect(graph.$camera.peek()).toMatchObject({ x: 10.5, y: 8.25, scale: 0.5 });
   });
 
-  it("allows midpoint translation alone when zoom is disabled", () => {
-    graph.updateSettings({ canZoomCamera: false });
-    graph.cameraService.applyPinch(baseline(), center, 30);
-    expect(graph.$camera.peek()).toMatchObject({ x: 20.75, y: 10.5, scale: 0.5 });
-  });
-
-  it("zooms about the previous midpoint without translating it when pan is disabled", () => {
-    graph.updateSettings({ canDragCamera: false });
-    graph.cameraService.applyPinch(baseline(), center, 30);
-    expect(graph.$camera.peek()).toMatchObject({ x: -9.5, y: -1.75, scale: 0.75 });
-    expect(graph.cameraService.getAbsoluteXY(80, 40)).toEqual([50.5, 28.25]);
-  });
-
-  it("does not publish a camera update when both actions are disabled", () => {
-    graph.updateSettings({ canDragCamera: false, canZoomCamera: false });
+  it("does not publish a camera update when navigation is disabled", () => {
+    graph.updateSettings({ camera: { navigation: false } });
     const before = graph.$camera.peek();
-    graph.cameraService.applyPinch(baseline(), center, 30);
+    expect(graph.cameraService.applyPinch(baseline(), center, 30)).toBe(false);
     expect(graph.$camera.peek()).toBe(before);
   });
 

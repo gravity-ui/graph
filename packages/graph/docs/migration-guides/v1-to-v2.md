@@ -441,14 +441,14 @@ before they enter signals and rendering contexts.
 import { Graph, type TGraphColorsPatch, type TGraphColors } from "@gravity-ui/graph";
 
 const input: TGraphColorsPatch = { block: { border: "#123456" } };
-const graph = new Graph({}, undefined, input, { camera: { SPEED: 2 } });
+const graph = new Graph({}, undefined, input, { system: { GRID_SIZE: 32 } });
 const current: TGraphColors = graph.api.getGraphColors();
 const border: string = current.block.border;
 ```
 
 Use the input types for options you pass to Graph, and the complete configuration types when
 you annotate snapshots received from getters, signals or events. The helpers
-`mapGraphColorsToCSSVariables` and `mapGraphConstantsToCSSVariables` (from `@gravity-ui/graph-css-variables`) also accept
+`mapGraphColorsToCSSVariables`, `mapGraphConstantsToCSSVariables` and `mapGraphSettingsToCSSVariables` (from `@gravity-ui/graph-css-variables`) also accept
 resolved state, for example `mapGraphColorsToCSSVariables(graph.graphColors)`. Replace
 `RecursivePartial<TGraphConstants>` with `TGraphConstantsPatch`; partial arrays are
 no longer valid constant patches.
@@ -1296,8 +1296,7 @@ API:
 
 - **Handler order.** The owner's handlers ran before its areas' (`_fireEvent`). Now the child's handler runs first,
   then its parent's through the parent walk.
-- **Stopping.** A child's `stopPropagation()` keeps the event from its parent: a button that stops its click no longer
-  lets the block select.
+- **Stopping.** A child's `stopPropagation()` keeps the click from its parent's listeners. A button that also needs to suppress block selection calls `preventDefault()`.
 - **Overlaps.** A click went to every area under the pointer. Now it goes to the one topmost child.
 - **Outside the owner.** A child's hit box may lie outside its owner's, and takes events there.
 - **Hover events.** As for every event, `pointerenter` and `pointerleave` walk the parent chain from the target, so a
@@ -1369,7 +1368,17 @@ If two tools share a modifier, assign them different start targets. For example,
 
 **Camera.** Use `graph.on("camera-change", ({ scale, preventDefault }) => …)` to intercept a proposed change. Subscribe to `graph.$camera` to update UI from the committed position and scale. React uses the synchronous `useGraphEvent` hook for both input and model events.
 
-**Wheel.** Ordinary scrolling now pans, including a mouse wheel tick. Ctrl/Cmd + wheel zooms. To keep heuristic mouse-wheel zoom and trackpad pan, set `settings.resolveWheelIntent` to `createWheelIntentResolver()` once per graph. Move `camera.MOUSE_WHEEL_BEHAVIOR` to the factory argument, e.g. `createWheelIntentResolver({ mouseWheelBehavior: "scroll" })`. Replace a forced `camera.WHEEL_INPUT_DEVICE` with the desired `(event: WheelEvent) => EWheelIntent` policy. Existing callbacks that read a second options argument should capture their configuration when created. [Wheel examples](../system/wheel-intent.md#choosing-a-resolver)
+Configure camera behavior under `settings.camera` in the constructor or with `graph.updateSettings({ camera: { … } })`. Nested patches preserve other wheel and auto-pan values. `graph.resetSettings(["camera"])` restores the constructor's camera settings.
+
+| Previous option | New option |
+| --- | --- |
+| `settings.canDragCamera`, `settings.canZoomCamera` | `settings.camera.navigation` enables or disables built-in user navigation as a whole. For a gesture-specific policy, handle the gesture in the application. |
+| `settings.resolveWheelIntent` | `settings.camera.wheel.resolveIntent` |
+| Camera constants `SPEED`, `STEP`, `PINCH_ZOOM_SPEED`, `PAN_SPEED` | `settings.camera.wheel.zoomSpeed`, `zoomStep`, `pinchZoomSpeed`, `panSpeed`, respectively |
+| Camera constants `AUTO_PAN_THRESHOLD`, `AUTO_PAN_SPEED` | `settings.camera.autoPan.threshold`, `settings.camera.autoPan.speed` |
+| Reading or writing `scaleMin` and `scaleMax` on camera state | Read `graph.rootStore.settings.asConfig.camera`; use `graph.updateSettings({ camera: { scaleMin: 0.25, scaleMax: 4 } })` to set zoom bounds. |
+
+**Wheel.** Ordinary scrolling now pans, including a mouse wheel tick. Ctrl/Cmd + wheel zooms. To keep heuristic mouse-wheel zoom and trackpad pan, set `settings.camera.wheel.resolveIntent` to `createWheelIntentResolver()` once per graph. Move `camera.MOUSE_WHEEL_BEHAVIOR` to the factory argument, e.g. `createWheelIntentResolver({ mouseWheelBehavior: "scroll" })`. Replace a forced `camera.WHEEL_INPUT_DEVICE` with the desired `(event: WheelEvent) => EWheelIntent` policy. Existing callbacks that read a second options argument should capture their configuration when created. [Wheel examples](../system/wheel-intent.md#choosing-a-resolver)
 
 **Touch.** The default `touchPolicy: "editor"` enables touch dragging and two-finger camera navigation. Set `settings: { touchPolicy: "page" }` before contact in an embedded graph that should let the host page scroll and zoom. Both policies support taps and holds. Double-click and double-tap share the configurable `doubleClickInterval` (350 ms) and `doubleClickDistance` (12 CSS pixels). Touch and pen holds use `longPressDuration` (500 ms). [Full event model](../system/event-model.md)
 

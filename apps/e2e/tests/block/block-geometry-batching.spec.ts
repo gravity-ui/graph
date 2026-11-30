@@ -160,7 +160,7 @@ test.describe("block-change + coalesced blocks-geometry-change", () => {
       connections: [],
       settings: {
         ...DRAG_SETTINGS,
-        canDragCamera: false,
+        camera: { navigation: false },
       },
     });
 

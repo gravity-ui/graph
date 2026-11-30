@@ -215,10 +215,10 @@ test("deleting a block during drag stops its movement and drop callbacks", () =>
   move.mockClear();
   graph.blocks.deleteBlocks(["block"]);
   document.dispatchEvent(pointer("pointermove", { clientX: 20 }));
+  expect(graph.dragService.$state.peek()).toMatchObject({ isDragging: false, cancelled: true });
   document.dispatchEvent(pointer("pointerup"));
   expect(move).not.toHaveBeenCalled();
   expect(end).not.toHaveBeenCalled();
-  expect(graph.dragService.$state.value.isDragging).toBe(false);
   Component.unmount(block);
   graph.unmount();
 });

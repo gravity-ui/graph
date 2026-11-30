@@ -185,6 +185,26 @@ test.describe("Drag and Drop", () => {
     expect(Math.abs(finalDeltaY - initialDeltaY)).toBeLessThan(5);
   });
 
+  test("replacing another selected block during a drag keeps its new position", async ({ page }) => {
+    await graphPO.evaluate((graph) => graph.api.selectBlocks(["block-1", "block-2"], true));
+    const source = graphPO.block("block-1");
+    await source.hover();
+    await page.mouse.down();
+    await graphPO.hoverAt({ x: 440, y: 260 });
+    expect(await graphPO.evaluate((graph) => graph.dragService.$state.peek().components.length)).toBe(2);
+
+    await graphPO.evaluate((graph) => {
+      graph.blocks.deleteBlocks(["block-2"]);
+      graph.api.addBlock({ id: "block-2", is: "Block", name: "Replacement", x: 520, y: 320, width: 150, height: 80 });
+    });
+    await graphPO.waitForFrames(3);
+    await graphPO.hoverAt({ x: 470, y: 270 });
+    await page.mouse.up();
+
+    expect(await graphPO.block("block-2").getGeometry()).toMatchObject({ x: 520, y: 320 });
+    expect(await graphPO.evaluate((graph) => graph.dragService.$state.peek().cancelled)).toBe(true);
+  });
+
   test("should maintain block selection after drag", async () => {
     // Get block COM
     const block1 = graphPO.block("block-1");

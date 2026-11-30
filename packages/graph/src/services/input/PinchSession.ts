@@ -10,6 +10,7 @@ export class PinchSession {
   private readonly path: readonly EventedComponent[];
   private readonly level;
   private baseline;
+  private previous;
   private closed = false;
   public allowCamera: boolean;
 
@@ -23,6 +24,7 @@ export class PinchSession {
     this.level = graph.scene.$level.peek();
     this.allowCamera = first.allowDefaults && second.allowDefaults;
     this.baseline = { ...this.geometry(), camera: graph.$camera.peek() };
+    this.previous = this.baseline;
   }
 
   private geometry() {
@@ -54,8 +56,15 @@ export class PinchSession {
     );
     if (phase === "start" && notification.defaultPrevented) this.allowCamera = false;
     if (phase !== "update" || this.closed || !this.allowCamera) return;
-    if (notification.defaultPrevented || !this.graph.cameraService.applyPinch(this.baseline, center, distance)) {
-      this.baseline = { center, distance, camera: this.graph.$camera.peek() };
+    const camera = this.graph.$camera.peek();
+    const previousCamera = this.previous.camera;
+    // An external pan or zoom changes the world anchor under the previous pair of contacts.
+    if (camera.x !== previousCamera.x || camera.y !== previousCamera.y || camera.scale !== previousCamera.scale) {
+      this.baseline = { ...this.previous, camera };
     }
+    const keepBaseline =
+      !notification.defaultPrevented && this.graph.cameraService.applyPinch(this.baseline, center, distance);
+    this.previous = { center, distance, camera: this.graph.$camera.peek() };
+    if (!keepBaseline) this.baseline = this.previous;
   }
 }

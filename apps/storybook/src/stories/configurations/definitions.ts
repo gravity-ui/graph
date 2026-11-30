@@ -4,8 +4,6 @@ export enum EAnchorType {
 }
 
 export const storiesSettings = {
-  canDragCamera: true,
-  canZoomCamera: true,
   showConnectionArrows: true,
   scaleFontSize: 1,
   useBezierConnections: true,

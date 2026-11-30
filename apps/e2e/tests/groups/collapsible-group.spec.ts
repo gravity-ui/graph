@@ -635,7 +635,7 @@ test.describe("CollapsibleGroup", () => {
         connections: [],
         settings: {
           canDrag: "all",
-          canDragCamera: false,
+          camera: { navigation: false },
         },
       });
 

@@ -1,6 +1,10 @@
 # Wheel intent resolution
 
-The camera calls `settings.resolveWheelIntent(event)` with the native `WheelEvent`. A return value of `EWheelIntent.Pan` moves the viewport. `EWheelIntent.Zoom` changes scale around the cursor. Two contacts on a touchscreen follow the [pointer gesture route](./event-model.md#two-finger-navigation).
+The camera calls `settings.camera.wheel.resolveIntent(event)` with the native `WheelEvent`. A return value of `EWheelIntent.Pan` moves the viewport. `EWheelIntent.Zoom` changes scale around the cursor. Two contacts on a touchscreen follow the [pointer gesture route](./event-model.md#two-finger-navigation).
+
+With `settings.camera.navigation: false`, the camera leaves wheel events to the browser. Wheel zoom also requires a vertical delta. Tune `panSpeed`, `zoomSpeed`, `zoomStep` and `pinchZoomSpeed` under `settings.camera.wheel`.
+
+Nested textareas, selects and elements with scrollable overflow keep their native wheel behavior, including scroll chaining at the boundary. For a custom HTML surface, attach a `wheel` listener to that surface and call `event.stopPropagation()` to keep native scrolling. If a child handles the wheel itself and calls `event.preventDefault()`, the camera also leaves the event alone.
 
 ## Default resolver
 
@@ -12,18 +16,18 @@ The camera calls `settings.resolveWheelIntent(event)` with the native `WheelEven
 import { createWheelIntentResolver, defaultResolveWheelIntent, EWheelIntent } from "@gravity-ui/graph";
 
 // Enable the previous heuristics, with zoom for mouse wheel ticks.
-graph.updateSettings({ resolveWheelIntent: createWheelIntentResolver() });
+graph.updateSettings({ camera: { wheel: { resolveIntent: createWheelIntentResolver() } } });
 
 // Or pan on ticks classified as mouse wheel input.
 graph.updateSettings({
-  resolveWheelIntent: createWheelIntentResolver({ mouseWheelBehavior: "scroll" }),
+  camera: { wheel: { resolveIntent: createWheelIntentResolver({ mouseWheelBehavior: "scroll" }) } },
 });
 
 // An application can also define its own policy.
-graph.updateSettings({ resolveWheelIntent: () => EWheelIntent.Zoom });
+graph.updateSettings({ camera: { wheel: { resolveIntent: () => EWheelIntent.Zoom } } });
 
 // Restore the modifier-based default.
-graph.updateSettings({ resolveWheelIntent: defaultResolveWheelIntent });
+graph.updateSettings({ camera: { wheel: { resolveIntent: defaultResolveWheelIntent } } });
 ```
 
 These functions can also be passed in the constructor's `settings`. Create each heuristic resolver once per graph so it keeps that graph's wheel history.
@@ -34,7 +38,7 @@ These functions can also be passed in the constructor's `settings`. Create each 
 
 ### I1 — Modifier zoom
 
-Pixel-mode events with Ctrl or Cmd zoom, including pinch and the inertia tail of a modified scroll. The camera applies `PINCH_ZOOM_SPEED` to pixel-mode modifier zoom.
+Pixel-mode events with Ctrl or Cmd zoom, including pinch and the inertia tail of a modified scroll. The camera applies `camera.wheel.pinchZoomSpeed` to pixel-mode modifier zoom.
 
 ### I2 — Horizontal or diagonal movement
 

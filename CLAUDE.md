@@ -178,7 +178,7 @@ PortState {
 {
   x, y              // Camera position in canvas space
   width, height     // Viewport dimensions
-  scale             // Zoom level (0.01 - 1.0)
+  scale             // Current zoom level (limits are settings.camera.scaleMin and scaleMax)
   relativeX/Y       // Scale-aware camera space coordinates
   viewportInsets    // UI overlay padding
   autoPanningEnabled
@@ -1147,13 +1147,9 @@ const config: TGraphConfig = {
 ```typescript
 const config: TGraphConfig = {
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
-    canDragBlocks: true,
-    canSelectBlocks: true,
+    camera: { navigation: true },
     showConnectionArrows: true,
     useBezierConnections: true,
-    blockSelectionMode: "multiple", // or "single"
   },
 };
 ```

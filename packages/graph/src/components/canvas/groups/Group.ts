@@ -282,6 +282,10 @@ export class Group<T extends TGroup = TGroup> extends GraphComponent<TGroupProps
    * Subclasses that override this method should call super.handleDragEnd() to preserve this behavior.
    */
   public override handleDragEnd(_context: DragContext): void {
+    this.clearDragState();
+  }
+
+  protected clearDragState(): void {
     this.isDragging = false;
     this.dragStartRect = null;
     this.lastSnappedPos = null;
@@ -341,6 +345,7 @@ export class Group<T extends TGroup = TGroup> extends GraphComponent<TGroupProps
 
   /** Ends the subscriptions to the bound state, and the state no longer names this component. */
   private releaseGroupState(): void {
+    this.clearDragState();
     this.groupStateUnsubscribers.forEach((unsubscribe) => unsubscribe());
     this.groupStateUnsubscribers = [];
     if (this.groupState.getViewComponent() === this) this.groupState.setViewComponent(undefined);

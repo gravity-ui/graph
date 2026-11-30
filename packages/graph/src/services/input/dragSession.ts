@@ -28,6 +28,8 @@ export type DragSessionOptions = {
   /** Programmatic drags may wait for their own first movement. Recognized graph drags start explicitly. */
   startOnMove?: (event: PointerEvent) => boolean;
   initialEvent?: PointerEvent;
+  /** A scene drag remains bound to its original models while their views can be reused. */
+  hasLiveTargets?: () => boolean;
   /** @internal Signals owned by the layer or the claim. */
   signals?: readonly (AbortSignal | undefined)[];
   /**
@@ -91,6 +93,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     initialEvent,
     autopanning = Boolean(graph),
     suppressTextSelection = true,
+    hasLiveTargets,
   } = options;
   const doc = getDragListenerDocument(surface);
   const camera = autopanning ? graph?.getGraphLayer().$.camera : undefined;
@@ -111,20 +114,30 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
   function finish(event?: PointerEvent, fallbackToEnd = true): void {
     if (finished) return;
     finished = true;
+    let cancelled = true;
     try {
-      if (lastEvent && event) emitter.emit(EVENTS.DRAG_END, event);
-      else if (lastEvent) emitter.emit(EVENTS.DRAG_CANCEL, lastEvent, fallbackToEnd);
+      if (event && hasLiveTargets?.() !== false) {
+        cancelled = false;
+        if (lastEvent) emitter.emit(EVENTS.DRAG_END, event);
+      } else if (lastEvent) {
+        emitter.emit(EVENTS.DRAG_CANCEL, lastEvent, fallbackToEnd);
+      }
     } finally {
-      runEach(release.reverse(), (dispose) => dispose(!event));
+      runEach(release.reverse(), (dispose) => dispose(cancelled));
     }
   }
 
   const cancel = () => finish(undefined, false);
-  function update(event: PointerEvent): void {
-    if (finished) return;
+  function active(): boolean {
+    if (!finished && hasLiveTargets?.() === false) cancel();
+    return !finished;
+  }
+
+  function update(event: PointerEvent, cause: "pointer" | "scene"): void {
+    if (!active()) return;
     lastEvent = event;
-    camera?.setAutoPanPointer(event);
-    emitter.emit(EVENTS.DRAG_UPDATE, event, "pointer");
+    if (cause === "pointer") camera?.setAutoPanPointer(event);
+    emitter.emit(EVENTS.DRAG_UPDATE, event, cause);
   }
 
   // Enabling a resource can synchronously abort the session through a graph subscriber.
@@ -171,7 +184,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     if (autopanning && !finished) {
       defer(
         graph.input.onCameraMove(() => {
-          if (!finished && lastEvent) emitter.emit(EVENTS.DRAG_UPDATE, lastEvent, "scene");
+          if (lastEvent) update(lastEvent, "scene");
         })
       );
       acquire(
@@ -185,11 +198,11 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     if (finished || lastEvent) return;
     try {
       acquireResources(event);
-      if (!finished) {
+      if (active()) {
         lastEvent = crossing;
         emitter.emit(EVENTS.DRAG_START, crossing);
-        update(crossing);
-        if (crossing.clientX !== event.clientX || crossing.clientY !== event.clientY) update(event);
+        update(crossing, "pointer");
+        if (crossing.clientX !== event.clientX || crossing.clientY !== event.clientY) update(event, "pointer");
       }
     } catch (error) {
       cancel();
@@ -205,7 +218,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
       return;
     }
     pointerId ??= event.pointerId;
-    if (lastEvent) update(event);
+    if (lastEvent) update(event, "pointer");
     else if (options.startOnMove?.(event)) start({ event, crossing: event });
   }
 

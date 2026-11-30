@@ -76,8 +76,6 @@ const config: HookGraphParams = {
     },
   },
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
     showConnectionArrows: false,
     scaleFontSize: 1,
     useBezierConnections: true,

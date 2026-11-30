@@ -19,19 +19,14 @@ const GraphApp = () => {
   const graphRef = useRef<Graph | undefined>(undefined);
 
   const onApplyZoom: ButtonButtonProps["onClick"] = useCallback(() => {
-    graphRef.current?.setConstants({
-      camera: {
-        SPEED: Number(speed),
-        STEP: Number(step),
-      },
+    graphRef.current?.updateSettings({
+      camera: { wheel: { zoomSpeed: Number(speed), zoomStep: Number(step) } },
     });
   }, [speed, step]);
 
   const onApplyPan: ButtonButtonProps["onClick"] = useCallback(() => {
-    graphRef.current?.setConstants({
-      camera: {
-        PAN_SPEED: Number(panSpeed),
-      },
+    graphRef.current?.updateSettings({
+      camera: { wheel: { panSpeed: Number(panSpeed) } },
     });
   }, [panSpeed]);
 

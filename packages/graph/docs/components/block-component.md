@@ -404,8 +404,7 @@ class ReportingBlock extends CanvasBlock {
 
 ## Events
 
-- `click` selects the block (with the meta key, toggles it in the selection) as its default action. A child's click that
-  the child does not stop selects the block too.
+- `click` selects the block (with the meta key, toggles it in the selection) as its default action. A click on a child also selects the block unless the child handles its own selection default or a listener calls `preventDefault()`.
 - The block's listeners also hear the events of its anchors and children that they do not stop. `gesture.target`
   names the component that was hit. An anchor handles its own selection default.
 - `hoveredTag` is on while the pointer's target is the block or one of its descendants (`isHoveredBy`).

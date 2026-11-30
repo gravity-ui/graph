@@ -21,10 +21,6 @@ test.describe("camera-change event and $camera signal", () => {
         },
       ],
       connections: [],
-      settings: {
-        canDragCamera: true,
-        canZoomCamera: true,
-      },
     });
   });
 

@@ -180,6 +180,20 @@ describe("a kept group rebinds to the new group state of a group added back in t
       frames();
     });
 
+    it("follows the replacement's rect after an active group drag is cancelled", () => {
+      start({ id: "g", rect: RECT });
+      pointer(graph, "pointerdown", { clientX: 250, clientY: 100 });
+      pointer(document, "pointermove", { clientX: 270, clientY: 100, buttons: 1 });
+      expect(graph.dragService.$state.peek().components).toContain(viewOf());
+      readd({ id: "g", rect: RECT });
+      frames();
+      pointer(document, "pointerup", { clientX: 270, clientY: 100 });
+      expect(graph.dragService.$state.peek().cancelled).toBe(true);
+      stateOf().updateGroup({ rect: TALL });
+      frames();
+      expect(viewOf().state.rect).toEqual(TALL);
+    });
+
     it("rebinds nothing when its state is unchanged", () => {
       start({ id: "g", rect: RECT });
       const state = stateOf();

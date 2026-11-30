@@ -192,8 +192,6 @@ export async function setupBlocks(
   const graph = new Graph(
     {
       settings: {
-        canDragCamera: true,
-        canZoomCamera: true,
         canDrag: ECanDrag.ALL,
         // --no-anchors: no Anchor components, so no anchor child elements (their share of every number).
         useBlocksAnchors: options.anchors ?? true,
