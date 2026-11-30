@@ -3,9 +3,30 @@ import { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { TSceneLevel } from "../scene/types";
 
+import { getCaptureTarget } from "./pointerStream";
 import type { GraphDragOperation } from "./press";
 
 type Offer = { operation: GraphDragOperation; signals: readonly AbortSignal[] };
+
+/** A child also loses its identity when its model-owning ancestor is removed or rebound. */
+function bindPath(path: readonly EventedComponent[]) {
+  const bindings = new Map<GraphComponent, ReturnType<GraphComponent["getEntityBinding"]>>();
+  for (const node of path) {
+    if (node instanceof GraphComponent) bindings.set(node, node.getEntityBinding());
+  }
+  return (route: readonly EventedComponent[], removing?: EventedComponent): number => {
+    for (let i = route.length - 1; i >= 0; i--) {
+      const node = route[i];
+      if (
+        node === removing ||
+        (node instanceof GraphComponent &&
+          (!node.isMounted() || node.getEntityBinding() !== bindings.get(node) || !node.isEntityAvailable()))
+      )
+        return i + 1;
+    }
+    return 0;
+  };
+}
 
 /** One physical press, including the target and scene level at which the gesture began. */
 export class PressSession {
@@ -18,8 +39,10 @@ export class PressSession {
   public owner?: Offer;
   public defaultDrag?: "camera" | "component";
   public latest: PointerEvent;
+  public readonly captureTarget: EventTarget | null;
   /** A keyed scene view can survive its backing model, including when the pressed child has no model of its own. */
   public readonly hasLiveTarget: () => boolean;
+  public readonly livePathStart: ReturnType<typeof bindPath>;
   private holdTimer?: ReturnType<typeof setTimeout>;
   private readonly offers: Offer[] = [];
 
@@ -36,13 +59,10 @@ export class PressSession {
     public readonly selectedAtPress?: readonly GraphComponent[]
   ) {
     this.latest = down;
-    const bindings = path
-      .filter((node): node is GraphComponent => node instanceof GraphComponent)
-      .map((node) => ({ node, entity: node.getEntityBinding() }));
-    this.hasLiveTarget = () =>
-      bindings.every(
-        ({ node, entity }) => node.isMounted() && node.getEntityBinding() === entity && node.isEntityAvailable()
-      );
+    this.captureTarget = getCaptureTarget(down);
+    const livePathStart = bindPath(path);
+    this.livePathStart = livePathStart;
+    this.hasLiveTarget = () => livePathStart(path) === 0;
   }
 
   public waitForHold(duration: number, notify: () => void): void {

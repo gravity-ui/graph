@@ -30,6 +30,7 @@ const GRAPH_SETTINGS: NonNullable<HookGraphParams["settings"]> = {
 const INTENT_LABEL: Record<EWheelIntent, string> = {
   [EWheelIntent.Pan]: "Pan",
   [EWheelIntent.Zoom]: "Zoom",
+  [EWheelIntent.PassThrough]: "Pass through to page",
 };
 
 type MouseWheelBehaviorStoryProps = {

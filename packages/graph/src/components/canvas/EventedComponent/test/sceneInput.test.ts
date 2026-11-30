@@ -173,6 +173,145 @@ describe("scene input delivery", () => {
     expect(log).toEqual(["start:block:block", "start:graph:block", "cancel:block:block", "cancel:graph:block"]);
   });
 
+  describe("pinch route lifetime", () => {
+    const first = { pointerType: "touch", pointerId: 5 };
+    const second = { pointerType: "touch", pointerId: 8 };
+    const moved = [BODY[0] + 10, BODY[1]] as const;
+
+    beforeEach(() => {
+      graph.updateSettings({ touchPolicy: "editor" });
+      graph.on("press", ({ signal, event }) =>
+        signal.addEventListener("abort", () => log.push(`abort:${event.pointerId}`))
+      );
+      graph.on("release", () => log.push("release"));
+      graph.on("click", () => log.push("click"));
+    });
+
+    function replaceBlock() {
+      graph.blocks.deleteBlocks(["a"]);
+      graph.api.addBlock({ ...blockData, name: "replacement" });
+      for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
+      expect(graph.blocks.getBlockState("a")?.getViewComponent() === block).toBe(true);
+    }
+
+    function watchRoute() {
+      const record = ({ currentTarget, target, phase }: GraphPinchEvent) =>
+        log.push(`${phase}:${nameOf(currentTarget)}:${nameOf(target)}`);
+      block.on("pinch", record);
+      graph.on("pinch", record);
+    }
+
+    it.each(["pointermove", "pointerup", "pointercancel"])(
+      "cancels both contacts on %s when the common block was rebound in place",
+      (sample) => {
+        watchRoute();
+        const camera = graph.$camera.peek();
+        send("pointerdown", BUTTON, first);
+        send("pointerdown", BODY, second);
+        replaceBlock();
+        send(sample, sample === "pointermove" ? moved : BODY, { ...second, buttons: sample === "pointermove" ? 1 : 0 });
+        send("pointerup", moved, second);
+        send("pointermove", BODY, { ...first, buttons: 1 });
+        send("pointerup", BODY, first);
+        expect(log).toEqual(["start:block:block", "start:graph:block", "abort:5", "abort:8", "cancel:graph:graph"]);
+        expect(graph.$camera.peek()).toBe(camera);
+      }
+    );
+
+    it.each(["start", "update"])("stops %s dispatch if graph capture replaces the pinch target", (during) => {
+      graph.on(
+        "pinch",
+        ({ phase }) => {
+          if (phase === during) replaceBlock();
+        },
+        { capture: true }
+      );
+      watchRoute();
+      const camera = graph.$camera.peek();
+      send("pointerdown", BUTTON, first);
+      send("pointerdown", BODY, second);
+      send("pointermove", moved, { ...second, buttons: 1 });
+      send("pointerup", moved, second);
+      send("pointermove", BODY, { ...first, buttons: 1 });
+      send("pointerup", BODY, first);
+      const before = during === "start" ? [] : ["start:block:block", "start:graph:block"];
+      expect(log).toEqual([...before, "abort:5", "abort:8", "cancel:graph:graph"]);
+      expect(graph.$camera.peek()).toBe(camera);
+    });
+
+    it("finishes delivery to the graph if an end listener rebinds its own block", () => {
+      block.on("pinch", ({ phase }) => {
+        if (phase === "end") {
+          log.push("finished");
+          replaceBlock();
+        }
+      });
+      watchRoute();
+      send("pointerdown", BUTTON, first);
+      send("pointerdown", BODY, second);
+      const camera = graph.$camera.peek();
+      send("pointerup", BODY, second);
+      send("pointermove", BODY, { ...first, buttons: 1 });
+      send("pointerup", BODY, first);
+      expect(log).toEqual([
+        "start:block:block",
+        "start:graph:block",
+        "finished",
+        "end:graph:block",
+        "abort:5",
+        "abort:8",
+      ]);
+      expect(graph.$camera.peek()).toBe(camera);
+    });
+
+    it("cancels a removed anchor's pinch through its surviving block", () => {
+      graph.updateSettings({ useBlocksAnchors: true });
+      graph.api.updateBlock({ id: "a", anchors: [{ id: "out", blockId: "a", type: "OUT" }] });
+      for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
+      const anchor = graph.blocks.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+      if (!anchor) throw new Error("The output anchor must be mounted");
+      watchRoute();
+      anchor.on("pinch", ({ phase }) => log.push(`${phase}:anchor`));
+      send("pointerdown", [150, 94], first);
+      send("pointerdown", [149, 94], second);
+      graph.api.updateBlock({ id: "a", anchors: [] });
+      for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
+      expect(anchor.isMounted()).toBe(false);
+      send("pointerup", [150, 94], first);
+      send("pointerup", [149, 94], second);
+      expect(log).toEqual([
+        "start:anchor",
+        "start:block:other",
+        "start:graph:other",
+        "abort:5",
+        "abort:8",
+        "cancel:block:block",
+        "cancel:graph:block",
+      ]);
+    });
+
+    it("keeps a graph-only pinch when one pressed block unmounts", () => {
+      watchRoute();
+      send("pointerdown", BODY, first);
+      send("pointerdown", EMPTY, second);
+      graph.blocks.deleteBlocks(["a"]);
+      for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
+      const camera = graph.$camera.peek();
+      send("pointermove", [EMPTY[0] + 30, EMPTY[1]], { ...second, buttons: 1 });
+      send("pointerup", BODY, first);
+      send("pointerup", [EMPTY[0] + 30, EMPTY[1]], second);
+      expect(log).toEqual([
+        "start:graph:graph",
+        "update:graph:graph",
+        "end:graph:graph",
+        "abort:5",
+        "release",
+        "abort:8",
+      ]);
+      expect(graph.$camera.peek()).not.toBe(camera);
+    });
+  });
+
   it("delivers the same press through graph capture, child, block and graph with the original coordinates", () => {
     const events: GraphPressEvent[] = [];
     const record = (event: GraphPressEvent) => {

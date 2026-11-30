@@ -201,6 +201,36 @@ describe("a press on a child that is not draggable", () => {
       expect(positionOf("b")).toEqual([700, 100]);
     });
 
+    it.each(["block-drag", "block-drag-start"] as const)("honors synchronous cancel from %s", (event) => {
+      mount({ canDrag: ECanDrag.ALL });
+      graph.on(event, () => graph.dragService.cancel(), { once: true });
+      pressAndDrag(BUTTON_A);
+      expect(graph.dragService.$state.peek()).toMatchObject({ isDragging: false, cancelled: true });
+      expect(positionOf("a")).toEqual([100, 100]);
+
+      // A vetoed subsequent start must never reuse coordinates from the cancelled start.
+      graph.on("block-drag-start", (start) => start.preventDefault(), { once: true });
+      pressAndDrag(BUTTON_A);
+      expect(positionOf("a")).toEqual([100, 100]);
+    });
+
+    it("finishes the original participants when an observer changes the published list", () => {
+      mount({ canDrag: ECanDrag.ALL });
+      graph.api.selectBlocks(["a", "b"], true);
+      frames();
+      const ended: string[] = [];
+      graph.on("block-drag-end", ({ block }) => ended.push(String(block.id)));
+      sample("pointerdown", BUTTON_A);
+      sample("pointermove", [155, 70]);
+      const state = graph.dragService.$state;
+      state.peek().components.length = 0;
+      state.value = { ...state.peek(), components: [] };
+      sample("pointermove", [176, 81]);
+      sample("pointerup", [176, 81]);
+      expect(positionOf("b")).toEqual([480, 140]);
+      expect(ended).toEqual(["a", "b"]);
+    });
+
     it("does not apply a block-drag default to a replacement made by the listener", () => {
       mount({ canDrag: ECanDrag.ALL });
       graph.on(

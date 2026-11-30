@@ -1,6 +1,6 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
-import type { GraphEventContext } from "../../graphEvents";
+import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
 import { createGraphEvent, deliverGraphEvent, graphEventListenerSignals } from "../../lib/graphEventDispatch";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragOperationOptions } from "../drag";
@@ -112,15 +112,15 @@ export function dispatchGesture(
   point: CameraPoint,
   level: TSceneLevel,
   kind: RecognizedInput,
-  clickDefault?: (event: GraphClickEvent) => void
+  options?: { clickDefault?: (event: GraphClickEvent) => void; isCurrent?: (target: GraphEventTarget) => boolean }
 ) {
   const gesture = createInputEvent(path[0] ?? graph, event, point, kind);
-  deliverGraphEvent(graph, gesture, true, level);
+  deliverGraphEvent(graph, gesture, true, level, options);
   for (const node of path) {
     if (gesture.propagationStopped) break;
-    if (node.isInteractive()) deliverGraphEvent(node, gesture, false, level);
+    if (node.isInteractive()) deliverGraphEvent(node, gesture, false, level, options);
   }
-  if (!gesture.propagationStopped) deliverGraphEvent(graph, gesture, false, level);
-  if (gesture.type === "click" && !gesture.defaultPrevented) clickDefault?.(gesture);
+  if (!gesture.propagationStopped) deliverGraphEvent(graph, gesture, false, level, options);
+  if (gesture.type === "click" && !gesture.defaultPrevented) options?.clickDefault?.(gesture);
   return gesture;
 }

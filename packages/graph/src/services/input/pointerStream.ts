@@ -1,5 +1,10 @@
 import { addTypedEventListener, reportListenerError } from "../../utils/eventListener";
 
+/** Read during pointerdown: after dispatch the browser may retarget the event to a shadow host. */
+export function getCaptureTarget(event: PointerEvent): EventTarget | null {
+  return event.composedPath()[0] ?? event.target;
+}
+
 // DOM button numbers and buttons bit positions differ for the middle and right buttons.
 const buttonMasks = [1, 4, 2, 8, 16];
 export function holdsMouseButton(event: PointerEvent, button: number): boolean {

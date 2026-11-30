@@ -65,6 +65,18 @@ describe("Settings store", () => {
     }
   );
 
+  it.each([
+    { wheel: { panSpeed: Infinity } },
+    { wheel: { zoomStep: NaN } },
+    { wheel: { zoomSpeed: -Infinity } },
+    { wheel: { pinchZoomSpeed: NaN } },
+    { autoPan: { threshold: Infinity } },
+    { autoPan: { speed: NaN } },
+  ])("rejects a non-finite wheel or autopan setting atomically (%j)", (camera) => {
+    expect(() => graph.updateSettings({ dragThreshold: 20, camera })).toThrow(RangeError);
+    expect(store.asConfig).toEqual(DefaultSettings);
+  });
+
   it.each([ECanDrag.ALL, ECanDrag.ONLY_SELECTED, ECanDrag.NONE])("uses canDrag %s directly", (canDrag) => {
     store.setupSettings({ canDrag });
     expect(store.$canDrag.value).toBe(canDrag);

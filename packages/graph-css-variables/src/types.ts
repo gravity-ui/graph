@@ -62,11 +62,11 @@ export const CSS_VALUE_CONVERTERS = {
   [CSSVariableType.COLOR]: (value: string): string => value.trim(),
   [CSSVariableType.FLOAT]: (value: string): number => {
     const parsed = parseFloat(value);
-    return isNaN(parsed) ? 0 : parsed;
+    return Number.isFinite(parsed) ? parsed : 0;
   },
   [CSSVariableType.INT]: (value: string): number => {
     const parsed = parseInt(value, 10);
-    return isNaN(parsed) ? 0 : parsed;
+    return Number.isFinite(parsed) ? parsed : 0;
   },
   [CSSVariableType.STRING]: (value: string): string => value.trim(),
   [CSSVariableType.BOOLEAN]: (value: string): boolean => {

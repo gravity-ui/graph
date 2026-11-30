@@ -1,5 +1,6 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
+import type { GraphEventTarget } from "../../graphEvents";
 
 import type { PressSession } from "./PressSession";
 import { dispatchGesture } from "./press";
@@ -37,13 +38,29 @@ export class PinchSession {
     };
   }
 
-  public deliver(phase: GraphPinchEvent["phase"], event: PointerEvent): void {
-    if (this.closed) return;
+  public includes(component: EventedComponent): boolean {
+    return this.path.includes(component);
+  }
+
+  /** False when the owner must discard both physical presses. */
+  public deliver(phase: GraphPinchEvent["phase"], event: PointerEvent, removing?: EventedComponent): boolean {
+    if (this.closed) return true;
+    const terminal = phase === "end" || phase === "cancel";
+    const liveStart = this.first.livePathStart(this.path, removing);
+    if (liveStart && phase !== "cancel") return false;
+    const path = liveStart ? this.path.slice(liveStart) : this.path;
+    const isCurrent = (recipient: GraphEventTarget) => {
+      const from = this.first.livePathStart(path);
+      // Once a terminal event starts, finish it on the surviving route even if a listener removes its own target.
+      if (terminal)
+        return from === 0 || recipient === this.graph || path.findIndex((node) => node === recipient) >= from;
+      return !this.closed && from === 0;
+    };
     const { center, distance } = this.geometry();
-    if (phase === "end" || phase === "cancel") this.closed = true;
+    if (terminal) this.closed = true;
     const notification = dispatchGesture(
       this.graph,
-      this.path,
+      path,
       event,
       this.graph.cameraService.createCameraPoint(center, "canvas"),
       this.level,
@@ -52,10 +69,13 @@ export class PinchSession {
         phase,
         pointers: [this.first.latest, this.second.latest],
         distance,
-      }
+      },
+      { isCurrent }
     );
+    if (phase === "cancel") return true;
+    if (this.first.livePathStart(path) || (!terminal && this.closed)) return false;
     if (phase === "start" && notification.defaultPrevented) this.allowCamera = false;
-    if (phase !== "update" || this.closed || !this.allowCamera) return;
+    if (phase !== "update" || !this.allowCamera) return true;
     const camera = this.graph.$camera.peek();
     const previousCamera = this.previous.camera;
     // An external pan or zoom changes the world anchor under the previous pair of contacts.
@@ -66,5 +86,6 @@ export class PinchSession {
       !notification.defaultPrevented && this.graph.cameraService.applyPinch(this.baseline, center, distance);
     this.previous = { center, distance, camera: this.graph.$camera.peek() };
     if (!keepBaseline) this.baseline = this.previous;
+    return true;
   }
 }

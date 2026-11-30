@@ -1,14 +1,14 @@
 # Wheel intent resolution
 
-The camera calls `settings.camera.wheel.resolveIntent(event)` with the native `WheelEvent`. A return value of `EWheelIntent.Pan` moves the viewport. `EWheelIntent.Zoom` changes scale around the cursor. Two contacts on a touchscreen follow the [pointer gesture route](./event-model.md#two-finger-navigation).
+The camera calls `settings.camera.wheel.resolveIntent(event)` with the native `WheelEvent`. `EWheelIntent.Pan` moves the viewport, `EWheelIntent.Zoom` changes scale around the cursor, and `EWheelIntent.PassThrough` leaves the event available to the host page. Two contacts on a touchscreen follow the [pointer gesture route](./event-model.md#two-finger-navigation).
 
 With `settings.camera.navigation: false`, the camera leaves wheel events to the browser. Wheel zoom also requires a vertical delta. Tune `panSpeed`, `zoomSpeed`, `zoomStep` and `pinchZoomSpeed` under `settings.camera.wheel`.
 
-Nested textareas, selects and elements with scrollable overflow keep their native wheel behavior, including scroll chaining at the boundary. For a custom HTML surface, attach a `wheel` listener to that surface and call `event.stopPropagation()` to keep native scrolling. If a child handles the wheel itself and calls `event.preventDefault()`, the camera also leaves the event alone.
+Only the innermost graph under the pointer can consume the wheel. A nested graph can pass it through to the page even when the outer camera has navigation enabled. Textareas and selects retain native wheel behavior. For ordinary HTML scroll containers, a pan follows the scrollable axis, including native scroll chaining at its boundary. With the default resolver, a vertical wheel over a horizontal-only scroller pans the graph; Ctrl/Cmd + wheel zooms the graph. A custom HTML surface can keep native scrolling by stopping wheel propagation. A child that already called `preventDefault()` owns that event.
 
 ## Default resolver
 
-`defaultResolveWheelIntent` returns zoom when Ctrl or Cmd is held, including trackpad pinch reported as Ctrl+wheel. All other wheel input pans. The same rule applies to pixel, line and page deltas, including the first event after a long frame.
+`defaultResolveWheelIntent` returns zoom when Ctrl or Cmd is held, including trackpad pinch reported as Ctrl+wheel. All other wheel input pans. The same rule applies to pixel, line and page deltas, including the first event after a long frame. For pan, pixel deltas use CSS pixels, a line uses 16 CSS pixels, and a page uses the camera viewport width or height on the movement axis.
 
 ## Choosing a resolver
 
@@ -25,6 +25,15 @@ graph.updateSettings({
 
 // An application can also define its own policy.
 graph.updateSettings({ camera: { wheel: { resolveIntent: () => EWheelIntent.Zoom } } });
+
+// Embedded viewer: scroll the host page with the wheel and zoom the graph with Ctrl/Cmd + wheel.
+graph.updateSettings({
+  camera: {
+    wheel: {
+      resolveIntent: (event) => event.ctrlKey || event.metaKey ? EWheelIntent.Zoom : EWheelIntent.PassThrough,
+    },
+  },
+});
 
 // Restore the modifier-based default.
 graph.updateSettings({ camera: { wheel: { resolveIntent: defaultResolveWheelIntent } } });

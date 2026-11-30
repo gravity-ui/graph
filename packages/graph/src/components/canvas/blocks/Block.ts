@@ -907,7 +907,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         block: block.asTBlock(),
       },
       () => {
-        if (!block.isAttached()) return;
+        if (context.signal.aborted || !block.isAttached()) return;
         this.lastDragEvent = context.sourceEvent;
         // Store start coords: [worldX, worldY, blockX, blockY]
         this.startDragCoords = [...context.startCoords, this.state.x, this.state.y];
@@ -948,7 +948,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         y,
       },
       () => {
-        if (block.isAttached()) this.applyNextPosition(x, y);
+        if (!context.signal.aborted && block.isAttached()) this.applyNextPosition(x, y);
       }
     );
   }

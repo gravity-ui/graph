@@ -155,6 +155,7 @@ describe("Block in the scene", () => {
 
   it("raises a block on an accepted drag start, not on a prevented one", () => {
     const context = {
+      signal: new AbortController().signal,
       sourceEvent: new PointerEvent("pointerdown"),
       startCoords: [0, 0],
       prevCoords: [0, 0],

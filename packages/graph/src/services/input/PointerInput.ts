@@ -104,7 +104,8 @@ export class PointerInput {
     if (this.lastClick?.target === component) this.lastClick = undefined;
     if (this.pendingClick?.target === component) this.takePendingClick();
     for (const session of this.activePresses.values()) {
-      if (session.hit === component) this.cancel(session);
+      if (this.pinch ? this.pinch.includes(component) : session.hit === component)
+        this.cancel(session, session.latest, component);
     }
     this.hover.forgetComponent(component);
   }
@@ -295,21 +296,26 @@ export class PointerInput {
       first.defaultDrag = undefined;
       first.dragLifetime.abort();
       // Keep the first finger's implicit capture when the one-finger pan gives it up.
-      const target = first.down.target;
+      const target = first.captureTarget;
       if (first.down.isTrusted && target instanceof Element && target.isConnected)
         target.setPointerCapture(first.down.pointerId);
     }
     first.phase = second.phase = "navigation";
     first.clickEligible = second.clickEligible = false;
     this.pinch = new PinchSession(this.graph, first, second);
-    this.pinch.deliver("start", second.down);
+    this.deliverPinch("start", second);
+  }
+
+  private deliverPinch(phase: "start" | "update" | "end", session: PressSession): void {
+    const pinch = this.pinch;
+    if (pinch && !pinch.deliver(phase, session.latest) && this.pinch === pinch) this.cancel(session);
   }
 
   private navigate(session: PressSession, event: PointerEvent): void {
     const previous = session.latest;
     session.latest = event;
     if (event.clientX === previous.clientX && event.clientY === previous.clientY) return;
-    if (this.pinch) this.pinch.deliver("update", event);
+    if (this.pinch) this.deliverPinch("update", session);
     else if (session.allowDefaults && this.graph.rootStore.settings.$settings.peek().camera.navigation) {
       this.graph.cameraService.move(event.clientX - previous.clientX, event.clientY - previous.clientY);
     }
@@ -338,7 +344,7 @@ export class PointerInput {
     });
     if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
     const { down, owner, start } = session;
-    const move = { event, crossing, hasLiveTarget: session.hasLiveTarget };
+    const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,
@@ -370,11 +376,11 @@ export class PointerInput {
       this.navigate(session, event);
       if (!this.current(session)) return;
       const pinch = this.pinch;
-      this.pinch = undefined;
       if (pinch) {
-        for (const press of this.activePresses.values()) press.allowDefaults &&= pinch.allowCamera;
-        pinch.deliver("end", event);
+        this.deliverPinch("end", session);
         if (!this.current(session)) return;
+        this.pinch = undefined;
+        for (const press of this.activePresses.values()) press.allowDefaults &&= pinch.allowCamera;
       }
     }
     if (hasHover(event)) this.hover.releaseAt(event);
@@ -459,12 +465,14 @@ export class PointerInput {
 
   private deliverClick(session: PressSession, event: PointerEvent, point: CameraPoint, isLive: () => boolean): void {
     const { path, hit, level } = session;
-    dispatchGesture(this.graph, path, event, point, level, "click", (click) => {
-      if (!isLive()) return;
-      for (const node of path) {
-        if (node.isInteractive() && node.applyClickDefault(click)) return;
-      }
-      if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
+    dispatchGesture(this.graph, path, event, point, level, "click", {
+      clickDefault: (click) => {
+        if (!isLive()) return;
+        for (const node of path) {
+          if (node.isInteractive() && node.applyClickDefault(click)) return;
+        }
+        if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
+      },
     });
   }
 
@@ -503,13 +511,13 @@ export class PointerInput {
     return false;
   }
 
-  private cancel(session: PressSession, event = session.latest): void {
+  private cancel(session: PressSession, event = session.latest, removing?: EventedComponent): void {
     const pinch = this.pinch;
     if (pinch) {
       this.pinch = undefined;
       session.latest = event;
       for (const contact of this.activePresses.values()) this.cancel(contact);
-      pinch.deliver("cancel", event);
+      pinch.deliver("cancel", event, removing);
       return;
     }
     session.clearHold();

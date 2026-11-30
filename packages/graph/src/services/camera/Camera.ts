@@ -7,7 +7,8 @@ import { TComponentProps, TComponentState } from "../../lib/Component";
 import { ChildDescriptor } from "../../lib/CoreComponent";
 import { getXY } from "../../utils/functions";
 import { clamp } from "../../utils/functions/clamp";
-import { EWheelIntent, isPinchZoomGesture } from "../../utils/functions/wheelIntent";
+import { EWheelIntent, isPinchZoomGesture, normalizeWheelDelta } from "../../utils/functions/wheelIntent";
+import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
 import { EVENTS } from "../../utils/types/events";
 import { schedule } from "../../utils/utils/schedule";
 import type { DragEmitter, DragStartMove } from "../input/dragSession";
@@ -20,21 +21,30 @@ export type TCameraProps = TComponentProps & {
   children: ChildDescriptor[];
 };
 
-function hasNativeWheelTarget(event: WheelEvent): boolean {
+// Capture reaches the innermost graph even when a closed shadow root hides it from the outer bubble listener.
+const wheelRoots = new WeakMap<WheelEvent, HTMLElement>();
+
+function claimWheel(this: HTMLElement, event: WheelEvent): void {
+  wheelRoots.set(event, this);
+}
+
+function getWheelSurface(event: WheelEvent): Element[] | undefined {
+  const elements: Element[] = [];
   for (const element of event.composedPath()) {
     if (element === event.currentTarget) break;
     if (!(element instanceof Element)) continue;
-    if (element.matches("textarea,select")) return true;
-
-    const { overflowX, overflowY } = getComputedStyle(element);
-    if (
-      ((overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) ||
-      ((overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight)
-    ) {
-      return true;
-    }
+    if (element.matches(`textarea,select,.${GRAPH_ROOT_CLASS_NAME}`)) return undefined;
+    elements.push(element);
   }
-  return false;
+  return elements;
+}
+
+function canScroll(element: Element, panX: number, panY: number): boolean {
+  const { overflowX, overflowY } = getComputedStyle(element);
+  return (
+    (panX !== 0 && (overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) ||
+    (panY !== 0 && (overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight)
+  );
 }
 
 export class Camera extends EventedComponent<TCameraProps, TComponentState, TGraphLayerContext> {
@@ -83,12 +93,18 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   protected addWheelListener(root = this.props.root) {
+    root?.addEventListener("wheel", claimWheel, { capture: true, passive: true });
     root?.addEventListener("wheel", this.handleWheelEvent, { passive: false });
+  }
+
+  private removeWheelListener(root = this.props.root) {
+    root?.removeEventListener("wheel", claimWheel, true);
+    root?.removeEventListener("wheel", this.handleWheelEvent);
   }
 
   protected propsChanged(nextProps: TCameraProps) {
     if (this.props.root !== nextProps.root) {
-      this.props.root?.removeEventListener("wheel", this.handleWheelEvent);
+      this.removeWheelListener();
       this.addWheelListener(nextProps.root);
     }
     super.propsChanged(nextProps);
@@ -99,7 +115,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     super.unmount();
 
     this.stopAutoPanning();
-    this.props.root?.removeEventListener("wheel", this.handleWheelEvent);
+    this.removeWheelListener();
     this.unsubscribeCamera?.();
   }
 
@@ -211,15 +227,6 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     session.start(move);
   }
 
-  private handlePan(event: WheelEvent, panSpeed: number): void {
-    const hasWrongHorizontalScroll = event.shiftKey && Math.abs(event.deltaY) > 0.001;
-
-    this.moveWithEdges(
-      (hasWrongHorizontalScroll ? -event.deltaY : -event.deltaX) * panSpeed,
-      (hasWrongHorizontalScroll ? -event.deltaX : -event.deltaY) * panSpeed
-    );
-  }
-
   private handleZoom(event: WheelEvent, speed: number): void {
     const xy = getXY(this.context.canvas, event);
 
@@ -246,13 +253,28 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
    * Routes a native wheel sample using the camera wheel settings.
    */
   private handleWheelEvent = (event: WheelEvent) => {
+    if (wheelRoots.get(event) !== event.currentTarget || event.defaultPrevented) return;
     const settings = this.context.graph.rootStore.settings;
     const { navigation, wheel } = settings.$settings.peek().camera;
-    if (!navigation || event.defaultPrevented || hasNativeWheelTarget(event)) return;
+    if (!navigation) return;
 
-    if (settings.wheelIntentFromEvent(event) === EWheelIntent.Pan) {
-      if (!event.deltaX && !event.deltaY) return;
-      this.handlePan(event, wheel.panSpeed);
+    const surface = getWheelSurface(event);
+    if (!surface) return;
+
+    const intent = settings.wheelIntentFromEvent(event);
+    if (intent === EWheelIntent.PassThrough) return;
+    if (intent === EWheelIntent.Pan) {
+      const { deltaMode, deltaX, deltaY } = event;
+      const swapAxes = event.shiftKey && Math.abs(deltaY) > 0.001;
+      const panX = swapAxes ? deltaY : deltaX;
+      const panY = swapAxes ? deltaX : deltaY;
+      if (!panX && !panY) return;
+      if (!event.ctrlKey && !event.metaKey && surface.some((element) => canScroll(element, panX, panY))) return;
+      const { width, height } = this.camera.getCameraState();
+      this.moveWithEdges(
+        -normalizeWheelDelta(panX, deltaMode, width) * wheel.panSpeed,
+        -normalizeWheelDelta(panY, deltaMode, height) * wheel.panSpeed
+      );
     } else {
       if (!event.deltaY) return;
       const acceleration = isPinchZoomGesture(event) ? wheel.pinchZoomSpeed : 1;

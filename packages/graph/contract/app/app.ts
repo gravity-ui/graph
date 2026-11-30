@@ -9,6 +9,7 @@ import {
   type ComponentDescriptor,
   type Interface,
   ECanDrag,
+  EWheelIntent,
   Graph,
   Layer,
   layerConfig,
@@ -93,6 +94,14 @@ function checkResolvedConfigurationTypes() {
   const dragThreshold: number = resolvedSettings.dragThreshold;
   const navigation: boolean = configuredGraph.rootStore.settings.getConfigFlag("camera").navigation;
   configuredGraph.updateSettings({ camera: { navigation: false, wheel: { zoomStep: 0.02 } } });
+  configuredGraph.updateSettings({
+    camera: {
+      navigation: true,
+      wheel: {
+        resolveIntent: (event) => (event.ctrlKey || event.metaKey ? EWheelIntent.Zoom : EWheelIntent.PassThrough),
+      },
+    },
+  });
   configuredGraph.api.setSetting("camera", { scaleMin: 0.5, scaleMax: 2, autoPan: { speed: 3 } });
   configuredGraph.resetSettings(["camera"]);
   // @ts-expect-error v2 has one camera navigation setting.

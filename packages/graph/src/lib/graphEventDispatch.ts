@@ -142,7 +142,7 @@ export function deliverGraphEvent(
   event: NamedEvent,
   capture: boolean,
   level?: TSceneLevel,
-  options?: { rethrow: boolean }
+  options?: { rethrow?: boolean; isCurrent?: (target: GraphEventTarget) => boolean }
 ): void {
   const entries = listeners.get(target)?.get(event.type);
   if (!entries?.size) return;
@@ -156,6 +156,7 @@ export function deliverGraphEvent(
         (entry.inScale && (!level || !entry.inScale.includes(level)))
       )
         continue;
+      if (options?.isCurrent && !options.isCurrent(target)) break;
       if (entry.once) entry.detach();
       const previous = delivery.entry;
       delivery.entry = entry;

@@ -1,9 +1,10 @@
 export type TMouseWheelBehavior = "zoom" | "scroll";
 
-/** Wheel input intent for camera routing (pan vs zoom). */
+/** A wheel sample can move the camera, zoom it, or remain available to the host. */
 export enum EWheelIntent {
   Pan = "pan",
   Zoom = "zoom",
+  PassThrough = "pass-through",
 }
 
 /** Debug rule ids for {@link createWheelIntentResolver} (see `docs/system/wheel-intent.md`). */
@@ -218,9 +219,9 @@ const PAGE_TO_PIXEL_APPROX = 600;
  * Converts a wheel delta value to approximate pixel units.
  * WheelEvent.deltaMode: 0 = PIXEL, 1 = LINE, 2 = PAGE.
  */
-function normalizeWheelDelta(delta: number, deltaMode: number): number {
+export function normalizeWheelDelta(delta: number, deltaMode: number, pageSize = PAGE_TO_PIXEL_APPROX): number {
   if (deltaMode === WheelEvent.DOM_DELTA_LINE) return delta * LINE_TO_PIXEL_APPROX;
-  if (deltaMode === WheelEvent.DOM_DELTA_PAGE) return delta * PAGE_TO_PIXEL_APPROX;
+  if (deltaMode === WheelEvent.DOM_DELTA_PAGE) return delta * pageSize;
   return delta;
 }
 

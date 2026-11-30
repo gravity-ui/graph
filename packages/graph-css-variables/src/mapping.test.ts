@@ -55,6 +55,12 @@ describe("CSS variable mapping", () => {
     expect(filterSupportedCSSChanges(changes)).toHaveLength(changes.length - 1);
   });
 
+  it("uses the numeric fallback for overflowing CSS wheel speeds", () => {
+    expect(mapCSSChangesToGraphSettings([{ name: "--graph-camera-pan-speed", value: "1e309" }])).toEqual({
+      camera: { wheel: { panSpeed: 0 } },
+    });
+  });
+
   it("exports graph state as CSS variables", () => {
     const colors = { block: { background: "#111" }, canvas: { dots: "#222" } } as unknown as TGraphColors;
     const constants = { block: { WIDTH: 200 }, system: { GRID_SIZE: 20 } } as unknown as TGraphConstants;

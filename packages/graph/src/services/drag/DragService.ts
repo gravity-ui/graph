@@ -16,6 +16,7 @@ import { findDragTarget } from "./utils/findDragTarget";
 
 /** The recognizer keeps the original press route alive across threshold crossing and all later samples. */
 type SceneDragStart = DragStartMove & { hasLiveTarget?: () => boolean };
+type ComponentDrag = Pick<DragContext, "signal" | "components">;
 
 /**
  * DragService manages drag operations for all draggable GraphComponents.
@@ -79,14 +80,18 @@ export class DragService {
   /**
    * Create active drag state from components
    */
-  private createDragState(event: PointerEvent, components: GraphComponent[], startCoords: [number, number]): DragState {
+  private createDragState(
+    event: PointerEvent,
+    components: readonly GraphComponent[],
+    startCoords: [number, number]
+  ): DragState {
     const componentTypes = new Set(components.map((c) => c.constructor.name));
     return {
       isDragging: true,
       cancelled: false,
       initialEvent: event,
       currentEvent: event,
-      components,
+      components: [...components],
       componentTypes,
       isMultiple: components.length > 1,
       isHomogeneous: componentTypes.size <= 1,
@@ -143,7 +148,7 @@ export class DragService {
     }
 
     if (canDrag === ECanDrag.NONE || !target.isEntityAvailable()) return undefined;
-    const components = this.collectDragComponents(target, canDrag, down.pointerType);
+    const components = Object.freeze(this.collectDragComponents(target, canDrag, down.pointerType));
     if (!components.length) return undefined;
 
     for (const component of components) this.dragBindings.set(component, component.getEntityBinding());
@@ -157,11 +162,12 @@ export class DragService {
       hasLiveTargets: () => move.hasLiveTarget?.() !== false && components.every(this.hasDragBinding),
       onSessionEnd: (cancelled) => this.cleanup(cancelled),
     });
+    const drag: ComponentDrag = { components, signal: session.signal };
     this.currentDragEmitter = session
-      .on(EVENTS.DRAG_START, () => this.handleDragStart(down, [start.world.x, start.world.y], components))
-      .on(EVENTS.DRAG_UPDATE, this.handleDragUpdate)
-      .on(EVENTS.DRAG_END, (event) => this.finishComponentDrag(event, false))
-      .on(EVENTS.DRAG_CANCEL, (event) => this.finishComponentDrag(event, true));
+      .on(EVENTS.DRAG_START, () => this.handleDragStart(down, [start.world.x, start.world.y], drag))
+      .on(EVENTS.DRAG_UPDATE, (event) => this.handleDragUpdate(event, drag))
+      .on(EVENTS.DRAG_END, (event) => this.finishComponentDrag(event, drag, false))
+      .on(EVENTS.DRAG_CANCEL, (event) => this.finishComponentDrag(event, drag, true));
     session.start(move);
     return "component";
   }
@@ -187,40 +193,38 @@ export class DragService {
   private hasDragBinding = (component: GraphComponent): boolean =>
     component.getEntityBinding() === this.dragBindings.get(component) && component.isEntityAvailable();
 
-  private handleDragStart = (event: PointerEvent, coords: [number, number], components: GraphComponent[]): void => {
-    const emitter = this.currentDragEmitter;
+  private handleDragStart(event: PointerEvent, coords: [number, number], drag: ComponentDrag): void {
     this.startCoords = coords;
     this.prevCoords = coords;
 
     // Update reactive state with event and coordinates
-    this.$state.value = this.createDragState(event, components, coords);
-    if (this.currentDragEmitter !== emitter) return;
+    this.$state.value = this.createDragState(event, drag.components, coords);
+    if (drag.signal.aborted) return;
 
     // Create context for drag start
     const context: DragContext = {
+      ...drag,
       sourceEvent: event,
       startCoords: coords,
       prevCoords: coords,
       currentCoords: coords,
-      components,
     };
 
     // Notify all components about drag start
     // Raise the participants in scene order.
     this.graph.scene.batchRaises(() => {
       for (const component of context.components) {
-        if (this.currentDragEmitter !== emitter) break;
+        if (drag.signal.aborted) break;
         if (this.hasDragBinding(component)) component.handleDragStart(context);
       }
     });
-  };
+  }
 
-  private handleDragUpdate = (event: PointerEvent): void => {
+  private handleDragUpdate(event: PointerEvent, drag: ComponentDrag): void {
     if (!this.startCoords || !this.prevCoords) {
       return;
     }
 
-    const emitter = this.currentDragEmitter;
     const currentCoords = this.getWorldCoords(event);
 
     // Update reactive state with current event and coordinates
@@ -229,7 +233,7 @@ export class DragService {
       currentEvent: event,
       currentCoords,
     };
-    if (this.currentDragEmitter !== emitter) return;
+    if (drag.signal.aborted) return;
 
     const diff: DragDiff = {
       startCoords: this.startCoords,
@@ -242,32 +246,32 @@ export class DragService {
     };
 
     const context: DragContext = {
+      ...drag,
       sourceEvent: event,
       startCoords: this.startCoords,
       prevCoords: this.prevCoords,
       currentCoords,
-      components: this.$state.peek().components,
     };
 
     this.prevCoords = currentCoords;
     for (const component of context.components) {
-      if (this.currentDragEmitter !== emitter) break;
+      if (drag.signal.aborted) break;
       if (this.hasDragBinding(component)) component.handleDrag(diff, context);
     }
-  };
+  }
 
   /**
    * Complete the component gesture and flush the final batched block positions.
    */
-  private finishComponentDrag(event: PointerEvent, cancelled: boolean): void {
+  private finishComponentDrag(event: PointerEvent, drag: ComponentDrag, cancelled: boolean): void {
     if (!this.startCoords || !this.prevCoords) return;
 
     const context: DragContext = {
+      ...drag,
       sourceEvent: event,
       startCoords: this.startCoords,
       prevCoords: this.prevCoords,
       currentCoords: cancelled ? this.prevCoords : this.getWorldCoords(event),
-      components: this.$state.peek().components,
     };
 
     try {
@@ -292,13 +296,14 @@ export class DragService {
    * Cleanup after drag operation ends
    */
   private cleanup(cancelled: boolean): void {
+    const started = this.startCoords !== null;
     // Reset state
     this.currentDragEmitter = null;
     this.dragBindings.clear();
     this.startCoords = null;
     this.prevCoords = null;
     // Update reactive state
-    if (this.$state.peek().isDragging) this.$state.value = this.createIdleState(cancelled);
+    if (started) this.$state.value = this.createIdleState(cancelled);
   }
 
   /**

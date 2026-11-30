@@ -79,6 +79,8 @@ export type DragState = {
  * Context passed to drag lifecycle methods
  */
 export type DragContext = {
+  /** Aborted when this component drag finishes or is cancelled. */
+  signal: AbortSignal;
   /** The native pointer event */
   sourceEvent: PointerEvent;
   /** Starting coordinates in world space when drag began */
@@ -88,7 +90,7 @@ export type DragContext = {
   /** Current coordinates in world space */
   currentCoords: [number, number];
   /** All components participating in this drag operation */
-  components: GraphComponent[];
+  components: readonly GraphComponent[];
 };
 
 /**

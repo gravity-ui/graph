@@ -102,13 +102,15 @@ Pass only the fields you want to configure under `settings.camera`. To update a 
 | --- | --- | --- |
 | `navigation` | `true` | Allow built-in user navigation on the canvas and minimap, including drag edge scrolling. Set to `false` to keep the viewport under application control. |
 | `scaleMin` / `scaleMax` | `0.01` / `1` | Minimum and maximum scale for zoom, pinch and fit-to-content. Both must be finite and satisfy `0 < scaleMin <= scaleMax`. |
-| `wheel.resolveIntent` | `defaultResolveWheelIntent` | Choose pan or zoom for a native wheel event. Ordinary scrolling pans and Ctrl/Cmd + scrolling zooms. [Wheel policies](./wheel-intent.md) |
+| `wheel.resolveIntent` | `defaultResolveWheelIntent` | Choose pan, zoom or pass-through to the host. By default ordinary scrolling pans and Ctrl/Cmd + scrolling zooms. [Wheel policies](./wheel-intent.md) |
 | `wheel.panSpeed` | `1` | Multiplier for wheel pan, including trackpad scrolling. |
 | `wheel.zoomSpeed` | `1` | Multiplier for wheel zoom. |
 | `wheel.zoomStep` | `0.008` | Base step in log scale for wheel zoom. Equal steps in opposite directions are reciprocal. |
 | `wheel.pinchZoomSpeed` | `1` | Additional wheel zoom multiplier for pixel-mode Ctrl/Cmd input, including trackpad pinch. |
 | `autoPan.threshold` | `50` | Distance from a viewport edge in CSS pixels at which an active drag begins to scroll. |
 | `autoPan.speed` | `5` | Maximum edge scrolling speed in CSS pixels per frame. |
+
+Wheel speeds, zoom step, auto-pan speed and edge threshold must be finite. An invalid numeric camera setting rejects the entire settings patch.
 
 `navigation: false` leaves programmatic camera control, component dragging and selection available.
 Use the top-level `touchPolicy: "page"` when the browser should handle page scrolling and zooming on touch.

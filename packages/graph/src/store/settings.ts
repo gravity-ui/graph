@@ -73,6 +73,14 @@ function mergeCameraSettings(current: TCameraSettings, patch?: TCameraSettingsPa
   }
   camera.wheel = mergeDefined(current.wheel, wheel);
   camera.autoPan = mergeDefined(current.autoPan, autoPan);
+  const { panSpeed, zoomSpeed, pinchZoomSpeed, zoomStep } = camera.wheel;
+  if (
+    ![panSpeed, zoomSpeed, pinchZoomSpeed, zoomStep, camera.autoPan.speed, camera.autoPan.threshold].every(
+      Number.isFinite
+    )
+  ) {
+    throw new RangeError("Camera wheel and autoPan settings must use finite numbers");
+  }
   return camera;
 }
 

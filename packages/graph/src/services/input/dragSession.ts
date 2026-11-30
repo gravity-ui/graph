@@ -5,7 +5,7 @@ import { Emitter } from "../../utils/Emitter";
 import { EVENTS } from "../../utils/types/events";
 import { runEach } from "../drag/runEach";
 
-import { holdsMouseButton, watchPointers } from "./pointerStream";
+import { getCaptureTarget, holdsMouseButton, watchPointers } from "./pointerStream";
 
 export type DragEvents = {
   [EVENTS.DRAG_START]: (event: PointerEvent) => void;
@@ -17,7 +17,7 @@ export type DragEvents = {
 export type DragEmitter = Emitter<DragEvents>;
 
 /** The dispatched move owns pointer capture and browser defaults. Its first threshold crossing can be coalesced. */
-export type DragStartMove = { event: PointerEvent; crossing: PointerEvent };
+export type DragStartMove = { event: PointerEvent; crossing: PointerEvent; captureTarget?: EventTarget | null };
 
 export type DragSessionOptions = {
   stopOnPointerLeave?: boolean;
@@ -95,6 +95,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     suppressTextSelection = true,
     hasLiveTargets,
   } = options;
+  const initialTarget = initialEvent && getCaptureTarget(initialEvent);
   const doc = getDragListenerDocument(surface);
   const camera = autopanning ? graph?.getGraphLayer().$.camera : undefined;
   const controller = new AbortController();
@@ -155,9 +156,9 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     }
   }
 
-  function acquireResources(event: PointerEvent): void {
+  function acquireResources(event: PointerEvent, captureTarget: EventTarget | null | undefined): void {
     const id = event.pointerId;
-    const element = capturePointer(initialEvent?.target, event, doc);
+    const element = capturePointer(captureTarget, event, doc);
     if (element) {
       captured = element;
       defer(() => {
@@ -194,10 +195,10 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     }
   }
 
-  function start({ event, crossing }: DragStartMove): void {
+  function start({ event, crossing, captureTarget = initialTarget }: DragStartMove): void {
     if (finished || lastEvent) return;
     try {
-      acquireResources(event);
+      acquireResources(event, captureTarget);
       if (active()) {
         lastEvent = crossing;
         emitter.emit(EVENTS.DRAG_START, crossing);
@@ -234,7 +235,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
           finish(event);
           break;
         case "lostcapture":
-          if (captured && event?.target === captured) cancel();
+          if (event && captured && !captured.hasPointerCapture(event.pointerId)) cancel();
           break;
         case "leave":
           if (options.stopOnPointerLeave && (event?.target === surface || event?.target === doc.documentElement))
@@ -250,7 +251,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     signal?.addEventListener("abort", cancel, { signal: controller.signal });
   }
   emitter.on("cancel", (fallbackToEnd = false) => finish(undefined, fallbackToEnd));
-  return Object.assign(emitter, { start });
+  return Object.assign(emitter, { start, signal: controller.signal });
 }
 
 export function stopDragListening(emitter: DragEmitter, fallbackToEnd = true) {

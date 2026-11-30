@@ -1372,7 +1372,7 @@ Configure camera behavior under `settings.camera` in the constructor or with `gr
 
 | Previous option | New option |
 | --- | --- |
-| `settings.canDragCamera`, `settings.canZoomCamera` | `settings.camera.navigation` enables or disables built-in user navigation as a whole. For a gesture-specific policy, handle the gesture in the application. |
+| `settings.canDragCamera`, `settings.canZoomCamera` | `settings.camera.navigation` controls built-in navigation as a whole. An embedded viewer can return `EWheelIntent.PassThrough` for ordinary wheel input and `EWheelIntent.Zoom` for Ctrl/Cmd + wheel. For a custom touch transform, handle `pinch` and call `preventDefault()` on its start. |
 | `settings.resolveWheelIntent` | `settings.camera.wheel.resolveIntent` |
 | Camera constants `SPEED`, `STEP`, `PINCH_ZOOM_SPEED`, `PAN_SPEED` | `settings.camera.wheel.zoomSpeed`, `zoomStep`, `pinchZoomSpeed`, `panSpeed`, respectively |
 | Camera constants `AUTO_PAN_THRESHOLD`, `AUTO_PAN_SPEED` | `settings.camera.autoPan.threshold`, `settings.camera.autoPan.speed` |

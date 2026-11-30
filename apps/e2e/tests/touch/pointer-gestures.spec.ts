@@ -210,6 +210,32 @@ for (const liftFirst of [1, 2]) {
   });
 }
 
+test("replacing the block under a two-finger pinch cancels both contacts", async ({ page }) => {
+  const { graph, layer, cdp, trace } = await editor(page);
+  const center = await layer.toViewport(await graph.block("source").getCenter());
+  const first = { ...center, x: center.x - 10 };
+  const second = { ...center, x: center.x + 10 };
+  const camera = await graph.camera().getState();
+  await touch(cdp, "touchStart", 1, first);
+  await touch(cdp, "touchStart", 2, second);
+  await graph.evaluate((g) => {
+    g.blocks.deleteBlocks(["source"]);
+    g.api.addBlock({ id: "source", name: "Replacement", is: "Block", x: 0, y: 0, width: 200, height: 100 });
+  });
+  await graph.waitForFrames(3);
+  await touch(cdp, "touchMove", 2, { ...second, x: second.x + 20 });
+  await touch(cdp, "touchEnd", 2, { ...second, x: second.x + 20 });
+  await touch(cdp, "touchMove", 1, { ...first, y: first.y + 10 });
+  await touch(cdp, "touchEnd", 1, { ...first, y: first.y + 10 });
+  const { pinches, downs, clicks } = await trace.jsonValue();
+  expect(pinches.map(({ phase, target, trusted, ids }) => ({ phase, target, trusted, ids }))).toEqual([
+    { phase: "start", target: "source", trusted: true, ids: downs },
+    { phase: "cancel", target: "graph", trusted: true, ids: downs },
+  ]);
+  expect(clicks).toBe(0);
+  expect(await graph.camera().getState()).toEqual(camera);
+});
+
 test("disabled camera navigation delivers pinch phases and leaves its one-finger continuation still", async ({
   page,
 }) => {

@@ -203,10 +203,11 @@ The `DragContext` object provides additional information about the drag operatio
 | Property | Type | Description |
 |----------|------|-------------|
 | `sourceEvent` | `PointerEvent` | The native pointer event |
+| `signal` | `AbortSignal` | Ends with this drag. Synchronous cancellation from a block listener suppresses the pending default movement. |
 | `startCoords` | `[number, number]` | World coordinates when drag started |
 | `prevCoords` | `[number, number]` | World coordinates from previous frame |
 | `currentCoords` | `[number, number]` | Current world coordinates |
-| `components` | `GraphComponent[]` | All components participating in this drag |
+| `components` | `readonly GraphComponent[]` | Fixed list of participants for this drag |
 
 ### Example: Coordinated Multi-Component Behavior
 
@@ -472,11 +473,12 @@ type DragState = {
 
 ```typescript
 type DragContext = {
+  signal: AbortSignal;
   sourceEvent: PointerEvent;
   startCoords: [number, number];
   prevCoords: [number, number];
   currentCoords: [number, number];
-  components: GraphComponent[];
+  components: readonly GraphComponent[];
 };
 ```
 
