@@ -96,6 +96,7 @@ export type {
   TSceneImageOptions,
   TSceneElementView,
   TSceneLevel,
+  TSceneLevelRenderHandoverListener,
   TSceneQueryOptions,
   TSceneRenderer,
   TSceneRendererState,

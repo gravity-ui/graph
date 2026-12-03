@@ -132,9 +132,11 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
   /**
    * Re-evaluate the hover target when the camera moves under a stationary mouse or pen.
    * A target change sends pointerleave and pointerenter with cause "scene".
-   * Default: false
+   * Default: true
    */
   retargetHoverOnCameraChange: boolean;
+  /** Wait this many milliseconds after pointer motion before hit-testing hover in the minimalistic scene. */
+  minimalisticHoverDelayMs: number;
   /**
    * Maps camera scale to block zoom tier (minimalistic / schematic / detailed).
    * Always set at runtime; `setupSettings` falls back to the exported `defaultGetCameraBlockScaleLevel` when omitted.
@@ -186,7 +188,8 @@ export const DefaultSettings: TGraphSettingsConfig = {
   doubleClickDistance: 12,
   longPressDuration: 500,
   touchPolicy: "editor",
-  retargetHoverOnCameraChange: false,
+  retargetHoverOnCameraChange: true,
+  minimalisticHoverDelayMs: 60,
   showConnectionArrows: true,
   scaleFontSize: 1,
   useBezierConnections: true,

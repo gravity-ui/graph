@@ -1,15 +1,14 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
 import type { GraphEventTarget } from "../../graphEvents";
+import type { GraphEventDispatcher } from "../events/GraphEventDispatcher";
 
 import type { PressSession } from "./PressSession";
-import { dispatchGesture } from "./press";
 import type { GraphPinchEvent } from "./press";
 
 /** One fixed route and two contacts, independent of the geometry underneath the moving fingers. */
 export class PinchSession {
   private readonly path: readonly EventedComponent[];
-  private readonly level;
   private baseline;
   private previous;
   private closed = false;
@@ -17,12 +16,14 @@ export class PinchSession {
 
   constructor(
     private readonly graph: Graph,
+    private readonly eventDispatcher: GraphEventDispatcher,
     private readonly first: PressSession,
     private readonly second: PressSession
   ) {
-    const common = first.path.findIndex((node) => node.isInteractive() && second.path.includes(node));
-    this.path = common < 0 ? [] : first.path.slice(common);
-    this.level = graph.scene.$level.peek();
+    const { path } = first.snapshot;
+    const secondPath = second.snapshot.path;
+    const common = path.findIndex((node) => node.isInteractive() && secondPath.includes(node));
+    this.path = common < 0 ? [] : path.slice(common);
     this.allowCamera = first.allowDefaults && second.allowDefaults;
     this.baseline = { ...this.geometry(), camera: graph.$camera.peek() };
     this.previous = this.baseline;
@@ -58,12 +59,10 @@ export class PinchSession {
     };
     const { center, distance } = this.geometry();
     if (terminal) this.closed = true;
-    const notification = dispatchGesture(
-      this.graph,
+    const notification = this.eventDispatcher.dispatchGesture(
       path,
       event,
       this.graph.cameraService.createCameraPoint(center, "canvas"),
-      this.level,
       {
         type: "pinch",
         phase,

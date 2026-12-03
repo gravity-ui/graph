@@ -1,13 +1,12 @@
 import { Signal } from "@preact/signals-core";
 
 import { Graph } from "../../../graph";
-import type { GraphEventMap, GraphEventName, GraphEventOptions } from "../../../graphEvents";
+import type { EventObserver, GraphEventMap, GraphEventName, GraphEventOptions } from "../../../graphEvents";
 import { Component } from "../../../lib";
 import { TComponentContext, TComponentProps, TComponentState } from "../../../lib/Component";
-import type { EventObserver } from "../../../lib/graphEventDispatch";
-import { createGraphEvent } from "../../../lib/graphEventDispatch";
 import { HitBox, HitBoxData } from "../../../services/HitTest";
 import { DragContext, DragDiff } from "../../../services/drag";
+import { GraphEvent } from "../../../services/events/GraphEvent";
 import { hoveredTag } from "../../../services/tags/builtinTags";
 import { getEntityAddress } from "../../../services/tags/entity";
 import { PortState, TPort, TPortId } from "../../../store/connection/port/Port";
@@ -50,9 +49,6 @@ export class GraphComponent<
     return (this.constructor as typeof GraphComponent).transparentToEvents;
   }
 
-  /** Whether a hit box was set: the first one, at mount, asks for no retarget. */
-  private hitBoxSet = false;
-
   /** Whether `removeHitBox` took the hit box out of the hit test and none was set since. */
   private hitBoxRemoved = false;
 
@@ -68,9 +64,6 @@ export class GraphComponent<
    * undefined when neither ran (the box it had comes back).
    */
   private suppressedHitBox?: readonly [number, number, number, number] | null;
-
-  /** While above 0, hit box changes follow the camera (`withCameraDerivedHitBox`) and ask for no retarget. */
-  private cameraDerivedHitBoxes = 0;
 
   /** Whether this component put hoveredTag on itself (`setHoveredTag`). */
   private hoveredTagged = false;
@@ -228,7 +221,7 @@ export class GraphComponent<
 
   protected checkData() {
     if (super.checkData()) {
-      this.dispatchEvent(createGraphEvent("graph-component-change", this, {}, false));
+      this.dispatchEvent(GraphEvent.create("graph-component-change", this, {}, false));
       return true;
     }
     return false;
@@ -393,7 +386,7 @@ export class GraphComponent<
     // Dispatch before super.unmount(): EventedComponent.unmount() drops this component's listeners,
     // so dispatching afterwards would never reach onUnmounted() callbacks.
     try {
-      this.dispatchEvent(createGraphEvent("graph-component-unmounted", this, {}, false));
+      this.dispatchEvent(GraphEvent.create("graph-component-unmounted", this, {}, false));
     } finally {
       this.unmounting = false;
       super.unmount();
@@ -408,37 +401,11 @@ export class GraphComponent<
       if (!this.hitBox.destroyed) this.setCullingBounds(minX, minY, maxX, maxY);
       return;
     }
-    const [x, y, width, height] = this.hitBox.getRect();
-    const moved = minX !== x || minY !== y || maxX - minX !== width || maxY - minY !== height;
-    // A hit box set again, moved or resized changes what a still pointer hits. The first one asks
-    // nothing: a component mounts there (a block added through the API, found at the next pointer move as today, or
-    // an anchor the camera's lazy search creates: camera moves keep today's rule). Nor does a forced update of the
-    // same box (`BlockState.updateBlock` forces one after every update).
-    const changed = this.hitBoxSet && (this.hitBoxRemoved || moved);
-    // A box set again after removeHitBox goes back into the hit test even when its rect is the one it had: HitBox
-    // skips an update of the same rect, and its rect survives the removal.
-    const restore = this.hitBoxRemoved;
-    this.hitBoxSet = true;
+    // Reinsert a removed box even if its bounds stayed the same.
+    this.hitBox.update(minX, minY, maxX, maxY, force || this.hitBoxRemoved);
     this.hitBoxRemoved = false;
-    this.hitBox.update(minX, minY, maxX, maxY, force || restore);
     // Every component reports its own bounds to the layer's shared index.
     if (!this.hitBox.destroyed) this.setCullingBounds(minX, minY, maxX, maxY);
-    if (changed && !this.hitBox.destroyed && this.cameraDerivedHitBoxes === 0) this.requestRetarget();
-  }
-
-  /**
-   * Runs `update` with the hit box changes it makes counted as following the camera: a label or a stroke whose world
-   * size follows the zoom (`BlockConnection`'s label). They ask for no retarget: camera moves keep today's rule
-   * (`retargetHoverOnCameraChange`), so the target changes at the next pointer move. Changes
-   * outside `update`, and those of other components (an API move in the same frame), still ask.
-   */
-  protected withCameraDerivedHitBox(update: () => void): void {
-    this.cameraDerivedHitBoxes += 1;
-    try {
-      update();
-    } finally {
-      this.cameraDerivedHitBoxes -= 1;
-    }
   }
 
   protected override willIterate(): void {
@@ -478,9 +445,6 @@ export class GraphComponent<
     const hidden = !visible;
     if (this.visibilityHidden === hidden) return;
     this.visibilityHidden = hidden;
-    // What a still pointer hits changes: a hidden scene component is a hit barrier for its subtree
-    // (`SceneComponent.isHitBarrier`), with or without a hit box change.
-    this.requestRetarget();
     if (hidden && removeHitbox) {
       this.removeHitBox();
       // Kept out through geometry updates until the component shows again.
@@ -513,7 +477,7 @@ export class GraphComponent<
       this.shouldRender = !hidden;
       this.hiddenChanged(hidden);
     }
-    // An input changed: a scene component writes its element again (its hidden flag, its hit barrier).
+    // A scene component writes its visibility when it renders again.
     this.performRender();
   }
 
@@ -544,8 +508,6 @@ export class GraphComponent<
   public setRenderDelegated(delegated: boolean): void {
     if (this.renderDelegated === delegated) return;
     this.renderDelegated = delegated;
-    // Shown outside the scene or not changes what a still pointer hits.
-    this.requestRetarget();
     this.applyHidden();
   }
 
@@ -565,14 +527,7 @@ export class GraphComponent<
       return;
     }
     this.hitBox.remove();
-    if (this.hitBoxRemoved || !this.hitBoxSet) return;
     this.hitBoxRemoved = true;
-    if (this.cameraDerivedHitBoxes === 0) this.requestRetarget();
-  }
-
-  /** Asks the input service to find the pointer's target again at the frame's end. */
-  protected requestRetarget(): void {
-    (this.context.graph as Partial<Graph>).input?.hover.requestRetarget();
   }
 
   /**

@@ -3,12 +3,11 @@ import { signal } from "@preact/signals-core";
 
 import { Graph } from "../graph";
 import { TGraphColors, TGraphConstants } from "../graphConfig";
-import type { GraphEventMap, GraphEventName, GraphEventOptions } from "../graphEvents";
+import type { EventObserver, GraphEventMap, GraphEventName, GraphEventOptions } from "../graphEvents";
 import { CoreComponent } from "../lib";
 import { Component, TComponentState } from "../lib/Component";
 import { ESchedulerPriority } from "../lib/Scheduler";
 import type { TTreeCullingOptions } from "../lib/culling/TreeCulling";
-import type { EventObserver } from "../lib/graphEventDispatch";
 import { TypedEventListener, addTypedEventListener } from "../utils/eventListener";
 import { alignToPixelGrid } from "../utils/functions";
 import type { GraphClassConstructor } from "../utils/types/classes";

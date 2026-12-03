@@ -5,7 +5,7 @@ Subscribe by event name. A handler receives one event, and TypeScript infers its
 ```ts
 const unsubscribe = graph.on("press", ({ target, point }) => {
   showInspector(target, point.world);
-}, { inScale: ["schematic", "detailed"] });
+});
 
 block.on("pointerenter", ({ target, relatedTarget }) => {
   highlightTransition(relatedTarget, target);
@@ -15,13 +15,13 @@ unsubscribe();
 ```
 
 - `graph.on(name, handler, options?)` observes graph events. Use `{ capture: true }` to observe input before a child handles it.
+- Use `{ afterDispatch: true }` on `graph.on` to receive the same event after its delivery route finishes. This option is mutually exclusive with `capture: true`. Unsubscribe with the returned function or pass the same option to `graph.off`. See [Observing completed delivery](./event-model.md#observing-completed-delivery).
 - `component.on(name, handler, options?)` observes scene input routed through that component and its local lifecycle notifications.
 - In a layer, register `this.onGraphEvent(name, handler, options?)` in `afterInit()`. Detaching the layer releases its subscriptions and drag claims.
-- In React, `useGraphEvent(graph, name, handler, options?)` observes the same event as `graph.on`. A `GraphCanvas` callback such as `onPress`, `onDoubleClick` or `onCameraChange` also receives that event. See [React hooks](../react/hooks.md).
 
 `target` identifies the original scene component or graph. `currentTarget` identifies the recipient running the handler and returns to `null` after dispatch. Decision methods such as `preventDefault()` and `dragstart.claim()` work during synchronous delivery. If later work needs the current recipient, save it in the handler.
 
-Use the returned unsubscribe function, `{ once: true }`, or an `AbortSignal` to manage a subscription. An `inScale` filter limits delivery to the specified scene levels. The [event model](./event-model.md) describes how the graph chooses the target and level for each input sequence.
+Use the returned unsubscribe function, `{ once: true }`, or an `AbortSignal` to manage a subscription. The [event model](./event-model.md) describes how the graph chooses the target for each input sequence.
 
 ## Event Types
 
@@ -45,7 +45,7 @@ block.on("press", ({ target, currentTarget, point }) => {
 
 graph.on("press", ({ preventDefault }) => {
   if (editor.isEditing) preventDefault();
-}, { inScale: ["schematic", "detailed"] });
+});
 ```
 
 `event` is the original PointerEvent. `pointers` contains the active sample. The same press reaches every recipient.
@@ -56,7 +56,7 @@ Interactive DOM overlays can stop `pointerdown` before it reaches the graph.
 ### Drag
 
 A pointer move that reaches `dragThreshold` CSS pixels from the press delivers one `dragstart`.
-It follows the component path and scale level recorded at press time. `pressEvent` is the initiating PointerEvent with its button and modifiers, `start` holds the press coordinates, and `point` is the threshold-crossing position.
+It follows the component path recorded at press time. `pressEvent` is the initiating PointerEvent with its button and modifiers, `start` holds the press coordinates, and `point` is the threshold-crossing position.
 
 ```ts
 this.onGraphEvent("dragstart", (gesture) => {
@@ -86,7 +86,7 @@ Touch and pen holds emit `longpress` (500 ms by default). The default touch poli
 
 ### Pointer hover
 
-`pointerleave` and `pointerout` identify the old target. `pointerenter` and `pointerover` identify the new target. Read the scene `target`, the opposite `relatedTarget`, `pointerPressed` and `cause` directly from the event. `sourceEvent` is the native PointerEvent on a physical transition. Slow movement produces at most one passive hit test per graph frame. During rapid movement or at the minimalistic level, hover resumes after the pointer settles. A stationary pointer can receive a scene-caused transition after a camera or geometry change. Capture and bubbling of gestures, hover propagation, and HTML overlays are described in [Event model](./event-model.md).
+`pointerleave` and `pointerout` identify the old target. `pointerenter` and `pointerover` identify the new target. Read the scene `target`, the opposite `relatedTarget`, `pointerPressed` and `cause` directly from the event. `sourceEvent` is the native PointerEvent on a physical transition. Slow movement produces at most one passive hit test per graph frame. During rapid movement or at the minimalistic level, hover resumes after the pointer settles. A stationary pointer can receive a scene-caused transition after a camera or level change. Capture and bubbling of gestures, hover propagation, and HTML overlays are described in [Event model](./event-model.md).
 
 ### Block Events
 
@@ -131,7 +131,7 @@ graph.$camera.subscribe((camera) => {
 });
 ```
 
-For a `camera-change` subscription, `inScale` uses the currently committed scene level. The proposed zoom is available as `event.scale`.
+The proposed zoom is available as `event.scale`.
 
 In `Layer` subclasses, override `onCameraChange()` for committed camera updates. The base `Layer` subscribes to `$camera` in `afterInit()`. Use `onGraphEvent("camera-change", …)` only to intercept or cancel a change before commit.
 

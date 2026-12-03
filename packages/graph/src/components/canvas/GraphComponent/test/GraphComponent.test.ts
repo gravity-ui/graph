@@ -1,10 +1,9 @@
 import { Graph } from "../../../../graph";
-import type { GraphEventMap, GraphEventName, GraphEventOptions } from "../../../../graphEvents";
+import type { EventObserver, GraphEventMap, GraphEventName, GraphEventOptions } from "../../../../graphEvents";
 import { Component } from "../../../../lib/Component";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import type { EventObserver } from "../../../../lib/graphEventDispatch";
-import { createGraphEvent } from "../../../../lib/graphEventDispatch";
 import { HitBox, HitBoxData } from "../../../../services/HitTest";
+import { GraphEvent } from "../../../../services/events/GraphEvent";
 import { EAnchorType } from "../../../../store/anchor/Anchor";
 import type { ComponentDispatchEvent } from "../../EventedComponent/EventedComponent";
 import { EventedComponent } from "../../EventedComponent/EventedComponent";
@@ -207,7 +206,7 @@ describe("GraphComponent.onUnmounted", () => {
   }
 
   function dispatchUnmounted(view: Block): void {
-    view.dispatchEvent(createGraphEvent("graph-component-unmounted", view, {}, false));
+    view.dispatchEvent(GraphEvent.create("graph-component-unmounted", view, {}, false));
   }
 
   it("runs registered callbacks exactly once when a mounted component is removed", async () => {

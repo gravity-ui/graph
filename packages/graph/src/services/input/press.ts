@@ -1,10 +1,9 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
-import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
-import { createGraphEvent, deliverGraphEvent, graphEventListenerSignals } from "../../lib/graphEventDispatch";
+import type { GraphEventContext } from "../../graphEvents";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragOperationOptions } from "../drag";
-import type { TSceneLevel } from "../scene/types";
+import { GraphEvent } from "../events/GraphEvent";
 
 interface GraphInputEvent extends GraphEventContext<string> {
   readonly event: PointerEvent;
@@ -73,23 +72,23 @@ type DragStart = {
   claim(operation: GraphDragOperation, subscriberSignals: readonly AbortSignal[]): () => void;
 };
 
-type RecognizedInput =
+export type RecognizedInput =
   | Exclude<GestureName, "pinch" | "dragstart" | "press">
   | Pick<GraphPressEvent, "type" | "signal">
   | DragStart
   | Pick<GraphPinchEvent, "type" | "phase" | "distance" | "pointers">;
 
-function createInputEvent(
+export function createGestureEvent(
   target: Graph | EventedComponent,
   event: PointerEvent,
   point: CameraPoint,
   kind: RecognizedInput
 ): GestureEvents[GestureName] {
-  if (typeof kind === "string") return createGraphEvent(kind, target, { event, point, pointers: [event] });
-  if ("signal" in kind) return createGraphEvent("press", target, { event, point, pointers: [event], ...kind });
-  if ("phase" in kind) return createGraphEvent("pinch", target, { event, point, ...kind });
+  if (typeof kind === "string") return GraphEvent.create(kind, target, { event, point, pointers: [event] });
+  if ("signal" in kind) return GraphEvent.create("press", target, { event, point, pointers: [event], ...kind });
+  if ("phase" in kind) return GraphEvent.create("pinch", target, { event, point, ...kind });
 
-  const drag = createGraphEvent("dragstart", target, {
+  const drag = GraphEvent.create("dragstart", target, {
     event,
     point,
     pointers: [event],
@@ -98,29 +97,10 @@ function createInputEvent(
   });
   return Object.assign(drag, {
     claim(operation: GraphDragOperation) {
-      if (drag.currentTarget) return kind.claim(operation, graphEventListenerSignals(drag));
+      const signals = GraphEvent.dragClaimSignals(drag);
+      if (signals) return kind.claim(operation, signals);
       console.warn("dragstart.claim() must be called during event delivery:", operation.owner);
       return () => {};
     },
   });
-}
-
-export function dispatchGesture(
-  graph: Graph,
-  path: readonly EventedComponent[],
-  event: PointerEvent,
-  point: CameraPoint,
-  level: TSceneLevel,
-  kind: RecognizedInput,
-  options?: { clickDefault?: (event: GraphClickEvent) => void; isCurrent?: (target: GraphEventTarget) => boolean }
-) {
-  const gesture = createInputEvent(path[0] ?? graph, event, point, kind);
-  deliverGraphEvent(graph, gesture, true, level, options);
-  for (const node of path) {
-    if (gesture.propagationStopped) break;
-    if (node.isInteractive()) deliverGraphEvent(node, gesture, false, level, options);
-  }
-  if (!gesture.propagationStopped) deliverGraphEvent(graph, gesture, false, level, options);
-  if (gesture.type === "click" && !gesture.defaultPrevented) options?.clickDefault?.(gesture);
-  return gesture;
 }

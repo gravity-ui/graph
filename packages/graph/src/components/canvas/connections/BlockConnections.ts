@@ -22,11 +22,6 @@ export type TGraphConnectionsContext = TGraphLayerContext & {
   /** Draws connection labels after the batch. */
   labels: ConnectionLabelRenderer;
   connectionLabelFontSize: ReadonlySignal<number>;
-  /**
-   * Whether the latest change of `connectionLabelFontSize` came from the camera's scale alone, not from the graph
-   * constants (its threshold): a label box it resizes then asks for no retarget. Unset: false.
-   */
-  isLabelFontSizeFromCamera?: () => boolean;
 };
 
 /** Replacement keys cannot match an entity key. */
@@ -48,12 +43,6 @@ export class BlockConnections extends Component<CoreComponentProps, TComponentSt
   private readonly cameraRect: TTileRect = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   private readonly connectionLabelFontSize = signal(0);
-
-  /** The scale and threshold the label font size was last computed from (`isLabelFontSizeFromCamera`). */
-  private labelFontInputs?: { readonly scale: number; readonly threshold: number };
-
-  /** Whether the latest change of the label font size came from the camera's scale alone. */
-  private labelFontSizeFromCamera = false;
 
   /** The component keys of connection states that replaced another state of their id (`keyReplacements`). */
   private readonly replacementKeys = new WeakMap<ConnectionState, string>();
@@ -88,7 +77,6 @@ export class BlockConnections extends Component<CoreComponentProps, TComponentSt
       batch: this.batch,
       labels: this.labels,
       connectionLabelFontSize: this.connectionLabelFontSize,
-      isLabelFontSizeFromCamera: (): boolean => this.labelFontSizeFromCamera,
     });
   }
 
@@ -117,14 +105,6 @@ export class BlockConnections extends Component<CoreComponentProps, TComponentSt
         const threshold = this.context.graph.$graphConstants.value.connection.MIN_ZOOM_FOR_CONNECTION_ARROW_AND_LABEL;
         return scale < threshold ? 0 : Math.max(14, getFontSize(9, scale));
       }).subscribe((fontSize) => {
-        // What changed since the last change of the font size: the scale alone is a camera change;
-        // a threshold change (graph constants) is not. A threshold change that left the font size as it was is seen
-        // at the next change, which then counts as not from the camera: one retarget more, never one less.
-        const scale = this.context.graph.$camera.peek().scale;
-        const threshold = this.context.graph.$graphConstants.peek().connection.MIN_ZOOM_FOR_CONNECTION_ARROW_AND_LABEL;
-        const inputs = this.labelFontInputs;
-        this.labelFontSizeFromCamera = inputs !== undefined && inputs.threshold === threshold && inputs.scale !== scale;
-        this.labelFontInputs = { scale, threshold };
         // An eager signal stops unchanged camera updates before they reach individual connections.
         this.connectionLabelFontSize.value = fontSize;
       }),

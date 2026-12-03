@@ -1,14 +1,14 @@
 import type { EventedComponent } from "../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../graph";
 import type { GraphHoverEvents } from "../graphEvents";
-import { createGraphEvent } from "../lib/graphEventDispatch";
+import { GraphEvent } from "../services/events/GraphEvent";
 
 export function hoverEvent<K extends keyof GraphHoverEvents>(
   type: K,
   target: EventedComponent,
   sourceEvent?: PointerEvent
 ) {
-  return createGraphEvent(type, target, {
+  return GraphEvent.create(type, target, {
     relatedTarget: undefined,
     cause: sourceEvent ? "pointer" : "scene",
     pointerPressed: false,

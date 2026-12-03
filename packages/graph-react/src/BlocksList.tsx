@@ -35,11 +35,11 @@ export const Block: React.FC<TBlockProps> = memo((props: TBlockProps) => {
  * Note: lodash.isEqual is more memory-efficient for large lists, but we expect no more than 100 blocks
  * in detailed view, where Set-based comparison significantly outperforms map.sort + lodash.isEqual
  */
-/** BlocksList's hold of the pointer's retarget (`graph.input.hover.holdRetarget`) while the detailed level's views mount. */
-type TRetargetHold = {
-  /** Whether a list was asked for under it: it waits for that list's commit. */
+/** Preparation of the views that take over at the detailed level. */
+type TRenderHandover = {
+  /** Whether a list was requested for this handover and is awaiting commit. */
   waitsForList: boolean;
-  readonly release: () => void;
+  readonly finish: () => void;
 };
 
 const hasBlockListChanged = (newStates: BlockState<TBlock>[], oldStates: BlockState<TBlock>[]): boolean => {
@@ -57,41 +57,31 @@ export const BlocksList = memo(function BlocksList({ renderBlock, graphObject }:
   /** The list last asked for: the scene change compares the blocks in view with it. */
   const requestedStates = useRef(blockStates);
   const committedStates = useRef(blockStates);
-  /** The pointer's retarget, held from the level's change to detailed until the new views mounted. */
-  const retargetHold = useRef<TRetargetHold | undefined>(undefined);
+  const renderHandover = useRef<TRenderHandover | undefined>(undefined);
 
-  const releaseViews = useFn((): void => {
-    const hold = retargetHold.current;
-    retargetHold.current = undefined;
-    hold?.release();
+  const finishHandover = useFn((): void => {
+    const handover = renderHandover.current;
+    renderHandover.current = undefined;
+    handover?.finish();
   });
 
-  // The views of the detailed level mount after React commits them, a frame or more after the level changed; their
-  // blocks take their holds then (`GraphBlock`, `delegateRender`). Until then a still pointer's target waits, so an
-  // anchor it is on is not dropped and taken back. The hold ends when the list it waits for commits, a newer list
-  // replaces that one, the level leaves detailed, this list unmounts, or after a few graph frames (the input service's bound):
-  // a commit that never comes (a suspended transition) delays the pointer's target no longer than that.
   useLayoutEffect(() => {
-    const unsubscribe = graphObject.scene.$level.subscribe((level) => {
-      if (level !== "detailed") {
-        releaseViews();
-        return;
-      }
-      if (retargetHold.current) return;
-      const hold: TRetargetHold = {
+    const unsubscribe = graphObject.scene.onLevelRenderHandover((level, begin) => {
+      finishHandover();
+      if (level !== "detailed") return;
+      const handover: TRenderHandover = {
         waitsForList: false,
-        release: graphObject.input.hover.holdRetarget(() => {
-          // Its bound released it: the list it waited for is given up on.
-          if (retargetHold.current === hold) retargetHold.current = undefined;
+        finish: begin(() => {
+          if (renderHandover.current === handover) renderHandover.current = undefined;
         }),
       };
-      retargetHold.current = hold;
+      renderHandover.current = handover;
     });
     return () => {
       unsubscribe();
-      releaseViews();
+      finishHandover();
     };
-  }, [graphObject, releaseViews]);
+  }, [graphObject, finishHandover]);
 
   useSceneChange(graphObject, () => {
     // The blocks in view, whether or not the level hits them: a class's `hitLevels` decide targeting, not HTML.
@@ -103,38 +93,39 @@ export const BlocksList = memo(function BlocksList({ renderBlock, graphObject }:
         if (state) next.push(state);
       }
     }
-    const hold = retargetHold.current;
+    const handover = renderHandover.current;
     if (!hasBlockListChanged(next, requestedStates.current)) {
       // A second entry can ask for the same list while the previous entry's render is still pending.
-      if (hold && !hold.waitsForList) {
-        hold.waitsForList = hasBlockListChanged(requestedStates.current, committedStates.current);
-        if (!hold.waitsForList) releaseViews();
+      if (handover && !handover.waitsForList) {
+        handover.waitsForList = hasBlockListChanged(requestedStates.current, committedStates.current);
+        if (!handover.waitsForList) finishHandover();
       }
       return;
     }
-    // A newer list replaces the one the hold waited for; a hold that waited for none waits for this one.
-    if (hold?.waitsForList) releaseViews();
-    else if (hold) hold.waitsForList = true;
+    // The handover waits for the first requested list. A newer list cancels that preparation.
+    if (handover?.waitsForList) finishHandover();
+    else if (handover) handover.waitsForList = true;
     requestedStates.current = next;
     // The scene still draws these blocks until their HTML commits. React can yield to camera and input
     // while preparing the first detailed list. Removing an old list stays urgent.
-    if (hold && next.length) startTransition(() => setBlockStates(next));
+    if (handover && next.length) startTransition(() => setBlockStates(next));
     else setBlockStates(next);
   });
 
   // After a commit: the views' effects ran before this one (children first), so their holds are taken.
   useEffect(() => {
     committedStates.current = blockStates;
-    if (retargetHold.current && !hasBlockListChanged(requestedStates.current, blockStates)) releaseViews();
-  }, [blockStates, releaseViews]);
+    if (renderHandover.current && !hasBlockListChanged(requestedStates.current, blockStates)) finishHandover();
+  }, [blockStates, finishHandover]);
 
   useEffect(() => {
     setGraphState(graphObject.state);
 
     return graphObject.on("state-change", (event) => {
+      if (event.state !== GraphState.READY) finishHandover();
       setGraphState(event.state);
     });
-  }, [graphObject, setGraphState]);
+  }, [graphObject, finishHandover, setGraphState]);
 
   return (
     <div>

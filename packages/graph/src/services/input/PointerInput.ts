@@ -9,12 +9,12 @@ import { ECanDrag } from "../../store/settings";
 import type { TGraphSettingsConfig } from "../../store/settings";
 import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
 import type { CameraPoint } from "../camera/CameraPoint";
+import type { GraphEventDispatcher } from "../events/GraphEventDispatcher";
 
 import { PinchSession } from "./PinchSession";
 import { PressSession } from "./PressSession";
 import { SceneHover, hasHover } from "./SceneHover";
 import { holdsMouseButton, watchPointers } from "./pointerStream";
-import { dispatchGesture } from "./press";
 
 function belongsToGraph(target: EventTarget | null, root: HTMLElement): target is Element {
   return target instanceof Element && target.closest(`.${GRAPH_ROOT_CLASS_NAME}`) === root;
@@ -77,7 +77,10 @@ export class PointerInput {
   public readonly hover: SceneHover;
   public readonly $hoveredComponent: SceneHover["$hoveredComponent"];
 
-  constructor(private readonly graph: Graph) {
+  constructor(
+    private readonly graph: Graph,
+    private readonly eventDispatcher: GraphEventDispatcher
+  ) {
     this.hover = new SceneHover(graph, (previous, next, event) => {
       const camera = graph.getGraphLayer().$.camera;
       batch(() => {
@@ -104,7 +107,7 @@ export class PointerInput {
     if (this.lastClick?.target === component) this.lastClick = undefined;
     if (this.pendingClick?.target === component) this.takePendingClick();
     for (const session of this.activePresses.values()) {
-      if (this.pinch ? this.pinch.includes(component) : session.hit === component)
+      if (this.pinch ? this.pinch.includes(component) : session.snapshot.hit === component)
         this.cancel(session, session.latest, component);
     }
     this.hover.forgetComponent(component);
@@ -146,6 +149,12 @@ export class PointerInput {
     this.controller = new AbortController();
     const { signal } = this.controller;
     this.hover.attach(signal);
+    this.applyTouchPolicy(root, signal);
+    this.attachHoverListeners(root, signal);
+    this.attachGestures(root, signal);
+  }
+
+  private applyTouchPolicy(root: HTMLElement, signal: AbortSignal): void {
     const policy = computed(() => this.graph.rootStore.settings.$settings.value.touchPolicy);
     const stopPolicy = effect(() => {
       if (policy.value === "editor") {
@@ -158,6 +167,9 @@ export class PointerInput {
       return undefined;
     });
     signal.addEventListener("abort", stopPolicy, { once: true });
+  }
+
+  private attachHoverListeners(root: HTMLElement, signal: AbortSignal): void {
     signal.addEventListener(
       "abort",
       this.onCameraMove(() => this.hover.cameraMoved()),
@@ -180,6 +192,9 @@ export class PointerInput {
       },
       { signal }
     );
+  }
+
+  private attachGestures(root: HTMLElement, signal: AbortSignal): void {
     root.addEventListener("pointerdown", this.press, { signal });
 
     watchPointers(
@@ -219,7 +234,7 @@ export class PointerInput {
       return;
     }
     this.unhandledDown = false;
-    const session = this.beginPress(event, first?.touchPolicy);
+    const session = this.beginPress(event, first?.snapshot.touchPolicy);
     if (!this.current(session)) return;
     if (first) {
       if (this.current(first)) this.startPinch(first, session);
@@ -228,33 +243,31 @@ export class PointerInput {
     }
   };
 
-  private beginPress(event: PointerEvent, touchPolicy?: PressSession["touchPolicy"]): PressSession {
-    const point = this.graph.getPointInCameraSpace(event);
-    const hit = this.graph.getElementOverPoint(point);
+  private beginPress(event: PointerEvent, touchPolicy?: TGraphSettingsConfig["touchPolicy"]): PressSession {
+    const { point, target: hit } = this.hover.resolveTarget(event);
     const path: EventedComponent[] = [];
     const camera = this.graph.getGraphLayer().$.camera;
     for (let node: CoreComponent | undefined = hit; node && node !== camera; node = node.getParent()) {
       if (node instanceof EventedComponent) path.push(node);
     }
     const settings = this.graph.rootStore.settings.$settings.peek();
-    const session = new PressSession(
-      event,
-      point,
+    const session = new PressSession(event, {
+      start: point,
       hit,
       path,
-      this.graph.scene.$level.peek(),
-      settings.dragThreshold,
-      settings.clickTolerance,
-      touchPolicy ?? settings.touchPolicy,
-      hit && this.graph.rootStore.settings.getCanDrag(event.pointerType) === ECanDrag.ONLY_SELECTED
-        ? this.graph.selectionService.$selectedComponents.peek()
-        : undefined
-    );
+      dragThreshold: settings.dragThreshold,
+      clickTolerance: settings.clickTolerance,
+      touchPolicy: touchPolicy ?? settings.touchPolicy,
+      selectedAtPress:
+        hit && this.graph.rootStore.settings.getCanDrag(event.pointerType) === ECanDrag.ONLY_SELECTED
+          ? this.graph.selectionService.$selectedComponents.peek()
+          : undefined,
+    });
     this.activePresses.set(event.pointerId, session);
     if (hasHover(event)) this.hover.press(event, hit);
     else this.hover.leave();
     if (!this.current(session)) return session;
-    const press = dispatchGesture(this.graph, path, event, point, session.level, {
+    const press = this.eventDispatcher.dispatchGesture(path, event, point, {
       type: "press",
       signal: session.pressLifetime.signal,
     });
@@ -265,7 +278,8 @@ export class PointerInput {
   }
 
   private waitForHold(session: PressSession): void {
-    const { down, start, path, level } = session;
+    const { down } = session;
+    const { start, path } = session.snapshot;
     if (
       (down.pointerType !== "touch" && down.pointerType !== "pen") ||
       session.phase !== "pressed" ||
@@ -275,14 +289,14 @@ export class PointerInput {
     session.waitForHold(this.graph.rootStore.settings.getConfigFlag("longPressDuration"), () => {
       if (!this.live(session)) return;
       this.lastClick = undefined;
-      dispatchGesture(this.graph, path, down, start, level, "longpress");
+      this.eventDispatcher.dispatchGesture(path, down, start, "longpress");
     });
   }
 
   private canPair(first: PressSession, event: PointerEvent): boolean {
     return (
       this.activePresses.size === 1 &&
-      first.touchPolicy === "editor" &&
+      first.snapshot.touchPolicy === "editor" &&
       first.down.pointerType === "touch" &&
       event.pointerType === "touch" &&
       first.phase !== "held" &&
@@ -302,7 +316,7 @@ export class PointerInput {
     }
     first.phase = second.phase = "navigation";
     first.clickEligible = second.clickEligible = false;
-    this.pinch = new PinchSession(this.graph, first, second);
+    this.pinch = new PinchSession(this.graph, this.eventDispatcher, first, second);
     this.deliverPinch("start", second);
   }
 
@@ -322,8 +336,9 @@ export class PointerInput {
   }
 
   private move(session: PressSession, event: PointerEvent): void {
-    if (!holdsMouseButton(event, session.down.button)) {
-      if (event.button === session.down.button) this.release(session, event);
+    const { down } = session;
+    if (!holdsMouseButton(event, down.button)) {
+      if (event.button === down.button) this.release(session, event);
       else this.cancel(session);
       return;
     }
@@ -335,15 +350,16 @@ export class PointerInput {
     const crossing = session.advance(event);
     if (!crossing || !this.live(session)) return;
     this.lastClick = undefined;
-    if (!session.allowDefaults || (event.pointerType === "touch" && session.touchPolicy === "page")) return;
+    const { start, hit, path, touchPolicy, selectedAtPress } = session.snapshot;
+    if (!session.allowDefaults || (event.pointerType === "touch" && touchPolicy === "page")) return;
     const point = this.graph.getPointInCameraSpace(crossing);
-    const result = dispatchGesture(this.graph, session.path, crossing, point, session.level, {
-      start: session.start,
-      pressEvent: session.down,
+    const result = this.eventDispatcher.dispatchGesture(path, crossing, point, {
+      start,
+      pressEvent: down,
       claim: session.claim,
     });
     if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
-    const { down, owner, start } = session;
+    const { owner } = session;
     const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
     if (owner) {
       this.graph.dragService.startClaimedDrag(
@@ -351,18 +367,18 @@ export class PointerInput {
         down,
         move,
         start,
-        session.hit,
+        hit,
         session.dragLifetime.signal,
         ...owner.signals
       );
     } else if (!result.defaultPrevented && !(down.button === 0 && down.altKey && down.shiftKey)) {
       session.defaultDrag = this.graph.dragService.startDefaultDrag(
-        session.hit,
+        hit,
         down,
         move,
         start,
         session.dragLifetime.signal,
-        session.selectedAtPress
+        selectedAtPress
       );
     }
   }
@@ -388,8 +404,9 @@ export class PointerInput {
     const eligible = session.acceptsClick(event) && releasedOnScene(event, root);
     session.phase = "released";
     this.activePresses.delete(event.pointerId);
+    const { path, hit } = session.snapshot;
     const release = session.hasLiveTarget()
-      ? dispatchGesture(this.graph, session.path, event, point, session.level, "release")
+      ? this.eventDispatcher.dispatchGesture(path, event, point, "release")
       : undefined;
     session.pressLifetime.abort();
     if (!release || !session.hasLiveTarget()) {
@@ -402,7 +419,7 @@ export class PointerInput {
       controller !== this.controller ||
       release.defaultPrevented ||
       !eligible ||
-      this.graph.getElementOverPoint(point) !== session.hit
+      this.hover.resolveTarget(point).target !== hit
     ) {
       this.lastClick = undefined;
       return;
@@ -411,7 +428,7 @@ export class PointerInput {
   }
 
   private activate(session: PressSession, event: PointerEvent, point: CameraPoint): void {
-    const { path, hit, level } = session;
+    const { path, hit } = session.snapshot;
     const previous = this.lastClick;
     const time = event.timeStamp;
     const { clickPolicy, doubleClickInterval, doubleClickDistance } = this.graph.rootStore.settings.$settings.peek();
@@ -451,7 +468,7 @@ export class PointerInput {
     // An incompatible release confirms the earlier single before the new target takes its turn.
     if (!twice) previousSingle?.();
     if (clickPolicy === "immediate") single();
-    if (twice && isLive()) dispatchGesture(this.graph, path, event, point, level, "dblclick");
+    if (twice && isLive()) this.eventDispatcher.dispatchGesture(path, event, point, "dblclick");
   }
 
   private takePendingClick(): (() => void) | undefined {
@@ -464,8 +481,8 @@ export class PointerInput {
   }
 
   private deliverClick(session: PressSession, event: PointerEvent, point: CameraPoint, isLive: () => boolean): void {
-    const { path, hit, level } = session;
-    dispatchGesture(this.graph, path, event, point, level, "click", {
+    const { path, hit } = session.snapshot;
+    this.eventDispatcher.dispatchGesture(path, event, point, "click", {
       clickDefault: (click) => {
         if (!isLive()) return;
         for (const node of path) {
@@ -490,8 +507,7 @@ export class PointerInput {
       cause: sourceEvent ? "pointer" : "scene",
       pointerPressed: this.activePresses.size > 0,
     };
-    const notification = this.graph.emit(type, detail);
-    if (!notification.defaultPrevented && !notification.propagationStopped) target.dispatchEvent(notification);
+    this.eventDispatcher.dispatchHover(type, detail);
   }
 
   /** A caller may cancel during press or dragstart before the selected operation exists. */

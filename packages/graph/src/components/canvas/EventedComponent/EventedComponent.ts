@@ -1,16 +1,15 @@
-import type { Graph } from "../../../graph";
-import type { GraphEventContext, GraphEventMap, GraphEventOptions, GraphHoverEvents } from "../../../graphEvents";
+import type {
+  EventObserver,
+  GraphEventContext,
+  GraphEventMap,
+  GraphEventOptions,
+  GraphHoverEvents,
+} from "../../../graphEvents";
 import { Component, TComponentContext, TComponentProps, TComponentState } from "../../../lib/Component";
 import { CoreComponent } from "../../../lib/CoreComponent";
-import {
-  clearGraphListeners,
-  deliverGraphEvent,
-  hasGraphListener,
-  listenGraphEvent,
-  removeGraphEvent,
-  withGraphEventTarget,
-} from "../../../lib/graphEventDispatch";
-import type { EventObserver } from "../../../lib/graphEventDispatch";
+import { GraphEvent } from "../../../services/events/GraphEvent";
+import { GraphEventListeners } from "../../../services/events/GraphEventListeners";
+import type { DeliveryOptions } from "../../../services/events/GraphEventListeners";
 import type { GestureName, GraphClickEvent } from "../../../services/input/press";
 
 /** Fields shared by physical and scene-driven hover transitions. */
@@ -57,6 +56,7 @@ export class EventedComponent<
   public cursor?: string;
 
   private boundListener?: (event: ComponentDispatchEvent) => void;
+  private eventListeners?: GraphEventListeners;
 
   constructor(props: Props, parent: Component) {
     super(
@@ -77,7 +77,8 @@ export class EventedComponent<
   }
 
   protected unmount() {
-    clearGraphListeners(this);
+    this.eventListeners?.clear();
+    this.eventListeners = undefined;
     super.unmount();
   }
 
@@ -88,11 +89,12 @@ export class EventedComponent<
   public on<K extends keyof EventedComponentEvents>(
     type: K,
     listener: ComponentListener<NoInfer<K>>,
-    options?: GraphEventOptions & { capture?: false }
+    options?: GraphEventOptions & { capture?: false; afterDispatch?: false }
   ): () => void {
     if (typeof options === "boolean" ? options : options?.capture)
       throw new TypeError("Only graph.on supports capture");
-    return listenGraphEvent(this, type, listener, options);
+    if (options?.afterDispatch) throw new TypeError("Only graph.on supports afterDispatch");
+    return (this.eventListeners ??= new GraphEventListeners(this)).listen(type, listener, options);
   }
 
   /** Handles the first applicable component default after click listeners have run. */
@@ -107,11 +109,11 @@ export class EventedComponent<
 
   /** @internal A listener here, or a listener or dispatch hook on the path above this component. */
   protected hasDispatchObserver(type: DispatchName): boolean {
-    if (hasGraphListener(this, type)) return true;
+    if (this.eventListeners?.has(type)) return true;
     for (let parent = this.getParent(); parent; parent = parent.getParent()) {
       if (
         parent instanceof EventedComponent &&
-        (parent.onDispatchedEvent !== EventedComponent.prototype.onDispatchedEvent || hasGraphListener(parent, type))
+        (parent.onDispatchedEvent !== EventedComponent.prototype.onDispatchedEvent || parent.eventListeners?.has(type))
       ) {
         return true;
       }
@@ -148,14 +150,18 @@ export class EventedComponent<
     type: K,
     listener: ComponentListener<NoInfer<K>> | EventedComponent
   ) {
-    removeGraphEvent(this, type, listener instanceof EventedComponent ? listener.receiver : listener);
+    this.eventListeners?.remove(type, listener instanceof EventedComponent ? listener.receiver : listener);
   }
 
   protected _fireEvent(component: EventedComponent, event: ComponentDispatchEvent) {
     if (this._isMutedByInteractivity(component, event.type)) return;
-    const graph = component.context.graph as Graph | undefined;
     const lifecycle = event.type === "graph-component-change" || event.type === "graph-component-unmounted";
-    deliverGraphEvent(component, event, false, graph?.scene?.$level?.peek(), { rethrow: lifecycle });
+    component.eventListeners?.deliver(event, "normal", { rethrow: lifecycle });
+  }
+
+  /** @internal Delivers a gesture for the graph's saved path. */
+  public deliverGesture(event: GraphEventContext<string>, options?: DeliveryOptions): void {
+    if (this.isInteractive()) this.eventListeners?.deliver(event, "normal", options);
   }
 
   /** Walks the component's parent chain until a hook or listener stops propagation. */
@@ -168,7 +174,7 @@ export class EventedComponent<
       if (!(parent instanceof EventedComponent)) continue;
       if (parent.onDispatchedEvent !== EventedComponent.prototype.onDispatchedEvent) {
         const component = parent;
-        withGraphEventTarget(event, component, () => component.onDispatchedEvent(event));
+        GraphEvent.withTarget(event, component, () => component.onDispatchedEvent(event));
         if (event.propagationStopped) return false;
       }
       if (this._hasListener(parent, event.type)) this._fireEvent(parent, event);
@@ -182,6 +188,6 @@ export class EventedComponent<
   }
 
   protected _hasListener(component: EventedComponent, type: DispatchName): boolean {
-    return hasGraphListener(component, type);
+    return component.eventListeners?.has(type) ?? false;
   }
 }

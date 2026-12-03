@@ -269,7 +269,7 @@ describe("hit levels of scene components", () => {
     expect(hitAt(0.5)).toBeUndefined();
   });
 
-  it("does not hit a grandchild under a hidden middle child, and a still pointer leaves it for the box", () => {
+  it("hits the box after its middle child hides and the pointer moves", () => {
     let mid: HidingPin | undefined;
     mount(
       HidingPin.create(
@@ -290,13 +290,16 @@ describe("hit levels of scene components", () => {
     // The middle child's own box is out, and what is nested in it is drawn hidden: the box under them is hit.
     expect(hitAt(0.5)).toBe(box);
     expect(graph.getElementsOverRect({ x: 95, y: 5, width: 10, height: 10 }).includes(pins.deep)).toBe(false);
+    expect(graph.input.$hoveredComponent.value === pins.deep).toBe(true);
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value).toBe(box);
     mid?.show();
     frames(3);
     expect(hitAt(0.5)).toBe(pins.deep);
   });
 
-  it("does not hit a sub-component of a hidden owner, and a still pointer leaves both", () => {
+  it("leaves both the hidden owner and its child when the pointer moves", () => {
     mount(Pin.create({ id: "pin" }, { ref: keep("pin") }));
     const left: string[] = [];
     pins.pin.addEventListener("pointerleave", () => left.push("pin"));
@@ -308,6 +311,9 @@ describe("hit levels of scene components", () => {
     box?.hide();
     frames(3);
     expect(hitAt(0.5)).toBeUndefined();
+    expect(left).toEqual([]);
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value).toBeUndefined();
     expect(left).toEqual(["pin", "box"]);
   });
@@ -347,7 +353,9 @@ describe("hit levels of scene components", () => {
     expect(target === pins.declared || target === pins.deep).toBe(true);
     mid?.hide();
     frames(3);
-    // The target leaves the grandchild at the frame's end: the box, shown outside the scene, keeps its hit box.
+    // The box, shown outside the scene, keeps its hit box as the pointer moves.
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === box).toBe(true);
     for (const scale of [0.5, 1]) {
       const found = hits(scale);
@@ -363,7 +371,7 @@ describe("hit levels of scene components", () => {
     expect(hits(1).includes(pins.declared)).toBe(false);
   });
 
-  it("finds the target again when a middle child's own isSceneHidden input hides it, under a still pointer", () => {
+  it("hits the box on pointer movement after a middle child's own isSceneHidden input hides it", () => {
     let mid: ConcealedPin | undefined;
     mount(
       ConcealedPin.create(
@@ -381,12 +389,13 @@ describe("hit levels of scene components", () => {
     expect(graph.input.$hoveredComponent.value === pins.deep).toBe(true);
     mid?.conceal();
     frames(3);
-    // A hit barrier now: its subtree takes no hits, and the written hidden flag asks for the retarget.
     expect(graph.getElementsOverPoint({ x: 100, y: 10 }).includes(pins.deep)).toBe(false);
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === box).toBe(true);
   });
 
-  it("finds the target again when a middle child is delegated, under a still pointer", () => {
+  it("hits a descendant of a newly delegated child on pointer movement", () => {
     let mid: HidingPin | undefined;
     mount(
       HidingPin.create(
@@ -403,13 +412,14 @@ describe("hit levels of scene components", () => {
     // Scale 1 at the origin: world = client.
     pointer(graph, "pointermove", { clientX: 100, clientY: 10 });
     graph.scheduler.performUpdate();
-    // The level change's own retarget runs here, so it cannot stand in for the delegation's below.
     frames(3);
     expect(graph.input.$hoveredComponent.value === box).toBe(true);
-    // Shown outside the scene now: "deep" is hit on every level, and the delegation itself asks for the retarget.
+    // Shown outside the scene now: "deep" is hit on every level.
     mid?.setRenderDelegated(true);
     frames(3);
     expect(graph.getElementOverPoint({ x: 100, y: 10 }) === pins.deep).toBe(true);
+    pointer(graph, "pointermove", { clientX: 101, clientY: 10 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === pins.deep).toBe(true);
   });
 
@@ -446,6 +456,8 @@ describe("hit levels of scene components", () => {
     for (const grandchild of [pins.deep, pins.declared]) {
       expect(found.includes(grandchild) || inRect.includes(grandchild)).toBe(false);
     }
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === box).toBe(true);
   });
 
@@ -516,7 +528,7 @@ describe("hit levels of scene components", () => {
     expect(boxes().includes(mid)).toBe(false);
   });
 
-  it("finds the target again when a child's look moves to another level under a still pointer", () => {
+  it("hits the box on pointer movement after a child's look moves to another level", () => {
     dotLevel.value = "schematic";
     let moving: MovingPin | undefined;
     mount(
@@ -536,8 +548,10 @@ describe("hit levels of scene components", () => {
     const hitBox = moving?.getHitBox();
     dotLevel.value = "detailed";
     frames(3);
-    // The same bounds, so its hit box asks for nothing; the change of its hit levels does.
+    // The child's hit levels changed while its bounds stayed the same.
     expect(moving?.getHitBox()).toEqual(hitBox);
+    pointer(graph, "pointermove", { clientX: 49, clientY: 5 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === box).toBe(true);
   });
 
@@ -799,8 +813,7 @@ describe("hit levels of anchors", () => {
   });
 
   it("keeps the target when a pan at one level creates anchors under a still pointer, until the next move", () => {
-    // `retargetHoverOnCameraChange` is off (the default): a camera move finds no new target, and the first hit
-    // mask of a lazily created anchor asks for no retarget either (Step 3).
+    graph.updateSettings({ retargetHoverOnCameraChange: false });
     graph.setEntities({ blocks: [anchored("plain", 100), anchored("far", 3000)], connections: [] });
     frame();
     const entered: unknown[] = [];

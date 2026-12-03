@@ -91,6 +91,12 @@ export type TSceneExportRequest = { readonly rect: Readonly<TRect>; readonly lev
  */
 export type TSceneExportPreparer = (request: TSceneExportRequest) => (() => void) | undefined;
 
+/** Called when the scene level changes. The renderer can start a handover during this call. */
+export type TSceneLevelRenderHandoverListener = (
+  level: TSceneLevel,
+  begin: (onTimeout?: () => void) => () => void
+) => void;
+
 export interface IGraphScene {
   /** Tags of graph entities. */
   readonly tags: TagStore;
@@ -110,6 +116,12 @@ export interface IGraphScene {
   styleFor(target: TStyleTarget, tags: TTagSet): TSceneStyle;
   /** The scene zoom tier, re-evaluated on zoom, on a change of the scale-level strategy and of graph constants. */
   readonly $level: ReadonlySignal<TSceneLevel>;
+  /**
+   * Observe level changes for an external renderer. Call `begin()` synchronously if views are about to be prepared,
+   * then call its returned function after committing or abandoning them. The scene can briefly defer hover while
+   * waiting. Changing level or unsubscribing ends the wait, and `onTimeout` reports when its frame limit is reached.
+   */
+  onLevelRenderHandover(listener: TSceneLevelRenderHandoverListener): () => void;
   /** State of the renderer; see `TSceneRendererState`. */
   readonly $renderer: ReadonlySignal<TSceneRendererState>;
   /** Current presentation state, including transitions whose notification is still queued. */

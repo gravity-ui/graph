@@ -183,9 +183,12 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
       suspendViews?: { current: boolean };
       /** Blocks besides "a". */
       blocks?: TBlock[];
+      /** Instrument the scene API before GraphCanvas subscribes. */
+      observeScene?: (scene: Graph["scene"]) => void;
     } = {}
   ): TMounted {
     const graph = new Graph({ settings: { useBlocksAnchors: true, ...options.settings } });
+    options.observeScene?.(graph.scene);
     graph.setEntities({ blocks: [anchored, ...(options.blocks ?? [])] });
     const layer = { current: null as ReactLayer | null };
     const { suspendViews } = options;
@@ -247,14 +250,14 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     };
   }
 
-  const pointAtAnchor = (graph: Graph): void =>
+  const pointAtAnchor = (graph: Graph, clientX = POINTER.x): void =>
     act(() => {
       graph.getGraphCanvas().dispatchEvent(
         new PointerEvent("pointermove", {
           bubbles: true,
           pointerType: "mouse",
           pointerId: 1,
-          clientX: POINTER.x,
+          clientX,
           clientY: POINTER.y,
         })
       );
@@ -413,9 +416,10 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     expect(mounted.nameOf(graph.getElementOverPoint(ANCHOR))).toBe("block");
     expect(mounted.nameOf(graph.input.$hoveredComponent.value)).toBe("block");
     expect(log).toEqual(["leave:anchor", "enter:block"]);
-    // Nothing is held any more: a move under the still pointer is followed at the next frame's end.
+    // Nothing is held any more: the next pointer move can refresh hover.
     act(() => graph.api.updateBlock({ id: "a", x: -100 }));
     mounted.frames(1);
+    pointAtAnchor(graph, POINTER.x + 1);
     expect(graph.input.$hoveredComponent.value).toBeUndefined();
     mounted.unmount();
   });
@@ -428,22 +432,30 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     // Block "c" lies outside the view until it moves in: the blocks in view, so the list asked for, change.
     const far: TBlock = { id: "c", is: "Block", name: "C", x: 2000, y: 0, width: 100, height: 50, anchors: [] };
     const suspendViews = { current: false };
-    const mounted = mount({}, 0.5, { suspendViews, blocks: [far] });
-    const { graph } = mounted;
-    const hover = graph.input.hover;
-    const holdRetarget = hover.holdRetarget.bind(hover);
     const releases: jest.Mock[] = [];
     const expired = jest.fn();
-    const spy = jest.spyOn(hover, "holdRetarget").mockImplementation((onExpire) => {
-      const release = jest.fn(
-        holdRetarget(() => {
-          expired();
-          onExpire?.();
-        })
-      );
-      releases.push(release);
-      return release;
+    const mounted = mount({}, 0.5, {
+      suspendViews,
+      blocks: [far],
+      observeScene(scene) {
+        const subscribe = scene.onLevelRenderHandover.bind(scene);
+        jest.spyOn(scene, "onLevelRenderHandover").mockImplementation((listener) =>
+          subscribe((level, begin) =>
+            listener(level, (onTimeout) => {
+              const finish = jest.fn(
+                begin(() => {
+                  expired();
+                  onTimeout?.();
+                })
+              );
+              releases.push(finish);
+              return finish;
+            })
+          )
+        );
+      },
     });
+    const { graph } = mounted;
     pointAtAnchor(graph);
     suspendViews.current = true;
     const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
@@ -463,7 +475,7 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     }
     errors.mockRestore();
     expect([releases[0].mock.calls.length > 0, expired.mock.calls.length]).toEqual([true, 0]);
-    spy.mockRestore();
+    jest.mocked(graph.scene.onLevelRenderHandover).mockRestore();
     if (how !== "unmount") mounted.unmount();
   });
 

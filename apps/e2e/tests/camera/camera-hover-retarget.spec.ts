@@ -24,7 +24,7 @@ const BLOCK_2 = {
 };
 
 test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange)", () => {
-  test.describe("hover refresh disabled (default)", () => {
+  test.describe("hover refresh disabled", () => {
     let graphPO: GraphPageObject;
 
     test.beforeEach(async ({ page }) => {
@@ -32,6 +32,7 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
       await graphPO.initialize({
         blocks: [BLOCK_1, BLOCK_2],
         connections: [],
+        settings: { retargetHoverOnCameraChange: false },
       });
     });
 
@@ -65,7 +66,7 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
     });
   });
 
-  test.describe("hover refresh enabled", () => {
+  test.describe("hover refresh enabled by default", () => {
     let graphPO: GraphPageObject;
 
     test.beforeEach(async ({ page }) => {
@@ -73,9 +74,6 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
       await graphPO.initialize({
         blocks: [BLOCK_1, BLOCK_2],
         connections: [],
-        settings: {
-          retargetHoverOnCameraChange: true,
-        },
       });
     });
 

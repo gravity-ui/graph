@@ -60,6 +60,30 @@ describe("pointer activation", () => {
     send("pointerup", x, init);
   }
 
+  it("resolves hover, press and click targets through the same scene lookup", () => {
+    const resolveTarget = jest.spyOn(graph.input.hover, "resolveTarget");
+    const block = graph.blocks.getBlockState("a")?.getViewComponent();
+    expect(block).toBeDefined();
+    let queriesAtRelease = 0;
+    graph.on("release", () => {
+      queriesAtRelease = resolveTarget.mock.calls.length;
+    });
+
+    send("pointermove", 50, { buttons: 0 });
+    globalScheduler.performUpdate();
+    expect(graph.input.$hoveredComponent.peek()).toBe(block);
+    click(50, { pointerType: "touch" });
+
+    expect(queriesAtRelease).toBe(2);
+    expect(resolveTarget.mock.calls.map(([sample]) => ("type" in sample ? sample.type : sample.canvas.x))).toEqual([
+      "pointermove",
+      "pointerdown",
+      50,
+    ]);
+    expect(resolveTarget.mock.results.map(({ value }) => value?.target)).toEqual([block, block, block]);
+    expect(events).toEqual(["click"]);
+  });
+
   function replaceBlockKeepingView() {
     const first = graph.blocks.getBlockState("a")?.getViewComponent();
     graph.blocks.deleteBlocks(["a"]);
@@ -582,20 +606,16 @@ describe("pointer activation", () => {
     expect(held).not.toHaveBeenCalled();
   });
 
-  it("uses the nearest shared interactive target and pins its scale and veto through pinch end", () => {
+  it("keeps the pinch target and veto through a scene level change", () => {
     graph.updateSettings({ touchPolicy: "editor" });
     const block = graph.blocks.getBlockState("a")!.getViewComponent()!;
     const phases: string[] = [];
     const target = jest.fn();
-    block.on(
-      "pinch",
-      (event) => {
-        target(event.target);
-        phases.push(event.phase);
-        if (event.phase === "start") event.preventDefault();
-      },
-      { inScale: [graph.scene.$level.peek()] }
-    );
+    block.on("pinch", (event) => {
+      target(event.target);
+      phases.push(event.phase);
+      if (event.phase === "start") event.preventDefault();
+    });
     const first = { pointerType: "touch", pointerId: 2 };
     const second = { pointerType: "touch", pointerId: 4 };
     send("pointerdown", 20, first);

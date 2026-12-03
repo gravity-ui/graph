@@ -25,6 +25,17 @@ component.on(name, (event) => {
 const captureOptions = { capture: true, once: true } as const;
 // @ts-expect-error Capture is graph-only, including options shared between subscriptions.
 component.on("press", () => {}, captureOptions);
+const afterDispatchOptions = { afterDispatch: true, once: true } as const;
+graph.on(
+  "pointerenter",
+  (event) => {
+    pointer(event.sourceEvent);
+    event.preventDefault();
+  },
+  afterDispatchOptions
+);
+// @ts-expect-error After-dispatch observation is graph-only.
+component.on("press", () => {}, afterDispatchOptions);
 // @ts-expect-error Mouse aliases do not belong to graph gestures.
 graph.on("mousedown", () => {});
 // @ts-expect-error Component hover uses pointer transitions.

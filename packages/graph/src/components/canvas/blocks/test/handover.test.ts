@@ -233,8 +233,9 @@ describe("the handover to HTML (delegateRender)", () => {
     graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value).toBe(anchor);
     const first = graph.input.hover.holdRetarget();
-    // The view lets the block go: at the detailed level the anchor is no longer shown, but the retarget waits.
+    // At the detailed level the anchor goes when the view lets go. Move over the block while the retarget is held.
     release();
+    pointer(graph, "pointermove", { clientX: 299, clientY: 188 });
     frame();
     // Taken a frame later, so a release, not its bound, ends it below.
     const second = graph.input.hover.holdRetarget();
@@ -249,6 +250,52 @@ describe("the handover to HTML (delegateRender)", () => {
     expect(graph.input.$hoveredComponent.value).toBe(view("a"));
   });
 
+  it("keeps the anchor targeted while an external renderer takes over at a new level", () => {
+    at(0.5);
+    frame();
+    const blockView = view("a");
+    const anchor = blockView.connectedState.getAnchorById("out")?.getViewComponent();
+    pointer(graph, "pointermove", { clientX: 150, clientY: 94 });
+    frame();
+    expect(graph.input.$hoveredComponent.value).toBe(anchor);
+
+    let finish: (() => void) | undefined;
+    let beginAgain: (() => void) | undefined;
+    const prepare = jest.fn();
+    const unsubscribe = graph.scene.onLevelRenderHandover((level, begin) => {
+      prepare(level);
+      if (level !== "detailed") return;
+      beginAgain = begin;
+      finish = begin();
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    graph.cameraService.set({ x: -1 });
+    frame();
+    expect(prepare).not.toHaveBeenCalled();
+
+    const leave = jest.fn();
+    graph.on("pointerleave", leave);
+    graph.cameraService.set({ x: -150, y: -94, scale: 1 });
+    frame();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(graph.getElementOverPoint({ x: 300, y: 188 })).toBe(blockView);
+    expect(graph.input.$hoveredComponent.value).toBe(anchor);
+
+    const release = blockView.delegateRender({ canvasVisible: false });
+    finish?.();
+    frame();
+    expect(graph.input.$hoveredComponent.value).toBe(anchor);
+    expect(leave).not.toHaveBeenCalled();
+
+    // Reusing the callback at the same level cannot hold the next pointer move.
+    release();
+    beginAgain?.();
+    pointer(graph, "pointermove", { clientX: 149, clientY: 94 });
+    frame();
+    expect(graph.input.$hoveredComponent.value).toBe(blockView);
+    unsubscribe();
+  });
+
   it("bounds a retarget hold that is never released: its last frame's end releases it and serves the request", () => {
     const release = view("a").delegateRender({ canvasVisible: false });
     frame();
@@ -259,6 +306,7 @@ describe("the handover to HTML (delegateRender)", () => {
     const expired = jest.fn();
     graph.input.hover.holdRetarget(expired);
     release();
+    pointer(graph, "pointermove", { clientX: 299, clientY: 188 });
     // RETARGET_HOLD_FRAMES = 3: the first two frame ends wait, the third releases the hold and retargets.
     frame();
     frame();

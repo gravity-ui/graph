@@ -266,6 +266,14 @@ In React, `GraphBlock` does this. `autoHideCanvas` (the default) hands the block
 `autoHideCanvas={false}` without `canvasVisible` holds the block with the scene drawing it. See
 [React usage](../react/usage.md#the-handover-to-html).
 
+A custom renderer that prepares views when the scene level changes can subscribe with
+`graph.scene.onLevelRenderHandover((level, begin) => { … })`. Call `begin()` during the notification for the level
+the renderer handles. Keep the returned function and call it after committing the views and registering them with
+`delegateRender()`, or when abandoning the preparation. Unsubscribe when the renderer detaches. A subsequent level
+change or unsubscribe ends the wait. Graph can defer hover retargeting for up to three graph frames. The optional
+`begin(onTimeout)` callback reports when the wait reaches that limit. A later commit can still register its views
+through `delegateRender()`.
+
 ## Lifecycle notes
 
 - An override of `willMount()` must call `super.willMount()`: it creates the element's computeds. Without it the

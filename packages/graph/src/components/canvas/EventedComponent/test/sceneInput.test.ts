@@ -433,16 +433,15 @@ describe("scene input delivery", () => {
     expect(ended).toHaveLength(1);
   });
 
-  it("addresses the graph on empty space and respects subscription lifetime and scene level", () => {
+  it("addresses the graph on empty space and respects subscription lifetime", () => {
     const ctrl = new AbortController();
     const removed = jest.fn();
     graph.on("press", removed, { signal: ctrl.signal });
     ctrl.abort();
-    graph.on("press", () => log.push("wrong level"), { inScale: ["minimalistic"] });
     graph.on("press", removed);
     graph.off("press", removed);
     graph.on("press", (event) => log.push(nameOf(event.target)), { capture: true });
-    graph.on("press", () => log.push("once"), { once: true, inScale: ["schematic"] });
+    graph.on("press", () => log.push("once"), { once: true });
     click(EMPTY);
     click(EMPTY);
     expect(log).toEqual(["graph", "once", "graph"]);
@@ -502,21 +501,85 @@ describe("scene input delivery", () => {
     }
   });
 
-  it("filters component hover at delivery and keeps once pending until its level matches", () => {
+  it("delivers component hover to a once listener and skips an aborted listener", () => {
     const controller = new AbortController();
     const cancelled = jest.fn();
     block.on("pointerenter", cancelled, { signal: controller.signal });
     controller.abort();
     const entered = jest.fn();
-    block.on("pointerenter", entered, { inScale: ["detailed"], once: true });
+    block.on("pointerenter", entered, { once: true });
 
-    block.dispatchEvent(hoverEvent("pointerenter", block));
-    expect(entered).not.toHaveBeenCalled();
-    graph.cameraService.set({ scale: 1 });
     block.dispatchEvent(hoverEvent("pointerenter", block));
     block.dispatchEvent(hoverEvent("pointerenter", block));
     expect(entered).toHaveBeenCalledTimes(1);
     expect(cancelled).not.toHaveBeenCalled();
+  });
+
+  it("observes the same hover event after the component vetoes it", () => {
+    const observed = jest.fn();
+    let delivery: GraphEventMap["pointerenter"] | undefined;
+    graph.on("pointerenter", () => log.push("graph"));
+    button?.on("pointerenter", (event) => {
+      log.push("button");
+      delivery = event;
+      event.preventDefault();
+    });
+    graph.on(
+      "pointerenter",
+      (event) => {
+        log.push("afterDispatch");
+        observed(event, event.defaultPrevented);
+      },
+      { afterDispatch: true }
+    );
+
+    send("pointermove", BUTTON);
+    graph.scheduler.performUpdate();
+    expect(log).toEqual(["graph", "button", "afterDispatch"]);
+    expect(observed).toHaveBeenCalledWith(delivery, true);
+    expect(observed.mock.calls[0][0]).toBe(delivery);
+  });
+
+  it("lets afterDispatch observe dragstart before the default starts without offering a late claim", () => {
+    const observed = jest.fn();
+    const lateDrag = { owner: "late", start: jest.fn() };
+    const operation = { owner: "component", start: jest.fn() };
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      button?.on("dragstart", (event) => event.claim(operation));
+      graph.on(
+        "dragstart",
+        (event) => {
+          observed(operation.start.mock.calls.length);
+          event.claim(lateDrag);
+        },
+        { afterDispatch: true }
+      );
+
+      send("pointerdown", BUTTON);
+      send("pointermove", [156, 61], { buttons: 1 });
+      expect(observed).toHaveBeenCalledWith(0);
+      expect(operation.start).toHaveBeenCalledTimes(1);
+      expect(lateDrag.start).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets a layer observe the component's hover veto after delivery", () => {
+    const seen: boolean[] = [];
+    class MenuLayer extends Layer {
+      protected override afterInit() {
+        super.afterInit();
+        this.onGraphEvent("pointerenter", (event) => seen.push(event.defaultPrevented), { afterDispatch: true });
+      }
+    }
+    graph.addLayer(MenuLayer, {});
+    block.on("pointerenter", (event) => event.preventDefault());
+
+    send("pointermove", BODY);
+    graph.scheduler.performUpdate();
+    expect(seen).toEqual([true]);
   });
 
   it("keeps a hover transition's native sample and both scene targets on the graph and component paths", () => {

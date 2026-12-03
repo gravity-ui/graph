@@ -63,7 +63,6 @@ test("fresh options and callbacks do not rearm a once listener", () => {
     ({ callback }) =>
       useGraphEvent(graph, "state-change", callback, {
         once: true,
-        inScale: ["detailed", "schematic", "minimalistic"],
       }),
     { initialProps: { callback: initial } }
   );
@@ -75,6 +74,22 @@ test("fresh options and callbacks do not rearm a once listener", () => {
   expect(replacement).toHaveBeenCalledTimes(1);
   unmount();
   graph.unmount();
+});
+
+test("an afterDispatch hook observes the completed event", () => {
+  const graph = new Graph({});
+  const observed = jest.fn();
+  const { unmount } = renderHook(() => {
+    useGraphEvent(graph, "colors-changed", (event) => observed(event.defaultPrevented), { afterDispatch: true });
+  });
+  try {
+    graph.on("colors-changed", (event) => event.preventDefault());
+    graph.emit("colors-changed", { colors: graph.graphColors });
+    expect(observed).toHaveBeenCalledWith(true);
+  } finally {
+    unmount();
+    graph.unmount();
+  }
 });
 
 test("press listeners preserve capture, default prevention and abort during synchronous dispatch", () => {

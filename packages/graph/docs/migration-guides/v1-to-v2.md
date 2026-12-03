@@ -493,8 +493,8 @@ settings only; it does not reset colors, constants or graph entities. The
 a finger can drag a previously selected block. Set `canDrag: ECanDrag.NONE` to keep blocks fixed
 for every pointer. See [drag settings](../system/graph-settings.md#dragging-selected-blocks-on-touch).
 
-`retargetHoverOnCameraChange` defaults to false. Migrate the v1 setting
-`emulateMouseEventsOnCameraChange` to this name to refresh hover after the camera moves beneath a stationary pointer.
+`retargetHoverOnCameraChange` replaces the v1 setting `emulateMouseEventsOnCameraChange`. It defaults to `true`
+and refreshes hover after the camera moves beneath a stationary pointer. Set it to `false` to opt out.
 
 Arrays and tuples replace the previous value completely. For example,
 `graph.setConstants({ selectionLayer: { SELECTABLE_ENTITY_TYPES: [] } })`
@@ -1393,15 +1393,9 @@ Configure camera behavior under `settings.camera` in the constructor or with `gr
 - **A removed hovered component** gets no event, as before. The nearest graph component above it gets the
   `pointerleave` in its place when the pointer is no longer on it, so a block whose hovered child is removed stops
   showing as hovered. Reason: otherwise the block stayed hovered.
-- **A still pointer.** When what it hits changes, the target is found again at the end of the frame (or once the hit
-  test has indexed the frame's hit boxes): a component hidden, shown or removed; a hit box that was set before
-  moving, resizing, going or coming back (a block or an anchor moved through the API, a child's look); hit levels, an
-  HTML hold or the scene level changing. Hover and
-  cursor used to wait for the next pointer move there. The graph's `pointerenter` and `pointerleave` fire then as well,
-  so menus, tooltips and other listeners that follow the target react without a pointer move. A level change does
-  this even with `retargetHoverOnCameraChange` off. A component that mounts under the pointer is found at the
-  next move, as before, and so are the anchors a pan creates. Camera moves keep the
-  `retargetHoverOnCameraChange` rule. Reason: hover, cursor and the bus must follow what the pointer hits.
+- **A still pointer.** Camera and scene level changes can refresh hover and the cursor without a pointer move.
+  Level changes still refresh hover with `retargetHoverOnCameraChange` off. A component that mounts, moves or changes
+  visibility is picked up on the next hover refresh. [Hover behavior](../system/event-model.md#hover)
 - **Hover of a block.** A block stays hovered (`hoveredTag`, React's `graph-tag-hovered`) while the pointer is on its
   anchor or another child; the tag used to go away there. Reason: a block shows as hovered as an element does with
   CSS `:hover`, while the pointer is on it or on any of its descendants.
@@ -1448,9 +1442,6 @@ class Pin extends GraphComponent {
 - **Custom `dispatchEvent` overrides.** The base implementation runs `onDispatchedEvent` before each component's
   listeners and sets `event.currentTarget` during delivery. To keep a hover transition within a component, use
   `this.on("pointerleave", event => event.stopPropagation())`. Its own hover hook and other listeners still run.
-- A connection whose stroke width follows the camera (a width in screen pixels, read again on zoom) calls
-  `invalidateLine({ followsCamera: true })` or `ConnectionLine.invalidate({ followsCamera: true })`: the hit box it
-  resizes then asks for no retarget, as camera moves keep their rule. The option is new and optional.
 
 ### The handover to HTML
 
@@ -1594,19 +1585,18 @@ the detailed level starts them at the schematic level, or marks anchor ports `sn
 | `GraphComponent.transparentToEvents`, `isTransparentToEvents()` | Pointer events pass through the component |
 | `GraphComponent.setHoveredTag(hovered)` (protected) | Writes the component's own `hoveredTag` |
 | `GraphComponent.isRenderDelegated()`, `isHiddenForOtherReason()`, `hiddenChanged(hidden)` (protected) | The delegation input, the other hide reasons, and a hook for the derived `hidden` |
-| `GraphComponent.withCameraDerivedHitBox(update)` (protected) | Hit box changes inside `update` follow the camera and ask for no retarget |
 | `SceneComponent.hitLevels`, `isHitOnLevel(level)`, `isShownOutsideScene()`, `isHitBarrier()` (protected) | Hit levels: a component is hit where it is shown |
 | `SceneComponent.getHitRect(bounds)`, `invalidateChildren()` (protected) | A child's hit box and explicit invalidation of child scene components |
 | `SceneComponent.shouldUpdateScene(nextProps, nextState, nextContext)` (protected) | Reuse prepared primitives when the inputs to the component's look are equal |
 | `Block.getAnchorClass(anchor)`, `isHoveredBy(target)` (protected) | The anchor classes; when the block shows as hovered |
 | `Block.delegateRender(request)`, `isHeldByHtml()`, `THtmlViewRequest` | The handover to HTML |
+| `graph.scene.onLevelRenderHandover(listener)` | Reports preparation and completion of an external render handover on a level change |
 | `Anchor.SIZE`, `LINE_WIDTH`, `CREATION_LEVELS`, `TAnchorClass` | An anchor class's statics |
 | `graph.scene.query(rect, options)`, `TSceneQueryOptions`, `revisionOf(type)`, `onFrameEnd(listener)` | Scene queries by level, hidden state and type; per-type revisions; the frame's end |
 | `TSceneElementView.entityType`, `nestedIn` | An element's type and the child element it is nested in |
 | `BlockState.unsetViewComponent()`, `Group.subscribeGroupSignal()`, `Group.leaveGroupState()` (protected) | Rebinding to a re-added entity |
-| `BlockConnection.invalidateLine({ followsCamera })`, `ConnectionLine.invalidate({ followsCamera })` | A stroke width that follows the camera asks for no retarget |
 
-`Graph.getComponentsInViewport()`, `graph.input.hover.requestRetarget()`, `graph.input.hover.holdRetarget()`,
+`Graph.getComponentsInViewport()`, `graph.input.hover.holdRetarget()`,
 `HitTest.hasPendingUpdates()` and `Anchor.creationLevelsOf()` are `@internal`.
 
 ### Text, primitives and ports

@@ -459,12 +459,14 @@ describe("child scene components", () => {
       expect(bus.splice(0)).toEqual(["leave:c1:none"]);
     });
 
-    it("finds the target again under a still pointer: a child's look goes, moves away, the child unmounts", () => {
+    it("finds the target after a child's look changes on pointer movement, and on unmount", () => {
       mount([chip("c1", 5)]);
       move(15, 15);
       take();
       box?.setChips([chip("c1", 5, { look: false })]);
       frames(3);
+      expect(take()).toEqual([]);
+      move(16, 15);
       expect(graph.input.$hoveredComponent.value).toBe(box);
       expect(take()).toEqual(["c1:pointerleave:c1", "box:pointerleave:c1", "box:pointerenter:box"]);
       expect([tagged("box", "b"), tagged("chip", "c1")]).toEqual([true, false]);
@@ -473,16 +475,19 @@ describe("child scene components", () => {
       // without `look` would keep `look: false`.
       box?.setChips([chip("c1", 5, { look: true })]);
       frames(3);
+      move(15, 15);
       expect(graph.input.$hoveredComponent.value).toBe(kept.c1);
       take();
       // The look moves away from the pointer: its automatic hit rect changes geometry.
       box?.setChips([chip("c1", 60)]);
       frames(3);
+      move(16, 15);
       expect(graph.input.$hoveredComponent.value).toBe(box);
       expect(take()).toEqual(["c1:pointerleave:c1", "box:pointerleave:c1", "box:pointerenter:box"]);
 
       box?.setChips([chip("c1", 5)]);
       frames(3);
+      move(15, 15);
       take();
       box?.setChips([]);
       frames(3);
@@ -593,7 +598,7 @@ describe("child scene components", () => {
       const reads = jest.spyOn(layer.getCanvas(), "getBoundingClientRect");
       for (const clientX of [16, 17, 13]) pointer(graph, "pointermove", { clientX, clientY: 15 });
       expect(reads).not.toHaveBeenCalled();
-      // The chip goes from under the still pointer: the retarget converts the latest position once.
+      // The chip moves away before the latest pointer sample is resolved.
       box?.setChips([chip("c1", 60)]);
       frames(3);
       expect(graph.input.$hoveredComponent.value).toBe(box);
@@ -693,7 +698,7 @@ describe("child scene components", () => {
       expect(tagged("block", "s")).toBe(true);
     });
 
-    it("finds the target again when an anchor or its block moves through the API under a still pointer", () => {
+    it("refreshes hover on pointer movement after an anchor or block moves through the API", () => {
       const root = pointerRoot();
       Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
       graph = new Graph({ settings: { useBlocksAnchors: true } }, root);
@@ -712,11 +717,13 @@ describe("child scene components", () => {
       move(150, 110);
       expect(graph.input.$hoveredComponent.value).toBe(o2);
       // Without o1, o2 is the first OUT anchor, at (300, 188): only its own hit box moves (`onPositionChanged`); the
-      // block's stays. No pointermove or capture follows.
+      // block's stays.
       graph.api.updateBlock({ id: "a", anchors: [out("o2")] });
       update();
       // The same component, keyed by its id: a moved box, not a removal.
       expect(state?.getAnchorById("o2")?.getViewComponent()).toBe(o2);
+      expect(graph.input.$hoveredComponent.value === o2).toBe(true);
+      move(151, 110);
       expect(graph.input.$hoveredComponent.value).toBeUndefined();
       expect([tagged("block", "a"), tagged("anchor", anchorEntityId("a", "o2"))]).toEqual([false, false]);
       // The block moves away from a still pointer on its body through the API: its own hit box moves.
@@ -724,6 +731,7 @@ describe("child scene components", () => {
       expect(graph.input.$hoveredComponent.value).toBe(state?.getViewComponent());
       graph.api.updateBlock({ id: "a", x: 400 });
       update();
+      move(101, 75);
       expect(graph.input.$hoveredComponent.value).toBeUndefined();
       expect(tagged("block", "a")).toBe(false);
     });

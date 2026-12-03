@@ -59,7 +59,7 @@ class FlipPad extends Pad {
 }
 
 describe("a component that becomes transparent under a still pointer", () => {
-  it("is left at the frame's end, and its hovered tag is removed", () => {
+  it("is left when the pointer moves, and its hovered tag is removed", () => {
     const graph = new Graph({}, document.createElement("div"));
     graph.start();
     graph.cameraService.set({ x: 0, y: 0, scale: 1 });
@@ -79,7 +79,11 @@ describe("a component that becomes transparent under a still pointer", () => {
     (pads.flip as FlipPad).glass = true;
     (pads.flip as FlipPad).widen(120);
     frames(3);
+    expect(graph.getElementOverPoint({ x: 50, y: 25 }) === pads.under).toBe(true);
+    expect(graph.input.$hoveredComponent.value === pads.flip).toBe(true);
 
+    pointer(graph, "pointermove", { clientX: 51, clientY: 25 });
+    graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === pads.under).toBe(true);
     expect(graph.scene.tags.peekOf("pad", "flip").has(hoveredTag)).toBe(false);
     expect(graph.scene.tags.peekOf("pad", "under").has(hoveredTag)).toBe(true);

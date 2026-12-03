@@ -1,5 +1,5 @@
 import { Component } from "../../../../lib/Component";
-import { createGraphEvent } from "../../../../lib/graphEventDispatch";
+import { GraphEvent } from "../../../../services/events/GraphEvent";
 import { hoverEvent } from "../../../../test/pointer";
 import type { ComponentDispatchEvent } from "../EventedComponent";
 import { EventedComponent } from "../EventedComponent";
@@ -24,7 +24,7 @@ test("component listeners preserve identity, bubbling, objects and cleanup", () 
   child.addEventListener("graph-component-change", listener);
   child.addEventListener("graph-component-change", object);
   parent.addEventListener("graph-component-change", parent);
-  const event = createGraphEvent("graph-component-change", child, {}, false);
+  const event = GraphEvent.create("graph-component-change", child, {}, false);
   child.dispatchEvent(event);
   expect(listener).toHaveBeenCalledTimes(1);
   expect(object.handleEvent).toHaveBeenCalledWith(event);
@@ -32,7 +32,7 @@ test("component listeners preserve identity, bubbling, objects and cleanup", () 
   remove();
   child.removeEventListener("graph-component-change", object);
   parent.removeEventListener("graph-component-change", parent);
-  child.dispatchEvent(createGraphEvent("graph-component-change", child, {}, false));
+  child.dispatchEvent(GraphEvent.create("graph-component-change", child, {}, false));
   expect(listener).toHaveBeenCalledTimes(1);
   expect(object.handleEvent).toHaveBeenCalledTimes(1);
   Component.unmount(child);

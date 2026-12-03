@@ -161,9 +161,6 @@ export abstract class SceneComponent<
   /** Whether a hit box was set (`setHitBox`, from `getHitRect` or by hand) and not removed since. */
   private declare hasHitBox?: boolean;
 
-  /** The hit barrier (`isHitBarrier`) at the last write; undefined before the first. */
-  private syncedBarrier?: boolean;
-
   /** How many times its element was added: after the first, its scene children write theirs again. */
   private adds = 0;
 
@@ -447,11 +444,11 @@ export abstract class SceneComponent<
   }
 
   /**
-   * Whether the inputs the update reads untracked still match the last write: the hidden state, the hit barrier and
-   * the parent. A child element also has to be in the store still: its parent's element, added again, takes it along.
+   * Whether the hidden state and parent still match the last write. A child element also has to be in the store:
+   * its parent's element, added again, takes it along.
    */
   private writtenPlaceHolds(written: TSceneElement): boolean {
-    if (this.isWrittenHidden() !== written.hidden || this.isHitBarrier() !== this.syncedBarrier) return false;
+    if (this.isWrittenHidden() !== written.hidden) return false;
     const parent = this.getSceneParent();
     if (parent?.elementId !== (written.nestedIn ?? written.parent) || (parent?.order ?? 0) !== written.childOrder)
       return false;
@@ -461,17 +458,6 @@ export abstract class SceneComponent<
   /** The element's hidden flag: hidden for a reason of its own (`isSceneHidden`) or delegated. */
   private isWrittenHidden(): boolean {
     return this.isRenderDelegated() || this.isSceneHidden();
-  }
-
-  /**
-   * Notes the hit barrier at a write; a change after the first asks the input service to find the target again. The written
-   * hidden flag can stay (a delegated component that another input hides), and `isSceneHidden` overrides read inputs
-   * of their own, so the barrier itself is compared. The first write asks nothing, as a first hit box.
-   */
-  private syncHitBarrier(): void {
-    const barrier = this.isHitBarrier();
-    if (this.syncedBarrier !== undefined && barrier !== this.syncedBarrier) this.requestRetarget();
-    this.syncedBarrier = barrier;
   }
 
   /** Sets the hit box from `getHitRect` after a write that moved or reshaped the element. */
@@ -497,22 +483,12 @@ export abstract class SceneComponent<
           rect.height === last.height;
     if (same) return;
     this.lastHitRect = rect;
-    // A look that goes, comes back, moves or changes size changes what a still pointer hits:
-    // `setHitBox` and `removeHitBox` ask the input service to find the target again (`GraphComponent.requestRetarget`).
     if (rect) this.setHitBox(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
     else if (last) this.removeHitBox();
   }
 
-  /**
-   * Writes a sub-component's hit mask after a write (none written: 0); a later change asks the input service to find the
-   * target again. The first add only sets it (`initial`): a component that mounts under a still pointer is found at the
-   * next pointer move, and the anchors a camera move creates lazily must not turn that move into a retarget.
-   */
-  private syncHitMask(written: TWritten | undefined, initial = false): void {
-    const mask = written?.parent === undefined ? 0 : levelMaskOfPrimitives(written.primitives);
-    if (mask === this.hitMask) return;
-    this.hitMask = mask;
-    if (!initial) this.requestRetarget();
+  private syncHitMask(written: TWritten | undefined): void {
+    this.hitMask = written?.parent === undefined ? 0 : levelMaskOfPrimitives(written.primitives);
   }
 
   /**
@@ -616,9 +592,7 @@ export abstract class SceneComponent<
   protected updateScenePlacement(hidden: boolean, zIndex?: number): void {
     const writer = this.writer;
     if (!this.written || !writer?.isCurrent()) return;
-    const patch = writer.update({ hidden, zIndex });
-    if (!patch) return;
-    this.requestRetarget();
+    writer.update({ hidden, zIndex });
   }
 
   /** Publishes a prepared shape and its bounds through the same owner as a level-based component. */
@@ -627,9 +601,6 @@ export abstract class SceneComponent<
     const written = this.written;
     // Before the write: a child whose add fails is still no element owner (`isHitOnLevel`).
     this.writesChild = next.parent !== undefined;
-    // Before any early return: the barrier can change while the element stays as written (a delegated one hidden by
-    // another input).
-    this.syncHitBarrier();
     if (written && this.writer?.isCurrent() && (written.nestedIn ?? written.parent) === next.parent) {
       if (HAS_NODE_ENV && process.env.NODE_ENV !== "production" && written.primitives !== next.primitives)
         checkScenePrimitives(this.constructor.name, next.primitives);
@@ -680,7 +651,7 @@ export abstract class SceneComponent<
     const levels = this.usesSceneLevels();
     this.writer = new SceneElementWriter(scene, { id, entityType: type, ...next }, levels ? this : undefined);
     this.written = this.writer.element;
-    this.syncHitMask(next, this.adds === 0);
+    this.syncHitMask(next);
     if (type !== undefined)
       this.writer.bindStyle(
         { type, id: this.getEntityId() },

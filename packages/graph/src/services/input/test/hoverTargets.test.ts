@@ -153,6 +153,25 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       ]);
     });
 
+    it("keeps the pointer event when the camera and hit box also move", () => {
+      start();
+      sample(50, 0);
+      frames(1);
+      const queries = jest.spyOn(graph.hitTest, "testPoint");
+      const entered = jest.fn();
+      graph.on("pointerenter", entered);
+
+      graph.cameraService.set({ x: -495 });
+      const move = sample(55, 16);
+      graph.api.updateBlock({ id: "b", x: 520 });
+      frames(3);
+
+      expect(queries.mock.calls.map(([point]) => point.canvas.x)).toEqual([55]);
+      expect(entered).toHaveBeenCalledTimes(1);
+      expect(entered.mock.calls[0][0].target).toBe(graph.blocks.getBlockState("b")?.getViewComponent());
+      expect(entered.mock.calls[0][0].sourceEvent).toBe(move);
+    });
+
     it.each([0.5, 1.25])("uses CSS pixels for the speed and jump boundaries at scale %s", (scale) => {
       start();
       graph.cameraService.set({ scale });
@@ -258,6 +277,31 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       expect(pressed.mock.calls[0][0].target).toBe(graph.blocks.getBlockState("b")?.getViewComponent());
     });
 
+    it("uses the configured minimalistic hover delay after the last pointer move", () => {
+      start();
+      graph.updateSettings({ minimalisticHoverDelayMs: 120 });
+      graph.cameraService.set({ scale: 0.1 });
+      frames();
+      expect(graph.scene.$level.peek()).toBe("minimalistic");
+      const queries = jest.spyOn(graph.hitTest, "testPoint");
+      const entered = jest.fn();
+      graph.on("pointerenter", entered);
+
+      sample(5, 0, 2);
+      const lastMove = sample(6, 40, 2);
+      now = 159;
+      frames();
+      expect(queries).not.toHaveBeenCalled();
+      expect(entered).not.toHaveBeenCalled();
+
+      now = 160;
+      frames();
+      expect(queries.mock.calls.map(([point]) => point.canvas.x)).toEqual([6]);
+      expect(entered).toHaveBeenCalledTimes(1);
+      expect(entered.mock.calls[0][0].sourceEvent).toBe(lastMove);
+      expect(entered.mock.calls[0][0].target).toBe(graph.blocks.getBlockState("a")?.getViewComponent());
+    });
+
     it("runs one scene query after continuous camera movement stops", () => {
       start({}, { retargetHoverOnCameraChange: true });
       sample(50, 0);
@@ -276,7 +320,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
 
   describe("camera-derived hit boxes during camera moves", () => {
     it("finds no target again when a zoom inside the label band resizes a labelled connection's box", () => {
-      start({ label: "A long connection label" }, { showConnectionLabels: true });
+      start({ label: "A long connection label" }, { showConnectionLabels: true, retargetHoverOnCameraChange: false });
       graph.cameraService.set({ scale: 0.3 });
       frames();
       const view = connectionView();
@@ -300,23 +344,25 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       );
     });
 
-    it("still finds the target again after an API move during the zoom", () => {
-      start({ label: "A long connection label" }, { showConnectionLabels: true });
+    it("waits for pointer movement when a block moves during a zoom with camera retarget disabled", () => {
+      start({ label: "A long connection label" }, { showConnectionLabels: true, retargetHoverOnCameraChange: false });
       graph.cameraService.set({ scale: 0.3 });
       frames();
+      const blockView = graph.blocks.getBlockState("a")?.getViewComponent();
       move(15, 6);
-      expect(graph.input.$hoveredComponent.value).toBe(
-        graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()
-      );
+      expect(graph.input.$hoveredComponent.value).toBe(blockView);
       graph.cameraService.set({ scale: 0.4 });
       graph.api.updateBlock({ id: "a", x: 2000 });
       frames();
+      expect(graph.input.$hoveredComponent.value === blockView).toBe(true);
+
+      move(16, 6);
       // Nothing is under the pointer any more: the camera, no hovered component.
       expect(graph.input.$hoveredComponent.value).toBeUndefined();
       expect(tagged("block", "a")).toBe(false);
     });
 
-    it("finds the target again when a constants change hides the hovered label (not a camera change)", () => {
+    it("refreshes hover on pointer movement after a constants change hides the label", () => {
       start({ label: "A long connection label" }, { showConnectionLabels: true });
       graph.cameraService.set({ scale: 0.4 });
       frames();
@@ -326,7 +372,9 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       // A point of the label 2 world units under its top edge, off the line (y 25); jsdom has no stroke test, so
       // only the label hits. Client = world * 0.4 at the origin.
       const [minX, minY, maxX] = label;
-      move(Math.round(((minX + maxX) / 2) * 0.4), Math.round((minY + 2) * 0.4));
+      const x = Math.round(((minX + maxX) / 2) * 0.4);
+      const y = Math.round((minY + 2) * 0.4);
+      move(x, y);
       expect(graph.input.$hoveredComponent.value).toBe(view);
       expect(tagged("connection", "c")).toBe(true);
       const leaves: unknown[] = [];
@@ -335,6 +383,9 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       graph.api.updateGraphConstants({ connection: { MIN_ZOOM_FOR_CONNECTION_ARROW_AND_LABEL: 0.6 } });
       frames();
       expect(view instanceof BlockConnection ? view.getLabelBounds() : "no view").toBeUndefined();
+      expect(leaves).toHaveLength(0);
+
+      move(x + 1, y);
       expect(graph.input.$hoveredComponent.value).toBeUndefined();
       expect(tagged("connection", "c")).toBe(false);
       expect(leaves).toEqual([view]);
@@ -371,8 +422,8 @@ describe("Graph input targets and the hover tags of connections and groups", () 
 
     const viewOfP = (): unknown => graph.rootStore.blocksList.getBlockState("p")?.getViewComponent();
 
-    it("re-evaluates the target on a camera change when retargetHoverOnCameraChange is enabled", () => {
-      startPressed({ retargetHoverOnCameraChange: true });
+    it("re-evaluates the target on a camera change by default", () => {
+      startPressed();
       expect(graph.input.$hoveredComponent.value).toBe(viewOfP());
       const leaves: unknown[] = [];
       graph.on("pointerleave", (event) => leaves.push(event.target));
@@ -384,7 +435,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       expect(tagged("block", "p")).toBe(false);
     });
 
-    it("finds the target again under the still pointer after an API move", () => {
+    it("refreshes hover on pointer movement after an API move", () => {
       startPressed();
       const view = viewOfP();
       expect(graph.input.$hoveredComponent.value).toBe(view);
@@ -392,6 +443,10 @@ describe("Graph input targets and the hover tags of connections and groups", () 
       graph.on("pointerleave", (event) => leaves.push(event.target));
       graph.api.updateBlock({ id: "p", x: 2000 });
       frames();
+      expect(graph.getElementOverPoint({ x: 150, y: 120 })).toBeUndefined();
+      expect(leaves).toHaveLength(0);
+
+      move(151, 120);
       expect(graph.input.$hoveredComponent.value === undefined).toBe(true);
       expect(leaves.length === 1 && leaves[0] === view).toBe(true);
       expect(tagged("block", "p")).toBe(false);

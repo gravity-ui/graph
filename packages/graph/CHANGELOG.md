@@ -7,6 +7,7 @@
 - Component dragging is enabled by default. A mouse or pen can drag a block directly. A finger pans over unselected blocks and drags selected ones. Set `settings.canDrag` to `ECanDrag.NONE` for a fixed layout or override individual pointer types. [Drag settings](./docs/system/graph-settings.md#dragging-selected-blocks-on-touch)
 - Set `settings.clickPolicy` to `"exclusive"` when single and double clicks trigger separate actions. The default remains `"immediate"`. [Activation](./docs/system/event-model.md#activation)
 - Graph input requires native Pointer Events. Subscribe to `press` and `release` for button transitions and `click` or `dblclick` for activation. Hover events use `pointerenter`, `pointerleave`, `pointerover` and `pointerout`.
+- Hover refreshes by default after the camera moves beneath a stationary pointer. Set `retargetHoverOnCameraChange` to `false` to opt out. [Hover model](./docs/system/event-model.md#hover)
 - A tool claims `dragstart`, commits its drop in `end` and discards its preview in `cancel`. The camera applies its default action after event handlers. Observe `graph.$camera` for committed changes.
 - Touch dragging and pinch use the graph by default. Set `settings.touchPolicy` to `"page"` in embeds where swiping should scroll the surrounding page. [Pointer input migration](./docs/migration-guides/v1-to-v2.md#migrating-pointer-input)
 

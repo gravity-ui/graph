@@ -3,7 +3,7 @@ import type { Graph, GraphState } from "./graph";
 import type { TGraphColors, TGraphConstants } from "./graphConfig";
 import type { TCameraState } from "./services/camera/CameraService";
 import type { GestureEvents } from "./services/input/press";
-import type { TSceneLevel, TSceneState } from "./services/scene/types";
+import type { TSceneState } from "./services/scene/types";
 
 export type GraphEventTarget = Graph | EventedComponent;
 
@@ -37,6 +37,8 @@ export type GraphEventMap = GestureEvents & {
 export type GraphHoverEvents = Pick<GraphEventMap, HoverName>;
 export type GraphEventName = keyof GraphEventMap;
 export type GraphEventListener<K extends GraphEventName> = (event: GraphEventMap[K]) => void;
-export type GraphEventOptions = Pick<AddEventListenerOptions, "capture" | "once" | "signal"> & {
-  inScale?: readonly TSceneLevel[];
+export type EventObserver<E> = ((event: E) => void) | { handleEvent(event: E): void };
+export type GraphEventPhaseOptions = Pick<EventListenerOptions, "capture"> & {
+  afterDispatch?: boolean;
 };
+export type GraphEventOptions = GraphEventPhaseOptions & Pick<AddEventListenerOptions, "once" | "signal">;

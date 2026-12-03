@@ -5,6 +5,8 @@ import type { EventedComponent } from "../../components/canvas/EventedComponent/
 import { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { Graph } from "../../graph";
 import type { CoreComponent } from "../../lib/CoreComponent";
+import { reportListenerError } from "../../utils/eventListener";
+import type { CameraPoint } from "../camera/CameraPoint";
 
 /**
  * How many graph frames a retarget hold lasts at most (`holdRetarget`): the end of the third frame releases it. An HTML
@@ -26,6 +28,7 @@ export function hasHover(event: PointerEvent): boolean {
 
 /** One `holdRetarget()`: the frame ends it may still wait through, and what to call when its bound releases it. */
 type TRetargetHold = { framesLeft: number; readonly onExpire?: () => void };
+type RetargetRequest = "pointer" | "scene" | "camera";
 
 /** The nearest graph component above `component` (a block above its anchor or child), if any. */
 function graphComponentAbove(component: EventedComponent): GraphComponent | undefined {
@@ -53,12 +56,11 @@ export class SceneHover {
 
   private capturedTargetComponent?: EventedComponent;
   private lastPointer?: PointerEvent;
-  private pendingMove = false;
   private readonly motion: { event: PointerEvent; distance: number }[] = [];
   private firstMotion = 0;
   private settleAt?: number;
   private cameraMovedSinceFrame = false;
-  private retargetRequested = false;
+  private retargetRequest?: RetargetRequest;
 
   /** The holds `holdRetarget()` handed out and not released: while there is one, a requested retarget waits. */
   private readonly retargetHolds = new Set<TRetargetHold>();
@@ -78,6 +80,12 @@ export class SceneHover {
     ) => void
   ) {}
 
+  /** @internal Finds the target immediately at a pointer sample or a previously captured camera point. */
+  public resolveTarget(sample: PointerEvent | CameraPoint): { point: CameraPoint; target: GraphComponent | undefined } {
+    const point = "world" in sample ? sample : this.graph.getPointInCameraSpace(sample);
+    return { point, target: this.graph.getElementOverPoint(point) };
+  }
+
   public attach(signal: AbortSignal): void {
     const { scene, hitTest } = this.graph;
     const stopLevel = scene.$level.subscribe(() => this.requestRetarget());
@@ -87,14 +95,16 @@ export class SceneHover {
       waitingForIndex = false;
       if (this.cameraMovedSinceFrame) {
         this.cameraMovedSinceFrame = false;
-        return;
+        // Changes to the scene and pointer position can still retarget in this frame.
+        if (this.retargetRequest === "camera") return;
       }
-      if (!this.retargetRequested && !this.pendingMove) return;
+      if (!this.retargetRequest) return;
       if (hitTest.hasPendingUpdates()) waitingForIndex = true;
       else this.retargetAtPointer();
     });
     const onHitTestUpdate = () => {
-      if (waitingForIndex && !this.cameraMovedSinceFrame) {
+      const request = this.retargetRequest;
+      if (waitingForIndex && (!this.cameraMovedSinceFrame || request === "scene" || request === "pointer")) {
         waitingForIndex = false;
         this.retargetAtPointer();
       }
@@ -108,7 +118,6 @@ export class SceneHover {
         hitTest.off("update", onHitTestUpdate);
         this.capturedTargetComponent = undefined;
         this.leave();
-        this.retargetRequested = false;
         this.retargetHolds.clear();
         this.cameraMovedSinceFrame = false;
       },
@@ -152,24 +161,15 @@ export class SceneHover {
     if (wasTarget) this.requestRetarget();
   }
 
-  /**
-   * @internal What a still pointer may hit changed: a component hidden or unmounted, a hit box that
-   * was set before changed (`GraphComponent.setHitBox`, `removeHitBox`), a child's hit levels, an HTML hold, the
-   * level. The target is found again at the last pointer position at the end of the frame, or at the release of a
-   * capture.
-   */
-  public requestRetarget(): void {
-    this.retargetRequested = this.lastPointer !== undefined;
+  private requestRetarget(): void {
+    if (this.retargetRequest === "pointer") return;
+    this.retargetRequest = this.lastPointer ? "scene" : undefined;
   }
 
   /**
    * @internal Makes a requested retarget wait, until the returned release runs (once; later calls do nothing) or at
-   * most `RETARGET_HOLD_FRAMES` graph frames: the end of the last of them releases the hold and calls `onExpire`. An
-   * HTML layer holds it while the views of the detailed level mount (graph-react's `BlocksList`): until their holds
-   * (`Block.delegateRender`) exist, a still pointer would lose what they show and take it back once they mount. The
-   * request is kept meanwhile: the first frame's end after the last release finds the target again (a capture's
-   * release waits as well). A commit that comes after the bound (a suspended transition) can still move the target
-   * once more when its views mount: one late leave and enter.
+   * most `RETARGET_HOLD_FRAMES` graph frames. The scene uses this during an external render handover. The first
+   * ready frame after the last release finds the target again, including after a drag releases capture.
    */
   public holdRetarget(onExpire?: () => void): () => void {
     const hold: TRetargetHold = { framesLeft: RETARGET_HOLD_FRAMES, onExpire };
@@ -185,7 +185,11 @@ export class SceneHover {
       hold.framesLeft -= 1;
       if (hold.framesLeft > 0) continue;
       this.retargetHolds.delete(hold);
-      hold.onExpire?.();
+      try {
+        hold.onExpire?.();
+      } catch (error) {
+        reportListenerError(error);
+      }
     }
   }
 
@@ -205,15 +209,14 @@ export class SceneHover {
   }
 
   private retargetAtPointer(): void {
-    if (!this.retargetRequested && !this.pendingMove) return;
-    if (!this.lastPointer || this.capturedTargetComponent || this.retargetHolds.size > 0) return;
+    const request = this.retargetRequest;
+    const pointer = this.lastPointer;
+    if (!request || !pointer || this.capturedTargetComponent || this.retargetHolds.size > 0) return;
     if (this.settleAt !== undefined && performance.now() < this.settleAt) return;
     this.settleAt = undefined;
-    this.retargetRequested = false;
-    const event = this.pendingMove ? this.lastPointer : undefined;
-    this.pendingMove = false;
-    const point = this.graph.getPointInCameraSpace(this.lastPointer);
-    this.changeTargetTo(this.graph.getElementOverPoint(point) ?? this.graph.getGraphLayer().$.camera, event);
+    this.retargetRequest = undefined;
+    const { target } = this.resolveTarget(pointer);
+    this.changeTargetTo(target ?? this.graph.getGraphLayer().$.camera, request === "pointer" ? pointer : undefined);
   }
 
   private resetMotion(event?: PointerEvent): void {
@@ -251,10 +254,9 @@ export class SceneHover {
   /** The pointer left the graph's root: a captured gesture retains its target until release. */
   public leave(event?: PointerEvent): void {
     this.lastPointer = undefined;
-    this.pendingMove = false;
     this.settleAt = undefined;
     this.resetMotion();
-    this.retargetRequested = false;
+    this.retargetRequest = undefined;
     if (!this.capturedTargetComponent) this.changeTargetTo(undefined, event);
   }
 
@@ -262,7 +264,7 @@ export class SceneHover {
     if (!this.lastPointer || this.capturedTargetComponent) return;
     if (this.graph.rootStore.settings.getConfigFlag("retargetHoverOnCameraChange")) {
       this.cameraMovedSinceFrame = true;
-      this.requestRetarget();
+      this.retargetRequest ??= "camera";
     }
   }
 
@@ -280,10 +282,12 @@ export class SceneHover {
     }
     const fast = event.getCoalescedEvents?.().some((sample) => this.movingFast(sample)) || this.movingFast(event);
     if (!fast && previous?.clientX === event.clientX && previous.clientY === event.clientY) return;
-    this.pendingMove = true;
-    if (fast || this.settleAt !== undefined || this.graph.scene.$level.peek() === "minimalistic") {
+    this.retargetRequest = "pointer";
+    const minimalistic = this.graph.scene.$level.peek() === "minimalistic";
+    if (fast || this.settleAt !== undefined || minimalistic) {
+      const delay = minimalistic ? this.graph.rootStore.settings.getConfigFlag("minimalisticHoverDelayMs") : SETTLE_MS;
       this.resetMotion(event);
-      this.settleAt = performance.now() + SETTLE_MS;
+      this.settleAt = performance.now() + delay;
       this.changeTargetTo(undefined, event);
     }
   }
@@ -307,8 +311,7 @@ export class SceneHover {
   public press(event: PointerEvent, hit?: GraphComponent): void {
     this.lastPointer = event;
     this.resetMotion(event);
-    this.pendingMove = false;
-    this.retargetRequested = false;
+    this.retargetRequest = undefined;
     this.settleAt = undefined;
     this.changeTargetTo(this.capturedTargetComponent ?? hit ?? this.graph.getGraphLayer().$.camera, event);
   }

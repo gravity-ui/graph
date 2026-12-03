@@ -1,12 +1,23 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { GraphComponent } from "../../components/canvas/GraphComponent";
+import type { TGraphSettingsConfig } from "../../store/settings";
 import type { CameraPoint } from "../camera/CameraPoint";
-import type { TSceneLevel } from "../scene/types";
 
 import { getCaptureTarget } from "./pointerStream";
 import type { GraphDragOperation } from "./press";
 
 type Offer = { operation: GraphDragOperation; signals: readonly AbortSignal[] };
+
+type PressSnapshot = {
+  readonly start: CameraPoint;
+  readonly hit: GraphComponent | undefined;
+  readonly path: readonly EventedComponent[];
+  readonly dragThreshold: number;
+  readonly clickTolerance: number;
+  readonly touchPolicy: TGraphSettingsConfig["touchPolicy"];
+  /** A delayed click may select the block between this press and its first movement. */
+  readonly selectedAtPress?: readonly GraphComponent[];
+};
 
 /** A child also loses its identity when its model-owning ancestor is removed or rebound. */
 function bindPath(path: readonly EventedComponent[]) {
@@ -28,7 +39,7 @@ function bindPath(path: readonly EventedComponent[]) {
   };
 }
 
-/** One physical press, including the target and scene level at which the gesture began. */
+/** One physical press, including the original target and route. */
 export class PressSession {
   public phase: "pressed" | "held" | "navigation" | "dragging" | "released" | "cancelled" = "pressed";
   public readonly pressLifetime = new AbortController();
@@ -48,18 +59,11 @@ export class PressSession {
 
   constructor(
     public readonly down: PointerEvent,
-    public readonly start: CameraPoint,
-    public readonly hit: GraphComponent | undefined,
-    public readonly path: readonly EventedComponent[],
-    public readonly level: TSceneLevel,
-    private readonly threshold: number,
-    private readonly clickTolerance: number,
-    public readonly touchPolicy: "page" | "editor",
-    /** A delayed click may select the block between this press and its first movement. */
-    public readonly selectedAtPress?: readonly GraphComponent[]
+    public readonly snapshot: PressSnapshot
   ) {
     this.latest = down;
     this.captureTarget = getCaptureTarget(down);
+    const { path } = snapshot;
     const livePathStart = bindPath(path);
     this.livePathStart = livePathStart;
     this.hasLiveTarget = () => livePathStart(path) === 0;
@@ -99,11 +103,11 @@ export class PressSession {
 
   private crossesThreshold(sample: PointerEvent): boolean {
     const distance = this.distance(sample);
-    if (this.clickEligible && distance > this.clickTolerance) {
+    if (this.clickEligible && distance > this.snapshot.clickTolerance) {
       this.clickEligible = false;
       this.clearHold();
     }
-    return distance > 0 && distance >= this.threshold;
+    return distance > 0 && distance >= this.snapshot.dragThreshold;
   }
 
   public acceptsClick(up: PointerEvent): boolean {
@@ -111,7 +115,7 @@ export class PressSession {
       this.phase === "pressed" &&
       this.clickEligible &&
       this.down.button === 0 &&
-      this.distance(up) <= this.clickTolerance
+      this.distance(up) <= this.snapshot.clickTolerance
     );
   }
 

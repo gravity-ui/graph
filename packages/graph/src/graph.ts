@@ -1,7 +1,6 @@
 import { batch, signal } from "@preact/signals-core";
 
 import { PublicGraphApi, ZoomConfig } from "./api/PublicGraphApi";
-import type { TGraphHoverDetail } from "./components/canvas/EventedComponent/EventedComponent";
 import { GraphComponent } from "./components/canvas/GraphComponent";
 import { TBlock } from "./components/canvas/blocks/Block";
 import { BelowLayer } from "./components/canvas/layers/belowLayer/BelowLayer";
@@ -16,16 +15,15 @@ import {
   resolveGraphColors,
   resolveGraphConstants,
 } from "./graphConfig";
-import type { GraphEventMap, GraphEventName, GraphEventOptions, GraphEventsDefinitions } from "./graphEvents";
+import type {
+  EventObserver,
+  GraphEventMap,
+  GraphEventName,
+  GraphEventOptions,
+  GraphEventPhaseOptions,
+  GraphEventsDefinitions,
+} from "./graphEvents";
 import { scheduler } from "./lib/Scheduler";
-import type { EventObserver } from "./lib/graphEventDispatch";
-import {
-  clearGraphListeners,
-  createGraphEvent,
-  deliverGraphEvent,
-  listenGraphEvent,
-  removeGraphEvent,
-} from "./lib/graphEventDispatch";
 import { HitTest } from "./services/HitTest";
 import { KeyboardService } from "./services/KeyboardService";
 import { Layer, LayerPublicProps } from "./services/Layer";
@@ -35,6 +33,7 @@ import type { CameraPoint } from "./services/camera/CameraPoint";
 import { CameraService, getInitCameraState } from "./services/camera/CameraService";
 import type { TCameraState } from "./services/camera/CameraService";
 import { DragService } from "./services/drag";
+import { GraphEventDispatcher } from "./services/events/GraphEventDispatcher";
 import { PointerInput } from "./services/input/PointerInput";
 import { GraphScene } from "./services/scene/GraphScene";
 import { bindSceneRaises } from "./services/scene/sceneRaises";
@@ -80,13 +79,15 @@ export enum GraphState {
 export class Graph {
   public readonly scheduler = scheduler;
 
+  private readonly eventDispatcher = new GraphEventDispatcher(this);
+
   public readonly cameraService: CameraService = new CameraService(this);
 
   public readonly layers: Layers = new Layers();
 
   public readonly api = new PublicGraphApi(this);
 
-  public readonly input = new PointerInput(this);
+  public readonly input = new PointerInput(this, this.eventDispatcher);
 
   public readonly rootStore: RootStore = new RootStore(this);
 
@@ -402,29 +403,22 @@ export class Graph {
     listener: EventObserver<GraphEventMap[NoInfer<K>]>,
     options?: GraphEventOptions | boolean
   ): () => void {
-    return listenGraphEvent(this, type, listener, options);
+    return this.eventDispatcher.on(type, listener, options);
   }
 
   public off<K extends GraphEventName>(
     type: K,
     listener: EventObserver<GraphEventMap[NoInfer<K>]>,
-    options?: EventListenerOptions | boolean
+    options?: GraphEventPhaseOptions | boolean
   ): void {
-    removeGraphEvent(this, type, listener, options);
+    this.eventDispatcher.off(type, listener, options);
   }
 
   public emit<K extends keyof GraphEventsDefinitions>(
     type: K,
     fields: GraphEventsDefinitions[NoInfer<K>]
-  ): GraphEventMap[K];
-  public emit(type: keyof GraphEventsDefinitions, fields: GraphEventsDefinitions[keyof GraphEventsDefinitions]) {
-    const hover = type === "pointerenter" || type === "pointerleave" || type === "pointerout" || type === "pointerover";
-    const target = hover ? (fields as TGraphHoverDetail).target : this;
-    const event = createGraphEvent(type, target, fields, type !== "scene-state-change");
-    const level = this.scene?.$level.peek();
-    deliverGraphEvent(this, event, true, level);
-    if (!event.propagationStopped) deliverGraphEvent(this, event, false, level);
-    return event;
+  ): GraphEventMap[K] {
+    return this.eventDispatcher.emit(type, fields);
   }
 
   public executеDefaultEventAction<K extends keyof GraphEventsDefinitions>(
@@ -625,7 +619,7 @@ export class Graph {
       clearTextCache();
       clearColorCache();
       this.rootStore.reset();
-      clearGraphListeners(this);
+      this.eventDispatcher.clear();
     }
   }
 

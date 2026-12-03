@@ -247,7 +247,7 @@ function GraphInteractions({ graph }: { graph: Graph }) {
 | `capture` | Receive the event in the capture phase. |
 | `once` | Remove the listener after its first delivery. |
 | `signal` | Remove the listener when the signal aborts. |
-| `inScale` | Deliver at the listed scene zoom levels. |
+| `afterDispatch` | Receive the event after its main delivery route finishes. |
 
 Plugins can extend the event map. For example, with `ConnectionEditingLayer` attached, subscribe to `"connection-created"` by name. To schedule an update to a sidebar or another view, pass the values it needs to a separate [scheduler callback](#useschedulerdebounce).
 

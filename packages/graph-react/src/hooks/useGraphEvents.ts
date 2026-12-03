@@ -1,11 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 
 import type { Graph, GraphEventListener, GraphEventName, GraphEventOptions } from "@gravity-ui/graph";
-import isEqual from "lodash/isEqual";
 
 import { GraphCallbacksMap, TGraphEventCallbacks } from "../events";
 
-/** Runs during core dispatch so propagation, default actions and drag claims are still live. */
+/** Subscribes to the same event and phase as graph.on. */
 export function useGraphEvent<K extends GraphEventName>(
   graph: Graph | null,
   name: K,
@@ -13,17 +12,14 @@ export function useGraphEvent<K extends GraphEventName>(
   options?: GraphEventOptions
 ): void {
   const latest = useRef(callback);
-  const levels = useRef(options?.inScale);
-  const { capture = false, once = false, signal } = options ?? {};
-  const inScale = isEqual(levels.current, options?.inScale) ? levels.current : options?.inScale;
+  const { capture = false, afterDispatch = false, once = false, signal } = options ?? {};
 
   useLayoutEffect(() => {
     latest.current = callback;
-    levels.current = inScale;
-  }, [callback, inScale]);
+  }, [callback]);
   useLayoutEffect(
-    () => graph?.on(name, (event) => latest.current(event), { capture, once, signal, inScale }),
-    [graph, name, capture, once, signal, inScale]
+    () => graph?.on(name, (event) => latest.current(event), { capture, afterDispatch, once, signal }),
+    [graph, name, capture, afterDispatch, once, signal]
   );
 }
 

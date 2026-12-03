@@ -73,7 +73,8 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `doubleClickDistance` | number | `12` | Maximum distance between two activation points in CSS pixels |
 | `touchPolicy` | `"editor"` \| `"page"` | `"editor"` | Enables one-finger dragging and two-finger camera navigation. Choose `"page"` before contact for native scrolling and zoom in an embedded graph. |
 | `longPressDuration` | number | `500` | Hold duration in milliseconds for touch and pen |
-| `retargetHoverOnCameraChange` | boolean | `false` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
+| `retargetHoverOnCameraChange` | boolean | `true` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
+| `minimalisticHoverDelayMs` | number | `60` | Time in milliseconds after pointer motion before the next hover hit test on the `minimalistic` scene level. |
 | `camera` | object | See below | Built-in navigation, zoom limits, wheel behavior and drag edge scrolling. |
 | `canDrag` | `ECanDrag` or an object with pointer overrides | `{ default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED }` | Controls built-in component dragging. An object requires `default` and accepts optional `mouse`, `pen` and `touch` rules. |
 | `scaleFontSize` | number | `1` | Scale factor for font sizes throughout the graph |

@@ -790,7 +790,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       });
     }
     this.performRender();
-    this.requestRetarget();
     let released = false;
     return (): void => {
       if (released) return;
@@ -806,7 +805,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         this.unwatchLevel = undefined;
       }
       this.performRender();
-      this.requestRetarget();
     };
   }
 
@@ -1093,9 +1091,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   public setHiddenBlock(hidden: boolean): void {
     const wasBlockHidden = this.blockHidden;
     this.blockHidden = hidden;
-    // What a still pointer hits changes. A block hidden from its mount never set a hit box, so
-    // showing it sets its first one, which asks nothing by itself.
-    this.requestRetarget();
     if (hidden) {
       this.removeHitBox();
       this.shouldRender = false;
