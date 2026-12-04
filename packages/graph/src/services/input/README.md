@@ -9,11 +9,31 @@ The [event model guide](../../../docs/system/event-model.md) describes the behav
 - The physical press and its drag operation have separate abort controllers. A background pan can yield to pinch by aborting `dragLifetime` while keeping the first finger's `pressLifetime` active. [`PinchSession`](./PinchSession.ts) uses both latest contact samples and rebases its camera transform if the application moves the camera between updates.
 - Each graph passes its private [event dispatcher](../events/GraphEventDispatcher.ts) to `PointerInput`. The dispatcher delivers a [`GraphEvent`](../events/GraphEvent.ts) along the saved route. Components own their subscriptions, and the event holds its delivery state through nested dispatch and `afterDispatch`. The session checks that the original model bindings still match. Drag claims are collected on the main route and resolved before the [drag executor](./dragSession.ts) starts.
 
+### Press session states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: accepted pointerdown
+    state Active {
+        [*] --> pressed
+        pressed --> held: touch or pen hold expires
+        pressed --> dragging: crosses drag threshold
+        pressed --> navigation: two touches pair
+        dragging --> navigation: a camera pan or unowned drag yields to pinch
+    }
+    Active --> released: initiating contact released
+    Active --> cancelled: press interrupted
+    released --> [*]
+    cancelled --> [*]
+```
+
+A release from `pressed` can activate a click if the pointer still qualifies. Entering `dragging` starts drag recognition. A tool claim or a default action can then start a separate drag operation. On a normal block drop, `release` precedes `block-drag-end`. When a pinch ends, the remaining contact can continue navigating.
+
 ## Single and double clicks
 
-`PointerInput.activate` runs after an eligible release. `lastClick` stores the previous release's timestamp, client position, pointer type, target, liveness check and policy. Pairing compares these release samples, including for taps that use different pointer IDs.
+`PointerInput` passes eligible releases to [`ClickSequencer`](./ClickSequencer.ts), which compares the release time, position, pointer type, live target and click policy. Two taps can use different pointer IDs.
 
-In exclusive mode, `pendingClick` stores the timer and the callback that closes over the original release, route and point. `takePendingClick` clears the timer and takes the callback. A matching second release discards that callback and sends `dblclick` directly. An incompatible eligible release delivers the previous single before the new window can deliver its own result.
+In exclusive mode, each pending single keeps its original release, route and point through the callback from `PointerInput`. A matching second release cancels that single and delivers `dblclick`. A release that starts a different pair confirms the preceding single while the new single is pending. A listener that stops the graph can then cancel the new single as part of teardown.
 
 ## Hover scheduling
 

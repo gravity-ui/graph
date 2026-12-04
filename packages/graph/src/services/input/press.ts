@@ -67,13 +67,14 @@ export type GestureEvents = {
 export type GestureName = keyof GestureEvents;
 
 type DragStart = {
+  type: "dragstart";
   start: CameraPoint;
   pressEvent: PointerEvent;
   claim(operation: GraphDragOperation, subscriberSignals: readonly AbortSignal[]): () => void;
 };
 
 export type RecognizedInput =
-  | Exclude<GestureName, "pinch" | "dragstart" | "press">
+  | { type: "release" | "click" | "dblclick" | "longpress" }
   | Pick<GraphPressEvent, "type" | "signal">
   | DragStart
   | Pick<GraphPinchEvent, "type" | "phase" | "distance" | "pointers">;
@@ -84,11 +85,13 @@ export function createGestureEvent(
   point: CameraPoint,
   kind: RecognizedInput
 ): GestureEvents[GestureName] {
-  if (typeof kind === "string") return GraphEvent.create(kind, target, { event, point, pointers: [event] });
-  if ("signal" in kind) return GraphEvent.create("press", target, { event, point, pointers: [event], ...kind });
-  if ("phase" in kind) return GraphEvent.create("pinch", target, { event, point, ...kind });
+  if (kind.type === "press") {
+    return GraphEvent.create(kind.type, target, { event, point, pointers: [event], signal: kind.signal });
+  }
+  if (kind.type === "pinch") return GraphEvent.create(kind.type, target, { event, point, ...kind });
+  if (kind.type !== "dragstart") return GraphEvent.create(kind.type, target, { event, point, pointers: [event] });
 
-  const drag = GraphEvent.create("dragstart", target, {
+  const drag = GraphEvent.create(kind.type, target, {
     event,
     point,
     pointers: [event],

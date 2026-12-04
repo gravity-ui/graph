@@ -11,6 +11,7 @@ import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { GraphEventDispatcher } from "../events/GraphEventDispatcher";
 
+import { ClickSequencer } from "./ClickSequencer";
 import { PinchSession } from "./PinchSession";
 import { PressSession } from "./PressSession";
 import { SceneHover, hasHover } from "./SceneHover";
@@ -60,19 +61,10 @@ export class PointerInput {
   private controller?: AbortController;
   private readonly activePresses = new Map<number, PressSession>();
   private readonly ignoredContacts = new Set<number>();
+  private readonly clicks = new ClickSequencer();
   private cancelSurfacePress?: () => void;
   private pinch?: PinchSession;
   private unhandledDown = false;
-  private lastClick?: {
-    target?: EventedComponent;
-    hasLiveTarget: () => boolean;
-    type: string;
-    x: number;
-    y: number;
-    time: number;
-    policy: TGraphSettingsConfig["clickPolicy"];
-  };
-  private pendingClick?: { target?: EventedComponent; timer: ReturnType<typeof setTimeout>; deliver: () => void };
 
   public readonly hover: SceneHover;
   public readonly $hoveredComponent: SceneHover["$hoveredComponent"];
@@ -104,8 +96,7 @@ export class PointerInput {
   }
 
   public forgetComponent(component: EventedComponent): void {
-    if (this.lastClick?.target === component) this.lastClick = undefined;
-    if (this.pendingClick?.target === component) this.takePendingClick();
+    this.clicks.forgetComponent(component);
     for (const session of this.activePresses.values()) {
       if (this.pinch ? this.pinch.includes(component) : session.snapshot.hit === component)
         this.cancel(session, session.latest, component);
@@ -210,7 +201,7 @@ export class PointerInput {
             press.clearHold();
             press.clickEligible = false;
           }
-          if (this.activePresses.size || this.unhandledDown) this.lastClick = undefined;
+          if (this.activePresses.size || this.unhandledDown) this.clicks.breakPairing();
           this.unhandledDown = true;
         }
         if (sample === "up" || sample === "cancel" || sample === "down") this.ignoredContacts.delete(event.pointerId);
@@ -288,8 +279,8 @@ export class PointerInput {
       return;
     session.waitForHold(this.graph.rootStore.settings.getConfigFlag("longPressDuration"), () => {
       if (!this.live(session)) return;
-      this.lastClick = undefined;
-      this.eventDispatcher.dispatchGesture(path, down, start, "longpress");
+      this.clicks.breakPairing();
+      this.eventDispatcher.dispatchGesture(path, down, start, { type: "longpress" });
     });
   }
 
@@ -349,11 +340,12 @@ export class PointerInput {
     session.latest = event;
     const crossing = session.advance(event);
     if (!crossing || !this.live(session)) return;
-    this.lastClick = undefined;
+    this.clicks.breakPairing();
     const { start, hit, path, touchPolicy, selectedAtPress } = session.snapshot;
     if (!session.allowDefaults || (event.pointerType === "touch" && touchPolicy === "page")) return;
     const point = this.graph.getPointInCameraSpace(crossing);
     const result = this.eventDispatcher.dispatchGesture(path, crossing, point, {
+      type: "dragstart",
       start,
       pressEvent: down,
       claim: session.claim,
@@ -361,6 +353,7 @@ export class PointerInput {
     if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
     const { owner } = session;
     const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
+    // Tools can claim Alt+Shift with the primary button. That chord has no default drag.
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,
@@ -406,13 +399,13 @@ export class PointerInput {
     this.activePresses.delete(event.pointerId);
     const { path, hit } = session.snapshot;
     const release = session.hasLiveTarget()
-      ? this.eventDispatcher.dispatchGesture(path, event, point, "release")
+      ? this.eventDispatcher.dispatchGesture(path, event, point, { type: "release" })
       : undefined;
     session.pressLifetime.abort();
     if (!release || !session.hasLiveTarget()) {
       // A release listener may remove the source before the drag executor receives this sample.
       session.dragLifetime.abort();
-      this.lastClick = undefined;
+      this.clicks.breakPairing();
       return;
     }
     if (
@@ -421,7 +414,7 @@ export class PointerInput {
       !eligible ||
       this.hover.resolveTarget(point).target !== hit
     ) {
-      this.lastClick = undefined;
+      this.clicks.breakPairing();
       return;
     }
     this.activate(session, event, point);
@@ -429,68 +422,46 @@ export class PointerInput {
 
   private activate(session: PressSession, event: PointerEvent, point: CameraPoint): void {
     const { path, hit } = session.snapshot;
-    const previous = this.lastClick;
-    const time = event.timeStamp;
-    const { clickPolicy, doubleClickInterval, doubleClickDistance } = this.graph.rootStore.settings.$settings.peek();
-    const twice =
-      previous &&
-      previous.policy === clickPolicy &&
-      previous.target === hit &&
-      previous.hasLiveTarget() &&
-      previous.type === event.pointerType &&
-      time - previous.time <= doubleClickInterval &&
-      Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= doubleClickDistance;
-    this.lastClick = twice
-      ? undefined
-      : {
-          target: hit,
-          hasLiveTarget: session.hasLiveTarget,
-          type: event.pointerType,
-          x: event.clientX,
-          y: event.clientY,
-          time,
-          policy: clickPolicy,
-        };
     const lifetime = this.controller;
     const isLive = () => this.controller === lifetime && session.hasLiveTarget();
-    const single = () => {
-      if (isLive()) this.deliverClick(session, event, point, isLive);
-    };
-    const previousSingle = this.takePendingClick();
-    if (!twice && clickPolicy === "exclusive") {
-      const timer = setTimeout(() => {
-        this.lastClick = undefined;
-        this.pendingClick = undefined;
-        single();
-      }, doubleClickInterval);
-      this.pendingClick = { target: hit, timer, deliver: single };
-    }
-    // An incompatible release confirms the earlier single before the new target takes its turn.
-    if (!twice) previousSingle?.();
-    if (clickPolicy === "immediate") single();
-    if (twice && isLive()) this.eventDispatcher.dispatchGesture(path, event, point, "dblclick");
-  }
-
-  private takePendingClick(): (() => void) | undefined {
-    const pending = this.pendingClick;
-    if (pending) {
-      this.pendingClick = undefined;
-      clearTimeout(pending.timer);
-    }
-    return pending?.deliver;
+    this.clicks.activate(
+      {
+        target: hit,
+        hasLiveTarget: session.hasLiveTarget,
+        pointerType: event.pointerType,
+        x: event.clientX,
+        y: event.clientY,
+        time: event.timeStamp,
+      },
+      this.graph.rootStore.settings.$settings.peek(),
+      {
+        single: () => {
+          if (isLive()) this.deliverClick(session, event, point, isLive);
+        },
+        double: () => {
+          if (isLive()) this.eventDispatcher.dispatchGesture(path, event, point, { type: "dblclick" });
+        },
+      }
+    );
   }
 
   private deliverClick(session: PressSession, event: PointerEvent, point: CameraPoint, isLive: () => boolean): void {
     const { path, hit } = session.snapshot;
-    this.eventDispatcher.dispatchGesture(path, event, point, "click", {
-      clickDefault: (click) => {
-        if (!isLive()) return;
-        for (const node of path) {
-          if (node.isInteractive() && node.applyClickDefault(click)) return;
-        }
-        if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
-      },
-    });
+    this.eventDispatcher.dispatchGesture(
+      path,
+      event,
+      point,
+      { type: "click" },
+      {
+        clickDefault: (click) => {
+          if (!isLive()) return;
+          for (const node of path) {
+            if (node.isInteractive() && node.applyClickDefault(click)) return;
+          }
+          if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
+        },
+      }
+    );
   }
 
   private dispatchHover(
@@ -541,14 +512,14 @@ export class PointerInput {
     session.phase = "cancelled";
     session.dragLifetime.abort();
     session.pressLifetime.abort();
-    this.lastClick = undefined;
+    this.clicks.breakPairing();
   }
 
   private cancelAll(): void {
     this.cancelSurfacePress?.();
-    this.takePendingClick();
+    this.clicks.cancelPending();
     for (const session of this.activePresses.values()) this.cancel(session);
-    this.lastClick = undefined;
+    this.clicks.breakPairing();
     this.ignoredContacts.clear();
     this.unhandledDown = false;
   }

@@ -109,6 +109,8 @@ block.on("dragstart", (gesture) => {
 
 At `dragstart`, a single claimant receives the press position, the move that reached `dragThreshold`, subsequent moves and either `end` or `cancel`. Competing claims suppress the drag. With no claim, the graph can drag the nearest draggable component or pan the camera. During a captured drag the start target remains hovered. When it ends, hover follows the pointer again.
 
+A drag started with the primary button and both Alt and Shift skips the default component drag and camera pan. The graph still delivers `dragstart`, and a tool can claim the drag.
+
 A component can show pressed feedback until the physical press ends. Its `signal` aborts on release, pointer cancellation, Escape, or teardown, including when an in-flight drag is cancelled by detaching the graph.
 
 ```ts

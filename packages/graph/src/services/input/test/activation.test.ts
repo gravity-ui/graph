@@ -205,6 +205,37 @@ describe("pointer activation", () => {
       expect(targets[1]).toBe(b);
     });
 
+    it("discards the second pending click when the first click's listener stops the graph", () => {
+      const a = graph.blocks.getBlockState("a")?.getViewComponent();
+      const clicked = jest.fn();
+      graph.on(
+        "click",
+        ({ target }) => {
+          clicked(target);
+          graph.stop();
+        },
+        { once: true }
+      );
+
+      click(50);
+      expect(clicked).not.toHaveBeenCalled();
+      click(150);
+      expect(clicked).toHaveBeenCalledTimes(1);
+      expect(clicked).toHaveBeenCalledWith(a);
+
+      graph.start();
+      const clicksAfterRestart = jest.fn();
+      graph.on("click", ({ target }) => clicksAfterRestart(target));
+      jest.advanceTimersByTime(700);
+      expect(clicksAfterRestart).not.toHaveBeenCalled();
+
+      const b = graph.blocks.getBlockState("b")?.getViewComponent();
+      click(150);
+      jest.advanceTimersByTime(700);
+      expect(clicksAfterRestart).toHaveBeenCalledTimes(1);
+      expect(clicksAfterRestart).toHaveBeenCalledWith(b);
+    });
+
     it("retains a completed single when a subsequent pair of contacts becomes a pinch", () => {
       graph.updateSettings({ touchPolicy: "editor" });
       const finger = { pointerType: "touch", pointerId: 3 };
@@ -533,6 +564,39 @@ describe("pointer activation", () => {
     send("pointerup", 65);
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(end).not.toHaveBeenCalled();
+  });
+
+  it("delivers release before block-drag-end for a default block drag", () => {
+    graph.updateSettings({ canDrag: ECanDrag.ALL });
+    const record = ({ type }: { type: string }): void => {
+      events.push(type);
+    };
+    for (const name of ["press", "dragstart", "release", "block-drag-end"] as const) {
+      graph.on(name, record);
+    }
+
+    send("pointerdown", 50);
+    send("pointermove", 65);
+    send("pointerup", 65);
+
+    expect(events).toEqual(["press", "dragstart", "release", "block-drag-end"]);
+  });
+
+  it("cancels a default block drag when a release handler removes the block", () => {
+    graph.updateSettings({ canDrag: ECanDrag.ALL });
+    const ended = jest.fn();
+    graph.on("block-drag-end", ended);
+    graph.on("release", () => graph.blocks.deleteBlocks(["a"]));
+
+    send("pointerdown", 50);
+    send("pointermove", 65);
+    expect(graph.dragService.$state.peek().isDragging).toBe(true);
+    send("pointerup", 65);
+
+    expect(graph.blocks.getBlockState("a")).toBeUndefined();
+    expect(graph.dragService.$state.peek()).toMatchObject({ isDragging: false, cancelled: true });
+    expect(ended).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
   });
 
   it("reports a late claim and leaves the accepted owner in control", () => {

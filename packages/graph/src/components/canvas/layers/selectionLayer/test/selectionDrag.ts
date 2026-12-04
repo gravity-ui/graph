@@ -7,6 +7,7 @@ export function selectionDrag(graph: Graph): GraphDragOperation {
   const pressEvent = new PointerEvent("pointerdown", { metaKey: true });
   let selected: GraphDragOperation | undefined;
   graph["eventDispatcher"].dispatchGesture([], new PointerEvent("pointermove"), point, {
+    type: "dragstart",
     pressEvent,
     start: point,
     claim: (operation) => {
