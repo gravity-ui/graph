@@ -46,6 +46,31 @@ test.describe("MiniMap – mouse interactions", () => {
     expect(await minimapPO.exists()).toBe(true);
   });
 
+  test("disabling navigation releases minimap capture and prevents new minimap drags", async ({ page }) => {
+    const { x, y } = await minimapPO.getCanvasBounds();
+    const map = page.locator("canvas.graph-minimap");
+    const capture = await map.evaluateHandle((canvas) => {
+      const state = { id: -1, acquired: 0 };
+      canvas.addEventListener("gotpointercapture", (event) => {
+        state.id = (event as PointerEvent).pointerId;
+        state.acquired++;
+      });
+      return state;
+    });
+    await page.mouse.move(x + 30, y + 35);
+    await page.mouse.down();
+    await page.mouse.move(x + 65, y + 65, { steps: 3 });
+    const panned = await graphPO.camera().getState();
+    expect((await capture.jsonValue()).acquired).toBe(1);
+    await graphPO.evaluate((g) => g.updateSettings({ camera: { navigation: false } }));
+    expect(await map.evaluate((el, state) => el.hasPointerCapture(state.id), capture)).toBe(false);
+    await page.mouse.move(x + 90, y + 95);
+    await page.mouse.up();
+    await minimapPO.dragFrom(0.1, 0.1, 0.9, 0.9);
+    expect(await graphPO.camera().getState()).toEqual(panned);
+    expect((await capture.jsonValue()).acquired).toBe(1);
+  });
+
   test("clicking on minimap should move camera to corresponding world area", async () => {
     const camera = graphPO.camera();
     const stateBefore = await camera.getState();

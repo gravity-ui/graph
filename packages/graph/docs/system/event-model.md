@@ -1,265 +1,192 @@
-## Event Model in @gravity-ui/graph
+# Event model
 
-This is a strictly technical document that details the event model implementation, based on `GraphLayer` and
-`EventedComponent`. It explains the listener phases, click emulation, and subtle behaviors that affect reliability
-and performance. The document also covers how layers with CSS `pointer-events` other than `none` impact event
-delivery.
+## Event sources and subscriptions
 
-See also: `docs/system/events.md` for a high-level overview.
+Graph uses the same event system for scene input, component events and service events. Subscribe by name with `graph.on` or `component.on`. A layer can use `onGraphEvent`.
 
-### Terms and Actors
+Each graph owns its graph subscriptions. Component subscriptions belong to the component. When a graph is unmounted, its subscriptions are removed and subscriptions on other graphs remain active.
 
-- **Graph** — central event emitter at the graph level, with `emit` and event types defined in `src/graphEvents.ts`.
-- **GraphLayer** — the layer that:
-  - Subscribes to DOM events on the graph `root` element.
-  - Performs hit‑testing in camera space to determine the target component.
-  - Emits graph‑level events (`graph.emit`) and delegates DOM events into the canvas component tree.
-- **EventedComponent** — base component class that supports subscriptions and dispatch with custom bubbling over the component tree.
+- **Pointer input** produces events such as `press`, `click` and `pointerenter` from interaction with the scene.
+- **Components and the graph model** publish events such as `block-change` and `blocks-selection-change` on the graph. A component also has lifecycle events such as `graph-component-change` and `graph-component-unmounted` on its component path.
+- **Services** publish events through the same graph subscriptions. For example, the camera publishes `camera-change` before applying a proposed change, and the scene publishes `scene-state-change` as a lifecycle notification.
 
-### Event Flow (high level)
+The event name determines its payload. The [event reference](./events.md) lists the available events and subscription options.
 
-1. A DOM event arrives at `root`.
-2. `GraphLayer` intercepts it (in the bubbling phase), recomputes the current target from camera‑space coordinates,
-   and updates gesture state (e.g., whether a button is pressed).
-3. `GraphLayer` may first emit a graph event via `graph.emit(eventName, { target, sourceEvent, pointerPressed })`.
-   - If any graph handler calls `event.preventDefault()`, delegation into components is aborted (see `dispatchNativeEvent`).
-   - For `mousedown`, the camera pan and `DragService` are default actions: `graph.emit` runs them after all graph handlers, and only when none prevented the event. Preventing it stops both, whenever the handler subscribed. Handlers therefore never see the event already prevented by the camera.
-4. If not prevented, `GraphLayer` delegates the original or a synthetic event into the canvas component tree via `target.dispatchEvent(event)`.
-5. `EventedComponent` processes the event, including custom bubbling to parents until `stopPropagation` is invoked.
+### Basic mouse and pointer events
 
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant R as root (DOM)
-  participant L as GraphLayer
-  participant G as Graph
-  participant T as Target Component
-  participant P as Parent Components
+| What the user does                                                                   | Graph event                                                                                                  |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Presses the primary or middle mouse button, touches the scene, or presses with a pen | `press`                                                                                                      |
+| Releases an accepted press                                                           | `release`                                                                                                    |
+| Completes a click or tap, or a qualifying pair                                       | `click`, `dblclick`                                                                                          |
+| Moves the mouse or pen across a component boundary                                   | `pointerleave` and `pointerout` for the old target, then `pointerenter` and `pointerover` for the new target |
+| Moves far enough to start a drag                                                     | `dragstart`. The chosen drag operation receives subsequent movement.                                         |
+| Holds a finger or pen, or moves two fingers together or apart                        | `longpress` or `pinch`, respectively                                                                         |
 
-  U->>R: mousedown
-  R->>L: mousedown (bubble)
-  L->>G: emit("mousedown", detail)
-  alt prevented
-    L-->>R: preventDefault / stop delegation
-  else not prevented
-    L->>T: mousedown
-    T-->>P: bubble (if not stopped)
-  end
+Wheel and trackpad scroll input go through the [camera's wheel intent](./wheel-intent.md). Camera moves can in turn produce `camera-change`.
 
-  U->>R: mouseup
-  R->>L: mouseup (bubble)
-  L->>T: mouseup (no graph event)
+<a id="the-model-events-walk-up-the-component-tree"></a>
 
-  U->>R: click
-  R->>L: click (bubble)
-  L->>G: emit("click", detail)
-  alt prevented
-    L-->>R: stop delegation
-  else not prevented
-    L->>T: synthetic click to pointerStartTarget
-    T-->>P: bubble (if not stopped)
-  end
-```
+### Delivery order
 
-### Role of GraphLayer: what the layer actually does
+`target` is the event's original recipient. `currentTarget` identifies the graph or component whose handler is running and returns to `null` after delivery. Handlers run synchronously once delivery begins. Within one phase on the same recipient, listeners run in subscription order. A notification such as `scene-state-change` can be scheduled for later delivery.
 
-Key points from `GraphLayer`:
+| Event                                                                  | Order of delivery                                                                              |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Scene gesture such as `press`, `click`, `dragstart` or `pinch`         | Graph capture → target component → its interactive ancestors → ordinary graph listeners        |
+| Hover such as `pointerenter` or `pointerleave`                         | Graph capture → ordinary graph listeners → target component → its `EventedComponent` ancestors |
+| Event published on the graph such as `camera-change` or `block-change` | Graph capture → ordinary graph listeners                                                       |
+| Component lifecycle event such as `graph-component-unmounted`          | Target component → its `EventedComponent` ancestors                                            |
 
-- Registers listeners on `root`:
-  - In the bubbling phase: `mousedown`, `touchstart`, `mouseup`, `touchend`, `click`, `dblclick`, `contextmenu`, and
-    `mousemove`.
-  - No capture-phase listener: the capture list (`rootCapturingEventTypes` in `GraphLayer.ts`) is commented out.
-  - `mouseleave` of the root: the pointer left the graph, and the target becomes none.
-- Tracks `targetComponent` and `prevTargetComponent`.
-- On `mousemove`, when target changes, synthesizes hover semantics (see
-  [The model](#the-model-events-walk-up-the-component-tree)):
-  - For the previous target: `mouseleave` and `mouseout`.
-  - For the new target: `mouseenter` and `mouseover`.
-  - Each walks the parent chain of its target, and each carries `detail.relatedTarget`, the other side of the change.
-- Tracks `pointerPressed` and supports explicit capture via `captureEvents/releaseCapture`.
-- Emulates click and double click (`tryEmulateClick`) to deliver them to the start target.
+Use `graph.on(name, handler, { capture: true })` to observe an event in graph capture. A gesture on the empty scene targets the graph directly. A gesture with a component target can also reach the component's parents. For example, a block's click listener can receive a click on its anchor and can check `event.target` if it only handles clicks on the block itself.
 
-```
-[mousemove]
-  target changed?
-    yes ->
-      prevTarget <- mouseleave (walks the parent chain; only if there is a prevTarget)
-      prevTarget <- mouseout   (walks the parent chain; only if there is a prevTarget)
-      newTarget  <- mouseenter (walks the parent chain; only if there is a newTarget)
-      newTarget  <- mouseover  (walks the parent chain; only if there is a newTarget)
-```
+### Controlling delivery and default actions
 
-#### Listener phases
+| What you want to stop                         | Method                                                                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delivery to later recipients or phases        | Call `stopPropagation()` in the current handler. The other listeners for the current recipient and phase still run.                                                                             |
+| The action associated with a cancelable event | Call `preventDefault()` in the current handler. For example, it can skip click selection, veto a proposed camera change or, when called by a graph hover listener, skip delivery to components. |
 
-GraphLayer listens on `root` in the bubbling phase only. An event reaches it after the handlers of the elements inside
-`root` (HTML blocks, overlays) have run. A handler there that stops an event's propagation hides it from the graph: a
-stopped `mousedown` or `mouseup` is a gesture start or end the graph never sees, and a stopped `click` is a click no
-canvas component gets.
+`stopPropagation()` leaves the default action eligible. Lifecycle notifications such as `scene-state-change` and `graph-component-unmounted` have `cancelable: false`. Their handlers can still stop further delivery. Both methods work during synchronous delivery.
 
-### EventedComponent model: internal dispatch
+### Observing completed delivery
 
-`EventedComponent` implements a lightweight event model with custom bubbling up the component tree:
+Use `graph.on(name, handler, { afterDispatch: true })` to observe the outcome of event delivery. For example, a menu layer can check `event.defaultPrevented` after the hovered component has had a chance to prevent the event.
 
-- Each component keeps a map of listeners by event type.
-- `dispatchEvent(event)` walks from the component up its parent chain, whatever `event.bubbles` says. At each
-  component:
-  - its `onDispatchedEvent(event)` hook runs, whatever its interactivity (the library `Block` and `Anchor` follow hover
-    there);
-  - then its listeners for `event.type` run, unless it is not interactive (`interactive: false`).
-- The walk ends when a listener calls `stopPropagation()`.
+The handler receives the same event object, with its final `defaultPrevented` and `propagationStopped` flags, even when the main route was stopped early. During this callback, `currentTarget` is the graph. The decision window has closed, so calls to `preventDefault()`, `stopPropagation()` or `dragstart.claim()` have no effect on the event.
 
-Bottom line: local handlers do not consume events automatically; call `stopPropagation` explicitly to stop further propagation.
+Completed delivery means the event's handlers have finished. The graph can apply a default action afterward. Use the relevant state signal to react to an applied change, for example `graph.$camera` for the committed camera position.
 
-A class that overrides `dispatchEvent` to fire its own listeners without the walk skips its own `onDispatchedEvent`
-too. Call `this.onDispatchedEvent(event)` first in such an override, or the library `Block`'s hover stops following
-the pointer over its body.
+## Pointer gestures
 
-#### Child components
+### One-pointer gestures
 
-A scene component returned from another one's `updateChildren()` is a hit-test target of its own, ordered with its
-parent in the scene: children above their parent, in the pre-order of their nesting. Its events bubble to its parent
-through the parent walk. See [Block component](../components/block-component.md#child-components).
+When you press the scene with one finger, a pen tip or the primary mouse button, the graph sends `press` as soon as the pointer goes down. On normal release, it sends `release` to the original target if that target is still live. These examples use the [default settings](./graph-settings.md#graph-settings-configuration).
 
-#### The model: events walk up the component tree
+| What you do                                                                                 | Events you receive                                                                                     |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Tap or click and release on the same target, staying within 3 CSS pixels of the press point | `press → release → click` with the default click policy                                                |
+| Move at least 5 CSS pixels before lifting in editor mode                                    | `press → dragstart → release`. The component, camera or a tool can handle the drag.                    |
+| Hold a finger or pen for 500 ms within 3 CSS pixels of the press point, then lift           | `press → longpress → release`. The graph sends `longpress` once, while the pointer is still down.      |
+| Move 4 CSS pixels before the hold fires, then lift                                          | `press → release`. The movement has exceeded the tap tolerance, and the drag threshold is still ahead. |
 
-- A component the pointer is on handles its event and lets it go on, or stops it.
-- An event it does not stop walks to its parent, its parent's parent and on. Each ancestor can check the target
-  (`getEventTarget(event)`, below) and decide.
-- On a target change GraphLayer fires `mouseleave` and `mouseout` at the old target, then `mouseenter` and
-  `mouseover` at the new one, each walking the parent chain.
-- Only the sides that exist get them: entering the graph sends no leave, and leaving it sends no enter.
-- Their `detail.target` is the side they are fired at. Their `detail.relatedTarget` names the other side of the
-  change, none for the camera or outside the graph. A parent tells from it whether the pointer stayed in its subtree.
-- The graph's own `mouseenter` and `mouseleave` (`graph.on`, `useGraphEvent`) go out at the same moments, before the
-  components get theirs, with the same targets and `relatedTarget` (`GraphMouseEvent.detail.relatedTarget`). The
-  CursorLayer follows them.
-- One target change is one signal batch, so a block whose pointer moves onto its anchor is never drawn un-hovered.
+A touch or pen can become a `longpress` while it stays within `clickTolerance` for `longPressDuration` on a live target. A second contact or an interruption ends the wait. `longpress` carries the original `pointerdown`. Holding a mouse button keeps ordinary click and drag available.
 
-**Retargeting under a still pointer.** When what a still pointer hits changes, GraphLayer finds the target again and
-fires the same leave and enter. It does so at the end of the graph frame, or once the hit test has indexed that
-frame's hit boxes when they still wait in its queue, or at the release of a drag, after:
+With the default touch settings and camera navigation enabled, swiping an unselected block pans the camera. Once a tap selects the block, the next touch can drag it. See [touch drag settings](./graph-settings.md#dragging-selected-blocks-on-touch) for overrides.
 
-- a component hidden, shown or unmounted. An unmounted target gets no event: the nearest graph component above it
-  becomes the old side of the next change, unless the pointer is on that one, so it gets the `mouseleave` once the
-  pointer is no longer on it;
-- a hit box that was set before moving, resizing, going or coming back (a block or an anchor moved through the API, a
-  child's look). A component's first hit box asks nothing: a component that mounts under the pointer is found at the
-  next pointer move;
-- a child's hit levels changing;
-- an HTML hold taken or released (`delegateRender`);
-- a scene level change. This retargets even with `emulateMouseEventsOnCameraChange` off: a wheel zoom from the
-  minimalistic level into the schematic one over an anchor makes the anchor the target without a pointer move.
+### Activation
 
-A hit box whose size follows the camera asks for no retarget: a connection stroke whose width is in screen pixels
-calls `invalidateLine({ followsCamera: true })` (or `ConnectionLine.invalidate({ followsCamera: true })`) on zoom.
-Camera moves keep the `emulateMouseEventsOnCameraChange` rule. A pointer that leaves the graph changes the target to
-none, and a camera move then finds no target. While graph-react's blocks list mounts the views of the detailed level,
-a retarget waits for them, at most three graph frames.
+The graph checks for a pair when the second pointer is released. Both taps or clicks must qualify on their own and use the same pointer type and live target. With the defaults, the two releases can be up to 350 ms and 12 CSS pixels apart (`doubleClickInterval` and `doubleClickDistance`). Two taps can have different pointer IDs.
 
-#### The hit target: `getEventTarget`
+| `settings.clickPolicy`  | One tap or click                                        | A qualifying pair                                              |
+| ----------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| `"immediate"` (default) | `press → release → click`                               | `press → release → click → press → release → click → dblclick` |
+| `"exclusive"`           | `press → release`, then `click` when the window expires | `press → release → press → release → dblclick`                 |
 
-`getEventTarget(event)` returns the graph component a pointer event hit, the one GraphLayer dispatched it to: a block,
-an anchor, a child component, a connection or a group. That is the component under the pointer, the captured one
-during a gesture, and for a click or a dblclick the one the press started on. It is the same in every handler along
-the parent walk, and after the dispatch. `getEventTarget(event, Class)` returns it only when it is an instance of
-`Class`. It is `undefined` for the camera (empty space), for other events, and for an event dispatched straight at a
-component with `component.dispatchEvent(event)`.
+In `"exclusive"` mode, a qualifying tap on a different block confirms the first click and starts a new window for the second. A delayed click uses its original target, point and scene level. Removing the target or detaching the graph discards the pending click. `click` and `dblclick` carry the native release event that produced them.
 
-- The events stay native. `click`, `mousedown`, `mouseup` and `dblclick` are the browser's `MouseEvent`s, with their
-  modifiers and coordinates. An emulated click is a copy of the browser's event, and its DOM `target` is `null`.
-- Only the hover events (`mouseenter`, `mouseleave`, `mouseover`, `mouseout`) are `CustomEvent`s, with
-  `detail.target`, `detail.relatedTarget`, `detail.sourceEvent` and `detail.pointerPressed` (`TGraphHoverDetail`).
-- On the graph's bus, `detail.target` names the target, and `getEventTarget(detail.sourceEvent)` returns it as a graph
-  component. The bus event itself is not dispatched to components, so `getEventTarget` of a bus `click` is
-  `undefined`.
-- A press that a drag or the camera's pan takes reaches no component (see [Presses and drags](#presses-and-drags)).
-  The bus's `mousedown` still names the target.
+**Selection follows `click`.** The nearest interactive component on the original path that handles selection runs its default action after the click handlers. A background click clears selection. `click.preventDefault()` skips that change. In `"exclusive"` mode a single click waits along with its selection action, and a double-click leaves the existing selection intact.
 
-```typescript
-import { CanvasBlock, getEventTarget } from "@gravity-ui/graph";
-import type { Graph } from "@gravity-ui/graph";
+### Presses and drags
 
-declare const graph: Graph;
+Press and drag events follow the scene path from the start of the press. `gesture.point` supplies the scene position, and `gesture.event` is the native pointer event with its original DOM target. Call `preventDefault()` on `press` to keep this press from starting a drag or pan.
 
-// On the bus: what the last click hit, also when that component stopped the click.
-graph.on("click", (event) => {
-  const target = getEventTarget(event.detail.sourceEvent);
-  if (target instanceof CanvasBlock) console.log("a click on block", target.getEntityId());
+```ts
+graph.on("press", (gesture) => {
+  if (editor.isEditing) gesture.preventDefault();
 });
-```
-
-#### Presses and drags
-
-A press goes to the graph's bus first. The camera's pan and `DragService` are the default actions of the graph's
-`mousedown`: they run after every graph listener, and only when none prevented the event. They decide by the press's
-drag target, as in the DOM:
-
-- The drag target is the pressed component when it is draggable (`isDraggable()`), else its nearest draggable
-  ancestor. So a press on a child button inside a draggable block drags the block. Only graph components count: the
-  blocks container, the layer and the camera are passed over.
-- When there is a drag target, the camera does not pan. `DragService` drags it while `canDrag` allows it (`ALL`, or
-  `ONLY_SELECTED` with the component selected), and then takes the press. Otherwise (`canDrag: NONE`, the default)
-  nothing is dragged and the press reaches the components. A block is draggable only while `canDrag` allows it, so
-  with the defaults a press on a block or its child pans the camera.
-- When nothing in the chain is draggable, the camera pans (`canDragCamera`, an unmodified left press) and takes the
-  press. Ctrl or Meta skips the pan. A middle-button press without Ctrl or Meta pans whatever it is on, while
-  `canDragCamera` is on.
-- A press that a drag or the pan takes reaches no component: neither the pressed child nor its block gets the
-  `mousedown`. The `mouseup` still reaches the component under the pointer. The `click` reaches the pressed component
-  when the release is over it and less than 3 px from the press.
-
-A child with a gesture of its own takes the press first, in one of two ways:
-
-- It makes itself draggable: `isDraggable()` returns true, and `handleDragStart`, `handleDrag` and `handleDragEnd` do
-  the gesture, as `Anchor` does (it forwards them to its block). `DragService` drags it while `canDrag` allows it.
-- A graph `mousedown` listener prevents the press and starts the gesture with `graph.dragService.startDrag`.
-  Preventing the press stops the block's drag and the camera's pan, and keeps the `mousedown` from every component,
-  the child included:
-
-```typescript
-import { GraphComponent, getEventTarget } from "@gravity-ui/graph";
-import type { Graph } from "@gravity-ui/graph";
-
-declare const graph: Graph;
-
-/** A slider's knob inside a block, with a drag of its own. */
-class Knob extends GraphComponent {
-  public value = 0;
-}
-
-graph.on("mousedown", (event) => {
-  const knob = getEventTarget(event.detail.sourceEvent, Knob);
-  if (!knob) return;
-  // Not the block's drag, nor the camera's pan.
-  event.preventDefault();
-  graph.dragService.startDrag({
-    onUpdate: (_moveEvent, [x]) => {
-      knob.value = x;
-    },
+block.on("dragstart", (gesture) => {
+  if (gesture.target !== block) return;
+  gesture.claim({
+    owner: "block tool",
+    start: (_event, world) => beginPreview(world),
+    move: (_event, world) => updatePreview(world),
+    end: (_event, world) => commitPreview(world),
+    cancel: () => discardPreview(),
   });
 });
 ```
 
-`GraphComponent.onDrag()` listens to the component's own `mousedown`, so it runs only for a press that neither a drag
-nor the camera's pan takes. Under a draggable block, the block's drag takes a child's press, so a child's `onDrag`
-never starts; use one of the two ways above.
+At `dragstart`, a single claimant receives the press position, the move that reached `dragThreshold`, subsequent moves and either `end` or `cancel`. Competing claims suppress the drag. With no claim, the graph can drag the nearest draggable component or pan the camera. During a captured drag the start target remains hovered. When it ends, hover follows the pointer again.
 
-#### Hover styles
+A drag started with the primary button and both Alt and Shift skips the default component drag and camera pan. The graph still delivers `dragstart`, and a tool can claim the drag.
+
+A component can show pressed feedback until the physical press ends. Its `signal` aborts on release, pointer cancellation, Escape, or teardown, including when an in-flight drag is cancelled by detaching the graph.
+
+```ts
+block.on("press", ({ signal }) => {
+  if (signal.aborted) return;
+  setPressed(true);
+  signal.addEventListener("abort", () => setPressed(false), { once: true });
+});
+```
+
+If a target or participating entity disappears during a drag, the operation cancels. Reusing the same view for a different entity also cancels it.
+
+A claimed drag commits through `end` on normal completion. Cancelling it through the returned handle, the layer lifetime, or `graph.dragService.cancel()` calls its optional `cancel` callback. A connection tool can still look up its drop port independently of hover.
+
+`graph.dragService.cancel()` cancels component drags, claims and operations created by `startDrag()`. It also suppresses drag starts for pending presses. An active background camera pan or pinch has its own lifetime. Escape, pointer cancellation, loss of pointer capture, window blur, a hidden document or stopping the graph interrupts navigation. To reserve navigation for a tool from the outset, veto `press` or `pinch` start.
+
+### Two-finger navigation
+
+The default `settings.touchPolicy` is `"editor"`. With `settings.camera.navigation` enabled, a swipe on the background pans the camera and two fingers can pan and zoom. Disabling camera navigation keeps component dragging and pinch event delivery available to tools. For an embedded graph that should let the host page scroll and zoom, set `settings.touchPolicy` to `"page"` before contact. Both policies support taps and holds. In editor mode, a swipe that starts on the scene stays with the graph when it crosses the edge. A swipe that starts on the surrounding page stays with the page.
+
+In `"page"` mode, the graph leaves the host's CSS `touch-action` in effect. The first touch on the scene emits `press`. A second touch cancels a pending tap or hold, and the graph skips touch `dragstart` and `pinch`. When the browser takes over for scrolling or zooming, a native `pointercancel` aborts the press signal without a graph `release`. If the browser delivers `pointerup` after a drag, the graph emits `release` and skips the click.
+
+An embedded editor can offer an “Edit graph” button that switches to `"editor"` before the next gesture. Switching on the second finger cannot reclaim a gesture the browser already owns. See [how browsers determine touch behavior](https://www.w3.org/TR/pointerevents3/#determining-supported-direct-manipulation-behavior).
+
+```ts
+block.on("pinch", ({ phase, point, distance, preventDefault }) => {
+  if (phase === "start") preventDefault();
+  updateWidgetGesture(phase, point.canvas, distance);
+});
+```
+
+A second finger can join a pending touch or a background camera pan. The graph sends `pinch` with `phase: "start"`, then `"update"` as the fingers move. The nearest interactive component shared by both touch paths receives these events. The graph itself is the target when the paths have no shared interactive component. Each event carries both pointers in down order, their midpoint as `point`, and their separation in CSS pixels as `distance`.
+
+When either finger lifts, the graph sends `pinch` with `phase: "end"` before `release` for that finger. The remaining finger can keep panning from its current position when camera navigation is enabled for the gesture. If the target is removed or its view is reused for another entity, the surviving route receives one `"cancel"` and both contacts stop. A pinch targeted at the graph can continue when an individual touched block disappears.
+
+Calling `preventDefault()` on `"start"` lets a tool handle navigation for the gesture. Otherwise, when camera navigation is enabled, the camera pans and zooms after `"update"` handlers and continues from any camera position the application sets during the gesture. If a port or block already owns the drag, its initiating contact keeps control. A third finger or a mixed pen and touch pair cannot take over.
+
+## Hover
+
+`graph.input.$hoveredComponent` publishes the current scene component. Mouse and pen move it. The old target receives `pointerleave` and `pointerout`, then the new target receives `pointerenter` and `pointerover`. Subscribe through `graph.on` or `component.on`. The event’s `target` is the side receiving the notification and `relatedTarget` is the opposite side, or undefined for the background or outside. `pointerPressed` describes the button state. A physical transition carries `cause: "pointer"` and `sourceEvent`. A transition without pointer movement carries `cause: "scene"` with no physical sample.
+
+During rapid motion or movement on the minimalistic level, hover clears and resumes when the pointer settles. Set `minimalisticHoverDelayMs` to adjust how long the pointer must rest before the next hover hit test on that level. The default is 60 ms. Presses still use their own positions, and a connection tool can still look up its drop port.
+
+**Hover can change while the pointer is still.** Hover refreshes when the camera moves, the scene level changes, a captured pointer is released, or the hovered component unmounts. Set `retargetHoverOnCameraChange: false` to opt out of camera-driven refreshes. When a hovered child unmounts, its nearest remaining graph ancestor can receive the leave event. A component that mounts, moves or changes visibility is picked up on the next hover refresh.
+
+An external renderer can report a [level handover](../components/block-component.md#the-handover-to-html). The graph can keep the current hover briefly while the new views become ready.
+
+### Hover styles
 
 `hoveredTag` is a styling tool that components put on themselves (`setHoveredTag`). The library `Block` does it while
 the pointer is on it or on a descendant. `Anchor`, connections and groups do it while they are the target. No library
-code reads a tag to decide behaviour. A graph `mouseenter` or `mouseleave` handler that calls `preventDefault()` keeps
+code reads a tag to decide behaviour. Moving between a block and its anchor keeps the block highlighted. A graph
+`pointerenter` or `pointerleave` handler that calls `preventDefault()` keeps
 that event from the components, so a component that writes `hoveredTag` from it keeps its old tag: a prevented
-`mouseleave` leaves the block or anchor tagged.
+`pointerleave` leaves the block or anchor tagged.
 
-#### Transparent components
+## Input ownership
+
+The graph follows accepted presses even when the pointer leaves the graph. Releasing outside the graph or over a newly opened HTML control ends the press without a click. A click requires both the release surface and the scene hit to belong to the original target.
+
+The browser handles native clicks, keyboard activation and HTML controls. A native `click` from Enter or Space on a button stays with that control, as do presses on associated HTML labels and controls inside an open shadow root. Use a control's native `click` handler for its action and stop `pointerdown` at the control to keep the graph from starting a gesture there.
+
+A widget with a closed shadow root can keep presses on its internal controls by stopping `pointerdown` before it reaches the graph. If the widget opens over an existing scene press, the graph can hit-test only the widget host on release. When the host is an ordinary scene element, an internal button under the pointer can still result in a scene click. An application that opens such an overlay can call `preventDefault()` on the graph's `release` for that press to suppress activation.
+
+The graph stylesheet suppresses native text selection on the scene surface. Text fields and editable HTML inside the graph retain native selection.
+
+## Hit targets
+
+### Transparent components
 
 `static transparentToEvents = true` lets pointer events pass through a component that has a hit box: the pointer's
 target, its hover events, the cursor and `graph.getElementOverPoint()` skip it for the component under it. Its hit box
 stays: it counts in the usable rect, and `getElementsOverPoint()` and `getElementsOverRect()` return it. See
 [Transparent components](../components/canvas-graph-component.md#transparent-components).
 
-#### Hit levels
+### Hit levels
 
 A scene component is hit on the levels where it is shown:
 
@@ -278,87 +205,3 @@ as under `display: none` in the DOM. A hidden child is not hit either. A hidden 
 once its hit box is removed: `setVisibility(false, { removeHitbox: true })` removes it, and so does a collapsed group
 (`setHiddenBlock`). With `removeHitbox: false` the owner keeps its hit box and stays a target. The handover is no such
 reason: a block held by an HTML view or delegated with `setRenderDelegated(true)` is hit, and so are its children.
-
-### How a click on an element works (step by step)
-
-Scenario for a typical left‑click where press and release occur nearly at the same spot:
-
-1. `mousedown` (bubbling, on the graph root):
-   - `GraphLayer` sets `pointerPressed = true`.
-   - Computes `targetComponent` (or uses the captured target if `captureEvents` was used).
-   - Stores `pointerStartTarget` and the DOM event as `pointerStartEvent`.
-   - Proxies the native `mousedown` to the target (after graph emit and default prevention check).
-2. `mouseup` (bubbling, on the graph root):
-   - `GraphLayer` sets `pointerPressed = false`.
-   - Verifies that:
-     - Current target equals the start target OR both are `BlockConnection` (connections can be very close), and
-     - Pointer delta `getEventDelta(pointerStartEvent, mouseup) < 3`.
-   - If satisfied, marks `canEmulateClick = true`.
-   - Proxies `mouseup` to the target.
-3. `click` (bubbling):
-   - If `canEmulateClick === true`, `GraphLayer` creates a new `MouseEvent("click")` and DELIVERS it to `pointerStartTarget` (not the current target!).
-   - First, a graph event `click` is emitted; if any handler calls `preventDefault()`, delegation into components is skipped.
-   - Otherwise, the event is dispatched into components (`EventedComponent.dispatchEvent`).
-4. `dblclick` follows the same logic and is delivered to the start target.
-
-The click is intentionally bound to the start target, not to the current pointer target, to avoid misses from tiny pointer drift and to keep `BlockConnection` interactions reliable.
-
-```
-Down (bubble)     Up (bubble)             Click (bubble)
-   |                 |                        |
-   v                 v                        v
-  mark start ----> mark canEmulateClick? --> deliver synthetic click
-      \________ same target OR both BlockConnection _______/
-                 AND getEventDelta(start, up) < 3
-```
-
-### Impact of layers with `pointer-events` ≠ `none`
-
-By default, the canvas layer is marked with `no-pointer-events` (`pointer-events: none`) to avoid becoming a DOM target that blocks other layers. What if a top layer uses `pointer-events: auto`?
-
-- Every pointer event `GraphLayer` handles is subscribed in the bubbling phase. Events on an HTML overlay inside
-  `root` bubble to `root`, and GraphLayer targets the component under the pointer.
-- If a top layer calls `stopPropagation()` on such an event, `GraphLayer` never receives it and won't delegate it into
-  canvas components: a stopped press or release breaks the gesture, and a stopped click is lost.
-- If a top layer uses portals with handlers outside the graph `root`, events might never enter the `root` subtree — then `GraphLayer` won't see them.
-
-Recommendations:
-
-- For overlays, keep `pointer-events: none` by default and enable `pointer-events: auto` only where DOM interactivity is required.
-- Avoid unconditional `stopPropagation()` on top layers if the graph must keep receiving presses, releases and clicks.
-- If you need to block clicks for the graph, do it deliberately and locally.
-
-### Click emulation and top layers
-
-- Clicks are emulated (`tryEmulateClick`) from the press and the release: the component gets a copy of the browser's
-  `click`, at the press's target.
-- Top layers handle a click before the graph, because GraphLayer listens in the bubbling phase. They can block it for
-  the graph by stopping its propagation.
-
-### Interaction between graph events and component delegation
-
-Before delegating a DOM event into components, `GraphLayer` emits a graph event (e.g., `click`, `mousedown`, `mouseenter`). If any graph handler calls `preventDefault()`, `GraphLayer` calls `event.preventDefault()` on the original event and does NOT delegate into components. This enables centralized control at the app level (e.g., disable clicks, intercept drag start).
-
-The same holds for `mouseenter` and `mouseleave`, and components write their `hoveredTag` from those events (see
-[Hover styles](#hover-styles)).
-
-### Practical guidelines
-
-- Use `Graph` handlers for cross‑component logic (selection, global hotkeys, cancellations).
-- Use `EventedComponent` handlers for local component behavior.
-- Stop propagation deliberately: at the `Graph` level via `preventDefault` (to block delegation), at components via `stopPropagation`.
-- When designing HTML overlays, validate how `pointer-events` and `stopPropagation` affect `click/dblclick/contextmenu` delivery.
-
-### TL;DR
-
-- GraphLayer listens on `root` in the bubbling phase only; an element inside `root` that stops an event hides it from
-  the graph.
-- Click is emulated and delivered to the start target (`pointerStartTarget`) if pointer drift is small.
-- `Graph.emit` can prevent further delegation into components via `preventDefault()`.
-- Top layers with `pointer-events: auto` can swallow `click/dblclick/contextmenu`; avoid unconditional `stopPropagation` or allow events to reach the graph `root`.
-- Every pointer event walks the parent chain of its target until a listener stops it; `getEventTarget(event)` names
-  the target in every handler.
-- Pointer targeting skips components transparent to events and scene components the level does not show.
-
-
-

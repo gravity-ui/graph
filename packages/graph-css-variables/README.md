@@ -1,8 +1,8 @@
 # @gravity-ui/graph-css-variables
 
-Drive `@gravity-ui/graph` colors and constants from CSS variables. `CSSVariablesLayer` reads `--graph-*`
-variables from a hidden element with your theme class and applies them through `graph.setColors()` and
-`graph.setConstants()`. Later changes to these variables, such as theme switches, reach the canvas automatically.
+`CSSVariablesLayer` reads `--graph-*` variables from an element with your theme class. It applies colors with
+`graph.setColors()`, constants with `graph.setConstants()` and wheel settings with `graph.updateSettings()`.
+Theme switches and other CSS changes update the graph automatically.
 
 This package is being developed on the unpublished v2 branch. Use it with the matching v2 core build.
 
@@ -61,14 +61,12 @@ export function ThemedGraph() {
 The variables can also be inherited from an ancestor of the graph root, for example a theme wrapper.
 
 `@gravity-ui/graph` is a required peer dependency; React is not required. The package ships no stylesheet.
-Sync is one-way: the layer never writes CSS variables. Use `mapGraphColorsToCSSVariables` and
-`mapGraphConstantsToCSSVariables` to export the current graph state as CSS variables yourself.
+Sync is one-way: the layer never writes CSS variables. Use `mapGraphColorsToCSSVariables`,
+`mapGraphConstantsToCSSVariables` and `mapGraphSettingsToCSSVariables` to export the current graph state as CSS variables yourself.
 
 ## Variable map
 
-Each variable writes one field of `graph.graphColors` (through `setColors`) or `graph.graphConstants` (through
-`setConstants`). Variables you do not define keep the graph's current value. Removing a variable keeps the value it
-applied last.
+Each variable writes one field of the matching configuration. A variable you omit leaves the current graph value in place. Removing a variable keeps its last applied value.
 
 How values are read:
 
@@ -114,11 +112,19 @@ How values are read:
 | `--graph-block-body-padding`  | `block.BODY_PADDING`             | number  | `24`    | Added to the head height for that anchor offset                                                             |
 | `--graph-grid-size`           | `system.GRID_SIZE`               | integer | `16`    | Grid unit: background dot spacing; anchors are spaced `2 ×` this value; limits connection label offsets     |
 | `--graph-usable-rect-gap`     | `system.USABLE_RECT_GAP`         | number  | `400`   | Margin around the content for the usable area (background and border); also used by the minimap             |
-| `--graph-camera-speed`        | `camera.SPEED`                   | number  | `1`     | Zoom speed multiplier                                                                                       |
-| `--graph-camera-step`         | `camera.STEP`                    | number  | `0.008` | Zoom step per wheel delta                                                                                   |
-| `--graph-camera-pan-speed`    | `camera.PAN_SPEED`               | number  | `1`     | Pan speed for trackpad swipe and wheel scrolling; pointer drag is not affected                              |
 | `--graph-text-base-font-size` | `text.BASE_FONT_SIZE`            | number  | `24`    | Base font size of block names, multiplied by the `scaleFontSize` setting; read once when blocks are created |
 | `--graph-text-padding`        | `text.PADDING`                   | number  | `10`    | Inset of block text from the block border                                                                   |
+
+### Camera settings
+
+| CSS variable | Field in `settings.camera.wheel` | Default | What it changes |
+| --- | --- | --- | --- |
+| `--graph-camera-speed` | `zoomSpeed` | `1` | Wheel zoom multiplier |
+| `--graph-camera-step` | `zoomStep` | `0.008` | Log-scale step per unit of wheel delta |
+| `--graph-camera-pan-speed` | `panSpeed` | `1` | Pan multiplier for trackpad scrolling and the mouse wheel |
+
+`mapCSSChangesToGraphSettings(changes)` produces a patch for `graph.updateSettings()`.
+`mapGraphSettingsToCSSVariables(graph.rootStore.settings.asConfig)` exports the three wheel values under these CSS names.
 
 The full guide, with theme examples, is the repository's
 [CSS variables guide](https://github.com/gravity-ui/graph/blob/v2/packages/graph/docs/plugins/cssVariables.md).

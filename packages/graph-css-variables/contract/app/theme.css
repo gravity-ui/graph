@@ -1,9 +1,11 @@
 .theme-light {
   --graph-block-background: rgb(240, 241, 242);
   --graph-grid-size: 20;
+  --graph-camera-pan-speed: 1.5;
 }
 
 .theme-dark {
   --graph-block-background: rgb(30, 31, 32);
   --graph-grid-size: 32;
+  --graph-camera-pan-speed: 2;
 }

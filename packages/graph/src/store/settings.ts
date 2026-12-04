@@ -10,8 +10,8 @@ import type { TSceneRenderer } from "../lib/scene/types";
 import { defaultGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
 import type { TGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
 import { mergeDefined } from "../utils/functions/mergeDefined";
-import type { EWheelIntent, TResolveWheelIntent, TResolveWheelIntentOptions } from "../utils/functions/wheelIntent";
-import { createWheelIntentResolver } from "../utils/functions/wheelIntent";
+import type { EWheelIntent, TResolveWheelIntent } from "../utils/functions/wheelIntent";
+import { defaultResolveWheelIntent } from "../utils/functions/wheelIntent";
 
 import { TConnection } from "./connection/ConnectionState";
 
@@ -35,16 +35,76 @@ export enum ECanDrag {
   NONE = "none",
 }
 
+export type TCameraSettings = {
+  /** Allow built-in camera navigation through the scene, minimap and drag edge autopan. */
+  navigation: boolean;
+  scaleMin: number;
+  scaleMax: number;
+  wheel: {
+    /** Defaults to pan, or zoom when Ctrl or Cmd is held. */
+    resolveIntent: TResolveWheelIntent;
+    panSpeed: number;
+    zoomSpeed: number;
+    /** Logarithmic scale increment per wheel unit, before speed multipliers. */
+    zoomStep: number;
+    /** Extra multiplier for trackpad pinch reported as a wheel event. */
+    pinchZoomSpeed: number;
+  };
+  autoPan: {
+    /** Distance from the viewport edge in CSS pixels. */
+    threshold: number;
+    /** Base distance in CSS pixels per frame. */
+    speed: number;
+  };
+};
+
+type TCameraSettingsPatch = Partial<Omit<TCameraSettings, "wheel" | "autoPan">> & {
+  wheel?: Partial<TCameraSettings["wheel"]>;
+  autoPan?: Partial<TCameraSettings["autoPan"]>;
+};
+
+function mergeCameraSettings(current: TCameraSettings, patch?: TCameraSettingsPatch): TCameraSettings {
+  if (!patch) return current;
+  const { wheel, autoPan, ...settings } = patch;
+  const camera = mergeDefined(current, settings);
+  const { scaleMin, scaleMax } = camera;
+  if (!Number.isFinite(scaleMin) || !Number.isFinite(scaleMax) || scaleMin <= 0 || scaleMin > scaleMax) {
+    throw new RangeError("Camera scale limits must be finite and satisfy 0 < scaleMin <= scaleMax");
+  }
+  camera.wheel = mergeDefined(current.wheel, wheel);
+  camera.autoPan = mergeDefined(current.autoPan, autoPan);
+  const { panSpeed, zoomSpeed, pinchZoomSpeed, zoomStep } = camera.wheel;
+  if (
+    ![panSpeed, zoomSpeed, pinchZoomSpeed, zoomStep, camera.autoPan.speed, camera.autoPan.threshold].every(
+      Number.isFinite
+    )
+  ) {
+    throw new RangeError("Camera wheel and autoPan settings must use finite numbers");
+  }
+  return camera;
+}
+
 export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection extends TConnection = TConnection> = {
-  canDragCamera: boolean;
-  canZoomCamera: boolean;
-  /** Controls which components can be dragged */
-  canDrag: ECanDrag;
+  camera: TCameraSettings;
+  /** One rule for all pointers, or a default with overrides for individual pointer types. */
+  canDrag: ECanDrag | { default: ECanDrag; mouse?: ECanDrag; pen?: ECanDrag; touch?: ECanDrag };
   /**
-   * Minimum distance in pixels the mouse must move before a drag operation starts.
+   * Minimum distance in CSS pixels the pointer must move before a drag operation starts.
    * Helps prevent accidental drags during clicks. Default: 5
    */
   dragThreshold: number;
+  /** Maximum movement during a click, in CSS pixels. */
+  clickTolerance: number;
+  /** "exclusive" waits for the double-click window before delivering a single click and its default action. */
+  clickPolicy: "immediate" | "exclusive";
+  /** Maximum time between two clicks on one target, in milliseconds. */
+  doubleClickInterval: number;
+  /** Maximum distance between two clicks on one target, in CSS pixels. */
+  doubleClickDistance: number;
+  /** Time a stationary touch or pen must be held before longpress, in milliseconds. */
+  longPressDuration: number;
+  /** Defaults to "editor" for touch dragging and pinch. Use "page" to let the host handle scrolling and zoom. */
+  touchPolicy: "page" | "editor";
   scaleFontSize: number;
   showConnectionArrows: boolean;
   useBezierConnections: boolean;
@@ -70,24 +130,13 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
   connection: typeof BlockConnection<Connection> | undefined;
   background: typeof Component | undefined;
   /**
-   * When enabled, mouseenter/mouseleave events are re-evaluated after each camera change.
-   * Useful for trackpads where panning does not trigger native mousemove events,
-   * so hovering over elements requires this emulation to work correctly.
-   * Default: false
+   * Re-evaluate the hover target when the camera moves under a stationary mouse or pen.
+   * A target change sends pointerleave and pointerenter with cause "scene".
+   * Default: true
    */
-  emulateMouseEventsOnCameraChange: boolean;
-  /**
-   * Classifies wheel input as pan or zoom intent so Camera can route without knowing device type.
-   * Receives `mouseWheelBehavior` and `wheelInputDevice` from camera constants so wheel policy
-   * stays in the input layer, not Camera.
-   *
-   * Transitional: today Camera calls {@link GraphEditorSettings.wheelIntentFromEvent} from a raw
-   * `wheel` listener. A future input layer will normalize DOM events and emit semantic graph events
-   * (`camera:pan`, `camera:zoom`, …); this callback is the classification hook until then.
-   *
-   * @default {@link createWheelIntentResolver} — gesture-shape heuristics (pan vs zoom intent).
-   */
-  resolveWheelIntent: TResolveWheelIntent;
+  retargetHoverOnCameraChange: boolean;
+  /** Wait this many milliseconds after pointer motion before hit-testing hover in the minimalistic scene. */
+  minimalisticHoverDelayMs: number;
   /**
    * Maps camera scale to block zoom tier (minimalistic / schematic / detailed).
    * Always set at runtime; `setupSettings` falls back to the exported `defaultGetCameraBlockScaleLevel` when omitted.
@@ -117,17 +166,30 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
 /** Partial public settings input. Undefined never resets or clears a value. */
 export type TGraphSettingsPatch<B extends TBlock = TBlock, C extends TConnection = TConnection> = Omit<
   Partial<TGraphSettingsConfig<B, C>>,
-  "blockComponents"
+  "blockComponents" | "camera"
 > & {
+  camera?: TCameraSettingsPatch;
   blockComponents?: Partial<TGraphSettingsConfig<B, C>["blockComponents"]>;
 };
 
 export const DefaultSettings: TGraphSettingsConfig = {
-  canDragCamera: true,
-  canZoomCamera: true,
-  canDrag: ECanDrag.NONE,
+  camera: {
+    navigation: true,
+    scaleMin: 0.01,
+    scaleMax: 1,
+    wheel: { resolveIntent: defaultResolveWheelIntent, panSpeed: 1, zoomSpeed: 1, zoomStep: 0.008, pinchZoomSpeed: 1 },
+    autoPan: { threshold: 50, speed: 5 },
+  },
+  canDrag: { default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED },
   dragThreshold: 5,
-  emulateMouseEventsOnCameraChange: false,
+  clickTolerance: 3,
+  clickPolicy: "immediate",
+  doubleClickInterval: 350,
+  doubleClickDistance: 12,
+  longPressDuration: 500,
+  touchPolicy: "editor",
+  retargetHoverOnCameraChange: true,
+  minimalisticHoverDelayMs: 60,
   showConnectionArrows: true,
   scaleFontSize: 1,
   useBezierConnections: true,
@@ -140,7 +202,6 @@ export const DefaultSettings: TGraphSettingsConfig = {
   blockComponents: {},
   connection: undefined,
   background: undefined,
-  resolveWheelIntent: createWheelIntentResolver(),
   getCameraBlockScaleLevel: defaultGetCameraBlockScaleLevel,
   renderer: "canvas",
   yieldBeforeSceneLoad: false,
@@ -183,9 +244,10 @@ export class GraphEditorSettings {
 
   public setupSettings(config: TGraphSettingsPatch = {}) {
     const current = this.$settings.value;
-    const { blockComponents, ...settings } = config;
+    const { blockComponents, camera, ...settings } = config;
     this.$settings.value = {
       ...mergeDefined(current, settings),
+      camera: mergeCameraSettings(current.camera, camera),
       blockComponents: mergeDefined(current.blockComponents, blockComponents),
     };
   }
@@ -201,11 +263,8 @@ export class GraphEditorSettings {
     return this.$settings.value[key];
   }
 
-  /**
-   * Resolves wheel intent using {@link TGraphSettingsConfig.resolveWheelIntent} (typed; prefer over getConfigFlag).
-   */
-  public wheelIntentFromEvent(event: WheelEvent, options: TResolveWheelIntentOptions): EWheelIntent {
-    return this.$settings.value.resolveWheelIntent(event, options);
+  public wheelIntentFromEvent(event: WheelEvent): EWheelIntent {
+    return this.$settings.value.camera.wheel.resolveIntent(event);
   }
 
   public $connectionsSettings = computed(() => {
@@ -219,6 +278,15 @@ export class GraphEditorSettings {
   });
 
   public $canDrag = computed(() => this.$settings.value.canDrag);
+
+  public getCanDrag(pointerType?: string): ECanDrag {
+    const rule = this.$canDrag.value;
+    if (typeof rule === "string") return rule;
+    if (pointerType === "mouse" || pointerType === "pen" || pointerType === "touch") {
+      return rule[pointerType] ?? rule.default;
+    }
+    return rule.default;
+  }
 
   public $useBlocksAnchors = computed(() => this.$settings.value.useBlocksAnchors);
 

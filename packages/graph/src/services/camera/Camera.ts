@@ -1,37 +1,62 @@
+import { effect } from "@preact/signals-core";
+
 import { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { TGraphLayerContext } from "../../components/canvas/layers/graphLayer/GraphLayer";
-import { GraphMouseEvent } from "../../graphEvents";
 import { Component, ESchedulerPriority } from "../../lib";
 import { TComponentProps, TComponentState } from "../../lib/Component";
 import { ChildDescriptor } from "../../lib/CoreComponent";
-import { getXY, isMetaKeyEvent } from "../../utils/functions";
+import { getXY } from "../../utils/functions";
 import { clamp } from "../../utils/functions/clamp";
-import { dragListener, stopDragListening } from "../../utils/functions/dragListener";
-import type { DragEmitter } from "../../utils/functions/dragListener";
-import { EWheelIntent, isPinchZoomGesture } from "../../utils/functions/wheelIntent";
+import { EWheelIntent, isPinchZoomGesture, normalizeWheelDelta } from "../../utils/functions/wheelIntent";
+import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
 import { EVENTS } from "../../utils/types/events";
 import { schedule } from "../../utils/utils/schedule";
-import { findDragTarget } from "../drag/utils/findDragTarget";
+import type { DragEmitter, DragStartMove } from "../input/dragSession";
+import { createDragSession, stopDragListening } from "../input/dragSession";
 
-import { ICamera, TCameraState } from "./CameraService";
+import { ICamera } from "./CameraService";
 
 export type TCameraProps = TComponentProps & {
   root?: HTMLElement;
   children: ChildDescriptor[];
 };
 
+// Capture reaches the innermost graph even when a closed shadow root hides it from the outer bubble listener.
+const wheelRoots = new WeakMap<WheelEvent, HTMLElement>();
+
+function claimWheel(this: HTMLElement, event: WheelEvent): void {
+  wheelRoots.set(event, this);
+}
+
+function getWheelSurface(event: WheelEvent): Element[] | undefined {
+  const elements: Element[] = [];
+  for (const element of event.composedPath()) {
+    if (element === event.currentTarget) break;
+    if (!(element instanceof Element)) continue;
+    if (element.matches(`textarea,select,.${GRAPH_ROOT_CLASS_NAME}`)) return undefined;
+    elements.push(element);
+  }
+  return elements;
+}
+
+function canScroll(element: Element, panX: number, panY: number): boolean {
+  const { overflowX, overflowY } = getComputedStyle(element);
+  return (
+    (panX !== 0 && (overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) ||
+    (panY !== 0 && (overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight)
+  );
+}
+
 export class Camera extends EventedComponent<TCameraProps, TComponentState, TGraphLayerContext> {
   private camera: ICamera;
 
   private ownerDocument: Document;
 
-  private lastDragEvent?: MouseEvent;
+  private autoPanPointer?: PointerEvent;
 
   private dragEmitter?: DragEmitter;
 
   private removeAutoPanScheduler?: () => void;
-
-  private lastMouseEvent?: MouseEvent;
 
   private unsubscribeCamera?: () => void;
 
@@ -42,24 +67,23 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     this.ownerDocument = this.context.ownerDocument;
 
     this.addWheelListener();
-    this.addEventListener("click", this.handleClick);
 
-    this.unsubscribeCamera = this.context.graph.$camera.subscribe(this.handleCameraStateChange);
+    const { graph } = this.context;
+    this.unsubscribeCamera = effect(() => {
+      const { navigation } = graph.rootStore.settings.$settings.value.camera;
+      if (!navigation && this.dragEmitter) stopDragListening(this.dragEmitter);
+
+      const { autoPanningEnabled } = graph.$camera.value;
+      if (!autoPanningEnabled) this.autoPanPointer = undefined;
+      if (autoPanningEnabled && navigation) this.startAutoPanning();
+      else this.stopAutoPanning();
+    });
   }
 
-  private handleCameraStateChange = (state: TCameraState): void => {
-    const isAutoPanningEnabled = state.autoPanningEnabled;
-
-    if (isAutoPanningEnabled) {
-      this.startAutoPanning();
-    } else {
-      this.stopAutoPanning();
-    }
-  };
-
-  protected handleClick = () => {
+  /** @internal Default action of activation on the canvas background. */
+  public handleBackgroundClick(): void {
     this.context.graph.api.unsetSelection();
-  };
+  }
 
   protected setRoot() {
     this.setContext({
@@ -69,12 +93,18 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   protected addWheelListener(root = this.props.root) {
+    root?.addEventListener("wheel", claimWheel, { capture: true, passive: true });
     root?.addEventListener("wheel", this.handleWheelEvent, { passive: false });
+  }
+
+  private removeWheelListener(root = this.props.root) {
+    root?.removeEventListener("wheel", claimWheel, true);
+    root?.removeEventListener("wheel", this.handleWheelEvent);
   }
 
   protected propsChanged(nextProps: TCameraProps) {
     if (this.props.root !== nextProps.root) {
-      this.props.root?.removeEventListener("wheel", this.handleWheelEvent);
+      this.removeWheelListener();
       this.addWheelListener(nextProps.root);
     }
     super.propsChanged(nextProps);
@@ -85,7 +115,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     super.unmount();
 
     this.stopAutoPanning();
-    this.props.root?.removeEventListener("wheel", this.handleWheelEvent);
+    this.removeWheelListener();
     this.unsubscribeCamera?.();
   }
 
@@ -93,9 +123,6 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     if (this.removeAutoPanScheduler) {
       return; // Already running
     }
-
-    // Add mousemove listener to track cursor position
-    this.props.root?.addEventListener("mousemove", this.handleMouseMoveForAutoPan);
 
     // Start scheduler to check and perform auto-panning at ~60fps
     this.removeAutoPanScheduler = schedule(
@@ -114,30 +141,27 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
       this.removeAutoPanScheduler();
       this.removeAutoPanScheduler = undefined;
     }
-
-    this.props.root?.removeEventListener("mousemove", this.handleMouseMoveForAutoPan);
-    this.lastMouseEvent = undefined;
   }
 
-  private handleMouseMoveForAutoPan = (event: MouseEvent): void => {
-    this.lastMouseEvent = event;
-  };
+  /** @internal Auto-pan follows the pointer that owns the drag, including touch and out-of-root moves. */
+  public setAutoPanPointer(event: PointerEvent): void {
+    this.autoPanPointer = event;
+  }
 
   private performAutoPan(): void {
-    if (!this.lastMouseEvent || !this.props.root) {
+    const pointer = this.autoPanPointer ?? this.context.graph.input.hover.pointerPosition;
+    if (!pointer || !this.props.root) {
       return;
     }
 
     const rect = this.props.root.getBoundingClientRect();
-    const mouseX = this.lastMouseEvent.clientX - rect.left;
-    const mouseY = this.lastMouseEvent.clientY - rect.top;
+    const pointerX = pointer.clientX - rect.left;
+    const pointerY = pointer.clientY - rect.top;
 
     const cameraState = this.camera.getCameraState();
     const insets = cameraState.viewportInsets;
 
-    // Get auto-panning constants from graph config
-    const AUTO_PAN_THRESHOLD = this.context.constants.camera.AUTO_PAN_THRESHOLD;
-    const AUTO_PAN_SPEED = this.context.constants.camera.AUTO_PAN_SPEED;
+    const { threshold, speed } = this.context.graph.rootStore.settings.$settings.peek().camera.autoPan;
 
     // Calculate effective viewport bounds (accounting for insets)
     const viewportLeft = insets.left;
@@ -149,25 +173,25 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     let deltaY = 0;
 
     // Check left edge - move camera right to show more content on the left
-    if (mouseX < viewportLeft + AUTO_PAN_THRESHOLD && mouseX >= viewportLeft) {
-      const ratio = 1 - (mouseX - viewportLeft) / AUTO_PAN_THRESHOLD;
-      deltaX = AUTO_PAN_SPEED * ratio;
+    if (pointerX < viewportLeft + threshold && pointerX >= viewportLeft) {
+      const ratio = 1 - (pointerX - viewportLeft) / threshold;
+      deltaX = speed * ratio;
     }
     // Check right edge - move camera left to show more content on the right
-    else if (mouseX > viewportRight - AUTO_PAN_THRESHOLD && mouseX <= viewportRight) {
-      const ratio = 1 - (viewportRight - mouseX) / AUTO_PAN_THRESHOLD;
-      deltaX = -AUTO_PAN_SPEED * ratio;
+    else if (pointerX > viewportRight - threshold && pointerX <= viewportRight) {
+      const ratio = 1 - (viewportRight - pointerX) / threshold;
+      deltaX = -speed * ratio;
     }
 
     // Check top edge - move camera down to show more content on the top
-    if (mouseY < viewportTop + AUTO_PAN_THRESHOLD && mouseY >= viewportTop) {
-      const ratio = 1 - (mouseY - viewportTop) / AUTO_PAN_THRESHOLD;
-      deltaY = AUTO_PAN_SPEED * ratio;
+    if (pointerY < viewportTop + threshold && pointerY >= viewportTop) {
+      const ratio = 1 - (pointerY - viewportTop) / threshold;
+      deltaY = speed * ratio;
     }
     // Check bottom edge - move camera up to show more content on the bottom
-    else if (mouseY > viewportBottom - AUTO_PAN_THRESHOLD && mouseY <= viewportBottom) {
-      const ratio = 1 - (viewportBottom - mouseY) / AUTO_PAN_THRESHOLD;
-      deltaY = -AUTO_PAN_SPEED * ratio;
+    else if (pointerY > viewportBottom - threshold && pointerY <= viewportBottom) {
+      const ratio = 1 - (viewportBottom - pointerY) / threshold;
+      deltaY = -speed * ratio;
     }
 
     // Apply camera movement if needed
@@ -176,113 +200,34 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     }
   }
 
-  /**
-   * Default action of the graph "mousedown": starts the camera pan.
-   *
-   * Called by {@link Graph.emit} after the event has been dispatched to all listeners and only when none of
-   * them prevented it, so a layer can take over the press regardless of when it subscribed.
-   * Not a graph listener: a plain `EventTarget` calls listeners in registration order, so the camera,
-   * created with the graph, would start panning before any layer could prevent the event.
-   *
-   * A press pans only when nothing in the pressed component's chain is draggable (D8, as in the DOM): a press on a
-   * child of a draggable block is the block's drag, which DragService starts. The middle button pans whatever it
-   * presses.
-   *
-   * @internal
-   */
-  public handleGraphMouseDown(event: GraphMouseEvent): void {
-    const nativeEvent = event.detail.sourceEvent;
-    if (!(nativeEvent instanceof MouseEvent)) {
-      return;
-    }
-    if (!this.context.graph.rootStore.settings.getConfigFlag("canDragCamera")) {
-      return;
-    }
-    if (isMetaKeyEvent(nativeEvent)) {
-      return;
-    }
-
-    if (nativeEvent.button === 1) {
-      // Middle button: preventDefault stops DragService, which Graph.emit runs after the camera,
-      // and suppresses the browser's native middle-click autoscroll.
-      event.preventDefault();
-    } else if (event.detail.target !== this && this.isTargetDraggable(event.detail.target)) {
-      return;
-    }
-
-    // Left button on empty canvas — suppress native text selection before pan drag.
-    event.preventDefault();
-
-    // Camera drag doesn't need graph sync since it IS the camera
+  /** @internal Pan by the pointer displacement in CSS pixels, including the threshold-crossing move. */
+  public startPan(
+    hit: EventedComponent | undefined,
+    down: PointerEvent,
+    move: DragStartMove,
+    signal: AbortSignal
+  ): void {
     if (this.dragEmitter) stopDragListening(this.dragEmitter);
-    this.dragEmitter = dragListener(this.ownerDocument, {
+    let previous = down;
+    const session = createDragSession(this.ownerDocument, {
       graph: this.context.graph,
+      initialEvent: down,
+      component: hit ?? this,
       autopanning: false,
-      dragCursor: "grabbing",
+      cursor: "grabbing",
+      signals: [signal],
       onSessionEnd: () => {
         this.dragEmitter = undefined;
       },
-    })
-      .on(EVENTS.DRAG_START, (event: MouseEvent) => this.onDragStart(event))
-      .on(EVENTS.DRAG_UPDATE, (event: MouseEvent) => this.onDragUpdate(event))
-      .on(EVENTS.DRAG_END, () => this.onDragEnd())
-      .on(EVENTS.DRAG_CANCEL, () => this.onDragEnd());
+    });
+    this.dragEmitter = session.on(EVENTS.DRAG_UPDATE, (event) => {
+      this.camera.move(event.clientX - previous.clientX, event.clientY - previous.clientY);
+      previous = event;
+    });
+    session.start(move);
   }
 
-  /**
-   * Whether the press has a drag target (`findDragTarget`, D8): the target itself when it is draggable, else its
-   * nearest draggable ancestor. DragService handles that drag, so the camera pan is deferred then.
-   */
-  private isTargetDraggable(target: EventedComponent | undefined): boolean {
-    return findDragTarget(target) !== undefined;
-  }
-
-  private onDragStart(event: MouseEvent) {
-    this.lastDragEvent = event;
-  }
-
-  private onDragUpdate(event: MouseEvent) {
-    if (!this.lastDragEvent) {
-      return;
-    }
-    // No PAN_SPEED multiplier here: pointer drag tracks the cursor 1:1, otherwise
-    // the canvas slides out from under the pointer. PAN_SPEED only scales
-    // wheel-delta-driven pan gestures (see handlePan).
-    this.camera.move(event.pageX - this.lastDragEvent.pageX, event.pageY - this.lastDragEvent.pageY);
-    this.lastDragEvent = event;
-  }
-
-  private onDragEnd() {
-    this.lastDragEvent = undefined;
-  }
-
-  /**
-   * Applies a pan delta from wheel input.
-   *
-   * Transitional: invoked directly from {@link handleWheelEvent}. Will become a handler
-   * for a semantic `camera:pan` graph event once the input event bus replaces raw DOM subscriptions.
-   */
-  private handlePan(event: WheelEvent): void {
-    const hasWrongHorizontalScroll = event.shiftKey && Math.abs(event.deltaY) > 0.001;
-    const panSpeed = this.context.constants.camera.PAN_SPEED;
-
-    this.moveWithEdges(
-      (hasWrongHorizontalScroll ? -event.deltaY : -event.deltaX) * panSpeed,
-      (hasWrongHorizontalScroll ? -event.deltaX : -event.deltaY) * panSpeed
-    );
-  }
-
-  /**
-   * Applies a zoom delta from wheel input.
-   *
-   * Transitional: invoked directly from {@link handleWheelEvent}. Will become a handler
-   * for a semantic `camera:zoom` graph event once the input event bus replaces raw DOM subscriptions.
-   */
-  private handleZoom(event: WheelEvent, acceleration = 1): void {
-    if (!event.deltaY) {
-      return;
-    }
-
+  private handleZoom(event: WheelEvent, speed: number): void {
     const xy = getXY(this.context.canvas, event);
 
     /**
@@ -294,7 +239,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
      */
     const pinchSpeed = Math.sign(event.deltaY) * clamp(Math.abs(event.deltaY), 1, 20);
 
-    const dScale = this.context.constants.camera.STEP * this.context.constants.camera.SPEED * pinchSpeed * acceleration;
+    const dScale = speed * pinchSpeed;
 
     const cameraScale = this.camera.getCameraScale();
 
@@ -305,31 +250,38 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   /**
-   * Transitional wheel entry point: resolves pan vs zoom intent, then dispatches to
-   * {@link handlePan} / {@link handleZoom}. Intent classification lives in
-   * {@link GraphEditorSettings.wheelIntentFromEvent} today; later an input layer will
-   * emit semantic graph events (`camera:pan`, `camera:zoom`, …) and Camera will subscribe.
+   * Routes a native wheel sample using the camera wheel settings.
    */
   private handleWheelEvent = (event: WheelEvent) => {
-    if (!this.context.graph.rootStore.settings.getConfigFlag("canZoomCamera")) {
-      return;
-    }
+    if (wheelRoots.get(event) !== event.currentTarget || event.defaultPrevented) return;
+    const settings = this.context.graph.rootStore.settings;
+    const { navigation, wheel } = settings.$settings.peek().camera;
+    if (!navigation) return;
 
+    const surface = getWheelSurface(event);
+    if (!surface) return;
+
+    const intent = settings.wheelIntentFromEvent(event);
+    if (intent === EWheelIntent.PassThrough) return;
+    if (intent === EWheelIntent.Pan) {
+      const { deltaMode, deltaX, deltaY } = event;
+      const swapAxes = event.shiftKey && Math.abs(deltaY) > 0.001;
+      const panX = swapAxes ? deltaY : deltaX;
+      const panY = swapAxes ? deltaX : deltaY;
+      if (!panX && !panY) return;
+      if (!event.ctrlKey && !event.metaKey && surface.some((element) => canScroll(element, panX, panY))) return;
+      const { width, height } = this.camera.getCameraState();
+      this.moveWithEdges(
+        -normalizeWheelDelta(panX, deltaMode, width) * wheel.panSpeed,
+        -normalizeWheelDelta(panY, deltaMode, height) * wheel.panSpeed
+      );
+    } else {
+      if (!event.deltaY) return;
+      const acceleration = isPinchZoomGesture(event) ? wheel.pinchZoomSpeed : 1;
+      this.handleZoom(event, wheel.zoomStep * wheel.zoomSpeed * acceleration);
+    }
     event.stopPropagation();
     event.preventDefault();
-
-    const intent = this.context.graph.rootStore.settings.wheelIntentFromEvent(event, {
-      mouseWheelBehavior: this.context.constants.camera.MOUSE_WHEEL_BEHAVIOR,
-      wheelInputDevice: this.context.constants.camera.WHEEL_INPUT_DEVICE,
-    });
-
-    if (intent === EWheelIntent.Pan) {
-      this.handlePan(event);
-      return;
-    }
-
-    const acceleration = isPinchZoomGesture(event) ? this.context.constants.camera.PINCH_ZOOM_SPEED : 1;
-    this.handleZoom(event, acceleration);
   };
 
   protected moveWithEdges(deltaX: number, deltaY: number) {

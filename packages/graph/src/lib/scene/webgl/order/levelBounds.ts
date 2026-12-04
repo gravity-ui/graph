@@ -5,7 +5,7 @@ import { resolveSceneSize } from "../../utils/size";
 import { MITER_LIMIT } from "../paths/closedStroke";
 
 /**
- * The camera's default minimum scale (`CameraService`, `scaleMin`). A size in pixels is largest in world units there,
+ * The camera's default minimum scale (`settings.camera.scaleMin`). A size in pixels is largest in world units there,
  * so the levels take every camera-aware size at this scale, or at the primitive's `minScale` when that is higher.
  */
 export const MIN_CAMERA_SCALE = 0.01;

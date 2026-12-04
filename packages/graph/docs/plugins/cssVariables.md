@@ -2,9 +2,7 @@
 
 ## Overview
 
-The `CSSVariablesLayer` plugin enables seamless synchronization between CSS variables and graph appearance settings (colors and constants). Instead of using JavaScript API methods like `graph.setColors()` or `graph.setConstants()`, you can control the graph's visual styling through standard CSS variables.
-
-This layer creates an invisible HTML div element with a specified CSS class and monitors CSS variable changes using the `style-observer` package. When CSS variables change (e.g., through theme switching, media queries, or dynamic style updates), the layer automatically maps these changes to the corresponding `TGraphColorsPatch` and `TGraphConstantsPatch` properties and applies them to the graph.
+`CSSVariablesLayer` observes CSS variables on an element with your theme class. It applies changes to the graph through `graph.setColors()`, `graph.setConstants()` and `graph.updateSettings()`. For example, changing `--graph-camera-pan-speed` on the theme changes the wheel pan speed for the running graph.
 
 ## Features
 
@@ -15,12 +13,13 @@ This layer creates an invisible HTML div element with a specified CSS class and 
 
 2.  **Real-time Synchronization:**
     *   Automatically detects CSS variable changes using `style-observer`.
-    *   Instantly applies changes to graph colors and constants.
+    *   Instantly applies changes to graph colors, constants and wheel settings.
     *   No manual update calls required.
 
 3.  **Comprehensive Variable Support:**
     *   Colors: canvas, blocks, anchors, connections, connection labels, selection.
-    *   Constants: block dimensions, grid size, camera settings, text properties.
+    *   Constants: block dimensions, grid size and text properties.
+    *   Camera settings: wheel pan speed, zoom speed and zoom step.
     *   See [Supported CSS Variables](#supported-css-variables) section for the complete list.
 
 4.  **Type Safety:**
@@ -190,13 +189,13 @@ The layer supports the following CSS variables, automatically mapped to graph pr
 | `--graph-grid-size`                   | `system.GRID_SIZE`              | Int     |
 | `--graph-usable-rect-gap`             | `system.USABLE_RECT_GAP`        | Float   |
 
-### Camera Constants
+### Camera settings
 
 | CSS Variable                          | Graph Property                  | Type    |
 | :------------------------------------ | :------------------------------ | :------ |
-| `--graph-camera-speed`                | `camera.SPEED`                  | Float   |
-| `--graph-camera-step`                 | `camera.STEP`                   | Float   |
-| `--graph-camera-pan-speed`            | `camera.PAN_SPEED`              | Float   |
+| `--graph-camera-speed`                | `settings.camera.wheel.zoomSpeed`                  | Float   |
+| `--graph-camera-step`                 | `settings.camera.wheel.zoomStep`                   | Float   |
+| `--graph-camera-pan-speed`            | `settings.camera.wheel.panSpeed`              | Float   |
 
 ### Text Constants
 

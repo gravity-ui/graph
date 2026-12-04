@@ -198,14 +198,14 @@ describe("Resolved graph configuration", () => {
     graph.setConstants({
       selectionLayer: { SELECTABLE_ENTITY_TYPES: [] },
       connection: { LABEL: { INNER_PADDINGS: [1, 2, 3, 4] } },
-      camera: { SPEED: 0 },
+      system: { USABLE_RECT_GAP: 0 },
     });
-    graph.setConstants({ camera: { SPEED: undefined, PAN_SPEED: 2 } });
+    graph.setConstants({ system: { USABLE_RECT_GAP: undefined, GRID_SIZE: 2 } });
     expect(graph.graphConstants.selectionLayer.SELECTABLE_ENTITY_TYPES).toEqual([]);
     expect(graph.graphConstants.connection.LABEL.INNER_PADDINGS).toEqual([1, 2, 3, 4]);
     expect(graph.graphConstants.connection.DEFAULT_Z_INDEX).toBe(100);
-    expect(graph.graphConstants.camera.SPEED).toBe(0);
-    expect(graph.graphConstants.camera.PAN_SPEED).toBe(2);
+    expect(graph.graphConstants.system.USABLE_RECT_GAP).toBe(0);
+    expect(graph.graphConstants.system.GRID_SIZE).toBe(2);
   });
 
   it("copies constructor input, arrays and default objects between graph instances", () => {
@@ -226,10 +226,10 @@ describe("Resolved graph configuration", () => {
     graph.on("colors-changed", colorsChanged);
     graph.on("constants-changed", constantsChanged);
     graph.setColors({ block: { border: "#abcdef" } });
-    graph.setConstants({ camera: { SPEED: 2 } });
-    expect(colorsChanged.mock.calls[0][0].detail.colors).toBe(graph.$graphColors.value);
-    expect(constantsChanged.mock.calls[0][0].detail.constants).toBe(graph.graphConstants);
-    expect(colorsChanged.mock.calls[0][0].detail.colors.anchor.background).toBeDefined();
+    graph.setConstants({ system: { GRID_SIZE: 2 } });
+    expect(colorsChanged.mock.calls[0][0].colors).toBe(graph.$graphColors.value);
+    expect(constantsChanged.mock.calls[0][0].constants).toBe(graph.graphConstants);
+    expect(colorsChanged.mock.calls[0][0].colors.anchor.background).toBeDefined();
   });
 });
 

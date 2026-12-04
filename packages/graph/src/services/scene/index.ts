@@ -5,6 +5,7 @@ export type {
   IGraphScene,
   TSceneElementView,
   TSceneLevel,
+  TSceneLevelRenderHandoverListener,
   TSceneRenderer,
   TSceneRendererState,
   TSceneState,
