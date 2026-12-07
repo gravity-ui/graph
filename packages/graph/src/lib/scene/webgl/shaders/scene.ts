@@ -37,8 +37,8 @@ vec4 sceneBase(float styleId, float slot) {
   return texelFetch(scene_styles, ivec2(int(slot) + ${PART_SLOTS}, int(styleId)), 0);
 }
 
-// depthOf(): larger is nearer. The key is the root's dense depth key and the sub is absolute (the sub base of a child
-// element included), so a width change only changes scene_subs. key * scene_subs + sub stays below 2^23: exact floats.
+// Larger root keys are nearer. A child's sub-order includes its base within the root.
+// key * scene_subs + sub stays below 2^23 so the result is exact in a float.
 float sceneDepth(float key, float sub) {
   return (key * scene_subs + sub + 1.0) / (${DEPTH_INDICES}.0 + 1.0);
 }

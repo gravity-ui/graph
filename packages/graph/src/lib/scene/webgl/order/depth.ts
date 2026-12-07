@@ -2,7 +2,7 @@
 import type { TSceneChange } from "../../types";
 
 /**
- * The depth layout. Owner elements (roots) take dense keys over at most 2^BAND_BITS zIndex bands, sharing the depth
+ * The depth layout. Owner elements (roots) take ordered keys over at most 2^BAND_BITS zIndex bands, sharing the depth
  * budget regardless of their band. Every key has 2^subBits sub-orders for the primitives of its root and of its child
  * elements; `subBits` is at least MIN_SUB_BITS and follows the root with the most primitives (`SceneDepth.subBits`).
  * keys x 2^subBits must stay within 2^INDEX_BITS depth indices, the headroom under a 24-bit depth buffer.
@@ -42,18 +42,13 @@ export function movesInDepth(change: TSceneChange): boolean {
   return change.type === "update" && (!fields || fields.has("zIndex") || fields.has("order"));
 }
 
-type TEntry = { readonly id: string; readonly order: number };
+const UNASSIGNED_KEY = -1;
+type TEntry = { readonly id: string; readonly order: number; key: number };
 
 /**
- * Dense keys for scene elements over all zIndex bands, by band and then by order; reports elements whose key changed.
- * `set` and `delete` only record the change; the changed bands are rebuilt and renumbered once, by the next
- * `renumber`, `keyOf` or `takeChanged`, so N changes between two frames cost one pass (review C1). Rebuilding a band
- * drops stale entries, sorts the new ones and merges them: O(n + k log k). A band is renumbered when it changed or when
- * a lower band changed its size, which moves its first key.
- *
- * It also keeps the sub-order width (`subBits`): the number of sub-orders each root needs (`setSubCount`, its
- * primitives with its child elements') sets the width once per renumber, raised or lowered to the widest root. A width
- * change moves no key: instances keep their absolute subs and the shader multiplies the key by `2^subBits`.
+ * Ordered integer keys for roots. Rebuild dirty bands once per frame and fit moved entries between the retained
+ * neighbours. A compact relayout restores space if an interval fills up or the sub-order width reduces capacity.
+ * `setSubCount` includes the owner's children. The shader multiplies the root key by 2^subBits.
  */
 export class SceneDepth {
   /** Entries per zIndex, sorted by order as of the last renumber. */
@@ -66,8 +61,10 @@ export class SceneDepth {
   /** Entries set since the last renumber, by zIndex. */
   private readonly added = new Map<number, TEntry[]>();
   private readonly dirtyBands = new Set<number>();
-  /** The first key of every band at the last renumber. */
-  private offsets = new Map<number, number>();
+  /** Upper bound on any assigned key, so a change of sub-order width can reclaim the key budget. */
+  private highestKey = -1;
+  /** Once a shader can observe absolute depth, retain the original contiguous ranks for this replay. */
+  private denseOffsets?: Map<number, number>;
   private readonly keys = new Map<string, number>();
   private readonly changed = new Set<string>();
   /** Elements whose own zIndex or order was set since `takeSet`. */
@@ -118,7 +115,7 @@ export class SceneDepth {
       this.uncount(previous);
       this.dirtyBands.add(previous);
     }
-    const entry: TEntry = { id, order };
+    const entry: TEntry = { id, order, key: UNASSIGNED_KEY };
     this.entryOf.set(id, entry);
     this.zIndexOf.set(id, zIndex);
     this.counts.set(zIndex, (this.counts.get(zIndex) ?? 0) + 1);
@@ -177,9 +174,8 @@ export class SceneDepth {
   }
 
   /**
-   * The elements whose own zIndex or order was set since the last call. Unlike `takeChanged`, it leaves out the
-   * elements whose key only moved because the dense ranks of their band were renumbered: their order relative to each
-   * other did not change.
+   * The elements whose own zIndex or order was set since the last call. Reassigning keys to make room
+   * preserves the relative order of the other elements.
    */
   public takeSet(): string[] {
     const ids = [...this.own];
@@ -187,41 +183,96 @@ export class SceneDepth {
     return ids;
   }
 
-  /**
-   * Sets the width, then rebuilds the changed bands and renumbers the keys of every band that changed or whose first
-   * key moved; nothing to do without changes since the last call. Throws a RangeError when the owners times the width
-   * exceed the depth indices, before any key changes.
-   */
+  /** Switches even an already populated scene before its next flush. A renderer replay starts with a new allocator. */
+  public preserveDenseKeys(): boolean {
+    if (this.denseOffsets) return false;
+    this.denseOffsets = new Map();
+    for (const zIndex of this.bands.keys()) this.dirtyBands.add(zIndex);
+    return true;
+  }
+
   public renumber(): void {
     if (this.dirtyBands.size === 0 && !this.widthDirty) return;
-    if (this.widthDirty) {
-      this.width = this.computeWidth();
-      this.widthDirty = false;
-    }
+    if (this.widthDirty) this.width = this.computeWidth();
     this.assertCapacity();
-    if (this.dirtyBands.size === 0) return;
+    this.widthDirty = false;
+    const capacity = DEPTH_INDICES / 2 ** this.width;
+    if (!this.dirtyBands.size && this.highestKey < capacity) return;
+
     for (const zIndex of this.dirtyBands) this.rebuildBand(zIndex);
-    const zIndexes = [...this.bands.keys()].sort((a, b) => a - b);
-    const offsets = new Map<number, number>();
-    let offset = 0;
-    for (const zIndex of zIndexes) {
-      const entries = this.bands.get(zIndex) ?? [];
-      offsets.set(zIndex, offset);
-      if (this.dirtyBands.has(zIndex) || this.offsets.get(zIndex) !== offset) this.renumberBand(entries, offset);
-      offset += entries.length;
+    const ordered = [...this.bands.entries()].sort((a, b) => a[0] - b[0]);
+    if (this.denseOffsets) {
+      const offsets = new Map<number, number>();
+      let offset = 0;
+      for (const [zIndex, entries] of ordered) {
+        offsets.set(zIndex, offset);
+        if (this.dirtyBands.has(zIndex) || this.denseOffsets.get(zIndex) !== offset) {
+          for (let rank = 0; rank < entries.length; rank++) this.assignKey(entries[rank], offset + rank);
+        }
+        offset += entries.length;
+      }
+      this.denseOffsets = offsets;
+      this.highestKey = offset - 1;
+    } else if (this.highestKey >= capacity || !this.keys.size || !this.placeBetweenNeighbours(ordered, capacity)) {
+      // A spare key between neighbours is sufficient for a single move. At full capacity every key is used.
+      const spacing = Math.min(2, Math.floor((capacity + 1) / (this.entryOf.size + 1)));
+      let key = spacing - 1;
+      this.highestKey = -1;
+      for (const [, entries] of ordered) {
+        for (const entry of entries) {
+          this.assignKey(entry, key);
+          key += spacing;
+        }
+      }
     }
-    this.offsets = offsets;
     this.dirtyBands.clear();
   }
 
-  private renumberBand(entries: readonly TEntry[], offset: number): void {
-    entries.forEach((entry, rank) => {
-      const key = offset + rank;
-      if (this.keys.get(entry.id) !== key) {
-        this.keys.set(entry.id, key);
-        this.changed.add(entry.id);
+  /** Fixed keys bound a run of newly inserted or moved roots, even when it crosses a band boundary. */
+  private placeBetweenNeighbours(bands: [number, TEntry[]][], capacity: number): boolean {
+    const updates: { entry: TEntry; key: number }[] = [];
+    const pending: TEntry[] = [];
+    let lower = -1;
+    const fit = (upper: number): boolean => {
+      if (upper - lower - 1 < pending.length) return false;
+      const spacing = Math.min(2, Math.floor((upper - lower) / (pending.length + 1)));
+      for (let i = 0; i < pending.length; i++) {
+        const entry = pending[i];
+        const previous = this.keys.get(entry.id);
+        const key =
+          pending.length === 1 && previous !== undefined && lower < previous && previous < upper
+            ? previous
+            : lower + (i + 1) * spacing;
+        updates.push({ entry, key });
       }
-    });
+      pending.length = 0;
+      return true;
+    };
+    for (const [zIndex, entries] of bands) {
+      if (!this.dirtyBands.has(zIndex)) {
+        if (pending.length && !fit(entries[0].key)) return false;
+        lower = entries[entries.length - 1].key;
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.key === UNASSIGNED_KEY) pending.push(entry);
+        else {
+          if (pending.length && !fit(entry.key)) return false;
+          lower = entry.key;
+        }
+      }
+    }
+    if (pending.length && !fit(capacity)) return false;
+    for (const { entry, key } of updates) this.assignKey(entry, key);
+    return true;
+  }
+
+  private assignKey(entry: TEntry, key: number): void {
+    entry.key = key;
+    this.highestKey = Math.max(this.highestKey, key);
+    if (this.keys.get(entry.id) === key) return;
+    this.keys.set(entry.id, key);
+    this.changed.add(entry.id);
   }
 
   private countWidth(bits: number, delta: number): void {

@@ -452,6 +452,7 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       mixedPlan?: { plan?: object };
       pathGroupsOf: Map<string, Set<{ lines: { ranges: { revision: number } } }>>;
     };
+    const currentMixedPlan = () => probe.mixedPlan?.plan;
     // Route the small fixture through the same mixed pass as a large graph.
     probe.hasMixedVertexWork = () => true;
     const prepare = probe.prepareMixedPlane;
@@ -488,14 +489,14 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
     render();
     const samePayload = opaque.lines.ranges.revision === revision;
     const order = probe.stockOrder?.ordered;
-    const plan = probe.mixedPlan?.plan;
+    const plan = currentMixedPlan();
     const original = pixels();
     graph.api.updateConnection("edge", { targetPortId: "alternate" });
     await new Promise(requestAnimationFrame);
     const reconnected = render();
     const actual = pixels();
     const sameOrder = Boolean(order) && order === probe.stockOrder?.ordered;
-    const samePlan = Boolean(plan) && plan === probe.mixedPlan?.plan;
+    const samePlan = Boolean(plan) && plan === currentMixedPlan();
     probe.stockOrder = undefined;
     probe.mixedPlan = undefined;
     render();
@@ -512,9 +513,24 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       bounds: { minX: 30, minY: 30, maxX: 70, maxY: 70 },
       primitives: [{ kind: "rect", x: 30, y: 30, width: 40, height: 40, fill: "#111111" }],
     });
+    const hiddenHalo = { halo: { visible: false } };
+    scene.store.setStyle("cover", scene.store.defineStyle({ parts: hiddenHalo }));
     const interleaved = render();
     scene.store.update("cover", { zIndex: 1000000 });
     const separated = render();
+    const upperPlan = currentMixedPlan();
+    const raised = scene.store.defineStyle({ raise: 1, parts: hiddenHalo });
+    scene.store.setStyle("cover", raised);
+    render();
+    const retainedAfterRaise = Boolean(upperPlan) && upperPlan === currentMixedPlan();
+
+    scene.store.setStyle(state.getViewComponent()!.getSceneElementId(), raised);
+    render();
+    const sharedPlan = currentMixedPlan();
+    const shown = pixels();
+    scene.store.replaceStyles(new Map([[raised, { raise: 1, parts: { line: { visible: false } } }]]));
+    render();
+    const hidden = pixels();
     connections.unobservePort("alternate", scene);
     return {
       initial,
@@ -526,6 +542,9 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       narrow,
       interleaved,
       separated,
+      retainedAfterRaise,
+      invalidatedSharedPlan: Boolean(sharedPlan) && sharedPlan !== currentMixedPlan(),
+      sharedStyleHidLine: shown.some((value, i) => value !== hidden[i]),
       changedStroke: actual.some((value, i) => original[i] !== value),
       matchesFresh: actual.every((value, i) => fresh[i] === value),
       error: gl.getError(),
@@ -541,6 +560,9 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
     narrow: true,
     interleaved: false,
     separated: true,
+    retainedAfterRaise: true,
+    invalidatedSharedPlan: true,
+    sharedStyleHidLine: true,
     changedStroke: true,
     matchesFresh: true,
     error: 0,

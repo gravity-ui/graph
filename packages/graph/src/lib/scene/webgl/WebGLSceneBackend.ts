@@ -311,6 +311,8 @@ class WebGLSceneBackend implements ISceneBackend {
   private opaqueOwnerRevision = 0;
   private readonly visibilityOwners = new Set<string>();
   private mixedRootsSeparated?: boolean;
+  /** Logical upper bound of all visible roots painted by the separated lower pass. */
+  private maxLowerZIndex = -Infinity;
   private readonly mixedResizes: TMixedResize<TBatch>[] = [];
   private mixedOwnershipRevision = 0;
   private readonly mixedBands = new MixedStockDepthBands<TBatch>();
@@ -635,13 +637,24 @@ class WebGLSceneBackend implements ISceneBackend {
     const next = this.styles.hiddenParts;
     const order = this.styles.orderHiddenParts;
     let visibilityChanged = false;
+    let lowerVisibilityChanged = false;
+    const store = this.store;
     const changedOrder = new Set<number>();
     for (let row = 0; row < Math.max(previous.length, next.length); row++) {
-      if ((previous[row] ?? 0) !== (next[row] ?? 0)) visibilityChanged = true;
+      if ((previous[row] ?? 0) !== (next[row] ?? 0)) {
+        visibilityChanged = true;
+        // A shared row also affects paths painted by children of a connection. A retired row can have no users.
+        lowerVisibilityChanged ||=
+          !this.mixedPlan?.plan ||
+          !store ||
+          store.getStyles() !== styles ||
+          row === 0 ||
+          store.hasStyleUser(row, this.mayPaintLowerPlane);
+      }
       if ((previousOrder[row] ?? 0) !== (order[row] ?? 0)) changedOrder.add(row);
     }
     if (visibilityChanged) {
-      this.invalidatePathPlans();
+      this.invalidatePathPlans(lowerVisibilityChanged);
       this.scheduleRevision++;
       this.visibilityStateRevision++;
     }
@@ -932,8 +945,22 @@ class WebGLSceneBackend implements ISceneBackend {
     const ownershipChanged = change.type !== "update" || !fields || fields.has("parent") || fields.has("entityType");
     if (ownershipChanged) this.mixedOwnershipRevision++;
     if (ownershipChanged || fields?.has("hidden") || movesInDepth(change)) {
-      this.mixedRootsSeparated = undefined;
-      this.invalidatePathPlans();
+      // Moving an upper root strictly above the entire lower pass preserves its membership and painter order.
+      // cachedMixedPlane still compares upper draws and layouts. Other simultaneous changes take the usual path.
+      const upperOrderOnly =
+        !ownershipChanged &&
+        this.mixedRootsSeparated === true &&
+        element.parent === undefined &&
+        element.entityType !== "connection" &&
+        fields !== undefined &&
+        [...fields].every((field) => field === "zIndex" || field === "order" || field === "styleId") &&
+        this.zIndexOf(element) > this.maxLowerZIndex;
+      if (upperOrderOnly) {
+        this.stockOrder = undefined;
+      } else {
+        this.mixedRootsSeparated = undefined;
+        this.invalidatePathPlans();
+      }
     } else if (fields) {
       for (const field of fields) {
         if (field === "x" || field === "y" || field === "bounds" || field === "primitives" || field === "styleId")
@@ -970,7 +997,7 @@ class WebGLSceneBackend implements ISceneBackend {
     const restyled = changed("styleId");
     const write = changed("x") || changed("y") || hiddenChanged || restyled;
     const partsChanged = write && this.writeElement(element, restyled);
-    if (partsChanged) this.invalidatePathPlans();
+    if (partsChanged) this.invalidatePathPlans(!this.mixedPlan?.plan || this.mayPaintLowerPlane(element));
     if (!fields || fields.size !== 1 || !restyled || partsChanged) this.scheduleRevision++;
     // The store sends no update to what is nested in an element whose hidden flag changed.
     if (hiddenChanged) {
@@ -1042,11 +1069,8 @@ class WebGLSceneBackend implements ISceneBackend {
       if (element) this.writeElement(element);
       this.writeChildren(id);
     }
-    // The width of this batch: a change rewrites nothing, the frame's `scene_subs` and the translucent order take it.
     this.stats.subBits = this.depth.subBits;
-    // Only an element whose own zIndex or order was set can change the order of the translucent elements among
-    // themselves. A raise renumbers the dense ranks of its whole band, but the others keep their order, so their
-    // levels stand. Children move with their parent.
+    // Reassigning keys preserves relative order. Only explicitly reordered roots and their children can change levels.
     for (const id of this.depth.takeSet()) {
       this.levels.reordered(id);
       for (const child of this.store?.childrenOf(id) ?? []) this.levels.reordered(child.id);
@@ -1175,10 +1199,25 @@ class WebGLSceneBackend implements ISceneBackend {
     this.elements.delete(id);
   }
 
-  private invalidatePathPlans(): void {
-    this.mixedPlan = undefined;
+  private preserveEffectDepth(): void {
+    if (!this.depth.preserveDenseKeys()) return;
+    this.mixedBands.clear();
+    this.stockPlan = undefined;
+    this.invalidatePathPlans();
+    this.clearTranslucentCommands();
+  }
+
+  private readonly mayPaintLowerPlane = (element: TSceneElement): boolean => {
+    const root = this.elements.get(this.rootIdOf(element));
+    return !root || root.entityType === "connection";
+  };
+
+  private invalidatePathPlans(invalidateMixed = true): void {
+    if (invalidateMixed) {
+      this.mixedPlan = undefined;
+      this.mixedResizes.length = 0;
+    }
     this.stockOrder = undefined;
-    this.mixedResizes.length = 0;
   }
 
   private clearTranslucentCommands(): void {
@@ -1284,6 +1323,7 @@ class WebGLSceneBackend implements ISceneBackend {
 
   private spriteBatch(sprite: TSprite): TBatch | undefined {
     const { image, effect } = sprite;
+    if (effect) this.preserveEffectDepth();
     if (!image.complete || !image.naturalWidth || !image.naturalHeight || this.rejectedSpriteImages.has(image))
       return undefined;
     let source = this.spriteImages.get(image);
@@ -1842,6 +1882,8 @@ class WebGLSceneBackend implements ISceneBackend {
    */
   private pathGroupOf(primitive: TPathPrimitive): TPathGroup {
     const effect = primitive.effect ? toPathEffect(primitive.effect.effect) : undefined;
+    // These two built-in fragments and their clones never read or write absolute depth.
+    if (effect && !MIXED_EFFECT_PROGRAMS.has(effect.programKey)) this.preserveEffectDepth();
     const pass: TPass = effect || isTranslucentPaint(primitive.stroke.color) ? "translucent" : "opaque";
     const strokeUnion = !effect && pass === "translucent" && turnedPolylineStrokes.has(primitive.segments);
     return this.pathGroupFor(pass, effect, primitive.effect, strokeUnion);
@@ -2809,11 +2851,19 @@ class WebGLSceneBackend implements ISceneBackend {
     if (!(Math.max(width, height) <= this.mixedTextureLimit)) return undefined;
     if (this.mixedRootsSeparated === undefined) {
       const roots = [];
+      let highestConnection: TSceneElement | undefined;
+      let highestKey = -Infinity;
       for (const element of this.elements.values()) {
         if (element.parent !== undefined || element.hidden) continue;
-        roots.push({ entityType: element.entityType, key: this.depth.peekKey(element.id) });
+        const key = this.depth.peekKey(element.id);
+        roots.push({ entityType: element.entityType, key });
+        if (element.entityType === "connection" && key > highestKey) {
+          highestKey = key;
+          highestConnection = element;
+        }
       }
       this.mixedRootsSeparated = separatedConnectionDepths(roots);
+      this.maxLowerZIndex = highestConnection ? this.zIndexOf(highestConnection) : -Infinity;
     }
     if (!this.mixedRootsSeparated || !this.hasMixedVertexWork(opaque, translucent, true)) return undefined;
     const plan = this.cachedMixedPlane(opaque, translucent, stockPhysical);

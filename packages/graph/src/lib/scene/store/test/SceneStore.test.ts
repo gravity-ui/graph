@@ -206,6 +206,29 @@ describe("SceneStore", () => {
 });
 
 describe("style rows", () => {
+  it("finds current users of shared, released and reused rows, including connection children", () => {
+    const store = new SceneStore();
+    const block = store.add(input("block", { entityType: "block" }));
+    store.add(input("edge", { entityType: "connection" }));
+    const label = store.add(input("label", { parent: "edge" }));
+    const row = store.defineStyle({});
+    const isConnection = (element: TSceneElement): boolean => store.rootOf(element).entityType === "connection";
+    store.setStyle(block.id, row);
+    expect(store.hasStyleUser(row, isConnection)).toBe(false);
+    expect(store.hasStyleUser(0, isConnection)).toBe(true);
+    store.setStyle(label.id, row);
+    expect(store.hasStyleUser(row, isConnection)).toBe(true);
+    store.delete(label.id);
+    expect(store.hasStyleUser(row, isConnection)).toBe(false);
+    store.setStyle(block.id, 0);
+    store.freeStyle(row);
+    expect(store.hasStyleUser(row, () => true)).toBe(false);
+    const reused = store.defineStyle({ raise: 1 });
+    expect(reused).toBe(row);
+    store.setStyle("edge", reused);
+    expect(store.hasStyleUser(reused, isConnection)).toBe(true);
+  });
+
   const base = {
     id: "a",
     zIndex: 200,

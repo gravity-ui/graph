@@ -326,6 +326,18 @@ export class SceneStore {
     return this.styles;
   }
 
+  /** Whether an element drawing with this style row matches the predicate. */
+  public hasStyleUser(row: number, predicate: (element: TSceneElement) => boolean): boolean {
+    // The implicit default row has no reverse index.
+    const ids = row === 0 ? this.nodes.keys() : this.styleUsers.get(row);
+    if (!ids) return false;
+    for (const id of ids) {
+      const element = this.nodes.get(id)?.element;
+      if (element?.styleId === row && predicate(element)) return true;
+    }
+    return false;
+  }
+
   /** Sets the colour a style's `dim` moves paints towards; a new colour notifies `subscribeStyles` listeners. */
   public setDimColor(color: string): void {
     if (color === this.dimColor) return;
