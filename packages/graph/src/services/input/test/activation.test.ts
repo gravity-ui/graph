@@ -554,6 +554,82 @@ describe("pointer activation", () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("resolves competing graph tools independently of listener order (%s)", (reverse) => {
+    const first = { owner: "tool", claimant: {}, start: jest.fn() };
+    const second = { owner: "tool", claimant: {}, start: jest.fn() };
+    for (const operation of reverse ? [second, first] : [first, second]) {
+      graph.on("dragstart", (event) => event.claim(operation));
+    }
+    const log: string[] = [];
+    graph.on("dragstart", () => log.push("afterDispatch"), { afterDispatch: true });
+    graph.updateSettings({
+      resolveDragClaimConflict(event, claims) {
+        log.push("resolve");
+        expect(event.currentTarget).toBeNull();
+        expect(event.pressEvent.shiftKey).toBe(true);
+        expect(claims.map(({ recipient, phase }) => [recipient === graph, phase])).toEqual([
+          [true, "normal"],
+          [true, "normal"],
+        ]);
+        return claims.find(({ claimant }) => claimant === second.claimant);
+      },
+    });
+
+    send("pointerdown", 50, { shiftKey: true });
+    send("pointermove", 65);
+    send("pointerup", 65);
+
+    expect(log).toEqual(["afterDispatch", "resolve"]);
+    expect(first.start).not.toHaveBeenCalled();
+    expect(second.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a resolver's winner if its claim is withdrawn during resolution", () => {
+    const start = jest.fn();
+    const other = jest.fn();
+    let withdraw: (() => void) | undefined;
+    graph.on("dragstart", (event) => {
+      withdraw = event.claim({ owner: "selected", start });
+    });
+    graph.on("dragstart", (event) => event.claim({ owner: "other", start: other }));
+    graph.updateSettings({
+      resolveDragClaimConflict(_event, claims) {
+        withdraw?.();
+        return claims.find(({ owner }) => owner === "selected");
+      },
+    });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      send("pointerdown", 50);
+      send("pointermove", 65);
+      send("pointerup", 65);
+      expect(start).not.toHaveBeenCalled();
+      expect(other).not.toHaveBeenCalled();
+      expect(graph.blocks.getBlockState("a")?.x).toBe(10);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps capture and normal claims distinct when the resolver stops the graph", () => {
+    const start = jest.fn();
+    graph.on("dragstart", (event) => event.claim({ owner: "capture", start }), { capture: true });
+    graph.on("dragstart", (event) => event.claim({ owner: "normal", start }));
+    const phases: string[] = [];
+    graph.updateSettings({
+      resolveDragClaimConflict(_event, claims) {
+        phases.push(...claims.map((claim) => claim.phase));
+        graph.stop();
+        return claims[1];
+      },
+    });
+
+    send("pointerdown", 50);
+    send("pointermove", 65);
+    expect(phases).toEqual(["capture", "normal"]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("cancels the owner's drop if a release handler removes its source", () => {
     const end = jest.fn();
     const cancel = jest.fn();

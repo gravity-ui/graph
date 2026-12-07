@@ -350,7 +350,9 @@ export class PointerInput {
       pressEvent: down,
       claim: session.claim,
     });
-    if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
+    if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults) return;
+    const resolve = this.graph.rootStore.settings.getConfigFlag("resolveDragClaimConflict");
+    if (!session.chooseOwner(result, resolve) || !this.live(session) || !session.allowDefaults) return;
     const { owner } = session;
     const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
     // Tools can claim Alt+Shift with the primary button. That chord has no default drag.

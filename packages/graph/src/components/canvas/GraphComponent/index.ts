@@ -262,6 +262,7 @@ export class GraphComponent<
       let prevCoords: [number, number] | undefined;
       event.claim({
         owner: this.constructor.name,
+        claimant: this,
         component: this,
         autopanning: autopanning ?? true,
         cursor: dragCursor ?? "grabbing",

@@ -77,6 +77,7 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `minimalisticHoverDelayMs` | number | `60` | Time in milliseconds after pointer motion before the next hover hit test on the `minimalistic` scene level. |
 | `camera` | object | See below | Built-in navigation, zoom limits, wheel behavior and drag edge scrolling. |
 | `canDrag` | `ECanDrag` or an object with pointer overrides | `{ default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED }` | Controls built-in component dragging. An object requires `default` and accepts optional `mouse`, `pen` and `touch` rules. |
+| `resolveDragClaimConflict` | `(event, claims) => claim \| undefined` | `undefined` | Chooses among active drag claims after delivery. See [competing drag claims](./event-model.md#competing-drag-claims). |
 | `scaleFontSize` | number | `1` | Scale factor for font sizes throughout the graph |
 | `showConnectionArrows` | boolean | `true` | Controls visibility of arrows at the end of connections |
 | `useBezierConnections` | boolean | `true` | Use bezier curves for connections instead of straight lines |

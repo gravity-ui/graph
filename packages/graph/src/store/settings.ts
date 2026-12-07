@@ -9,6 +9,7 @@ import type { ISceneBackendModule } from "../lib/scene/renderer/backendTypes";
 import type { TSceneRenderer } from "../lib/scene/types";
 import { defaultGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
 import type { TGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";
+import type { ResolveDragClaimConflict } from "../services/input/press";
 import { mergeDefined } from "../utils/functions/mergeDefined";
 import type { EWheelIntent, TResolveWheelIntent } from "../utils/functions/wheelIntent";
 import { defaultResolveWheelIntent } from "../utils/functions/wheelIntent";
@@ -88,6 +89,8 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
   camera: TCameraSettings;
   /** One rule for all pointers, or a default with overrides for individual pointer types. */
   canDrag: ECanDrag | { default: ECanDrag; mouse?: ECanDrag; pen?: ECanDrag; touch?: ECanDrag };
+  /** Synchronously chooses among competing drag claims after delivery of `dragstart`. */
+  resolveDragClaimConflict?: ResolveDragClaimConflict;
   /**
    * Minimum distance in CSS pixels the pointer must move before a drag operation starts.
    * Helps prevent accidental drags during clicks. Default: 5

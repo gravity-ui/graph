@@ -1360,11 +1360,11 @@ graph.on("click", (gesture) => {
 }, { capture: true });
 ```
 
-**Dragging.** Subscribe to `dragstart` and call `claim({ owner, move, end, cancel })` during delivery. Commit the drop in `end`. Use `cancel` to discard the preview on Escape, pointer cancellation or teardown. Two competing claims suppress the drag. A second finger can start a pinch before the drag threshold. Once the port owns the drag, the original pointer alone moves and finishes it.
+**Dragging.** Subscribe to `dragstart` and call `claim({ owner, move, end, cancel })` during delivery. Commit the drop in `end`. Use `cancel` to discard the preview on Escape, pointer cancellation or teardown. A second finger can start a pinch before the drag threshold. Once the port owns the drag, the original pointer alone moves and finishes it.
 
 Layers that persist built-in component drags can subscribe to `graph.dragService.$state`. On the transition from dragging to idle, the final geometry batch has been flushed. Commit pending changes once when `state.cancelled` is false and discard them when it is true. A document `mouseup` listener runs too late to classify this transition.
 
-If two tools share a modifier, assign them different start targets. For example, a group tool can claim Shift-drag on the body of a block while `ConnectionEditingLayer.canStart` accepts only anchors. Layer registration order does not resolve competing claims.
+If two tools share a modifier, assign them different start targets or use [the drag claim resolver](../system/event-model.md#competing-drag-claims) to choose between them. For example, a group tool can claim Shift-drag on the body of a block while `ConnectionEditingLayer.canStart` accepts only anchors, or the resolver can select a tool by the current editor mode. Layer registration order does not resolve competing claims.
 
 **Camera.** Use `graph.on("camera-change", ({ scale, preventDefault }) => …)` to intercept a proposed change. Subscribe to `graph.$camera` to update UI from the committed position and scale. React uses the synchronous `useGraphEvent` hook for both input and model events.
 

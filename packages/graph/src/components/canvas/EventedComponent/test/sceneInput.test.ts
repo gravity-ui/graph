@@ -123,6 +123,25 @@ describe("scene input delivery", () => {
     return send("pointerup", point, init);
   };
 
+  it.each([false, true])("gives the closer component precedence unless the resolver overrides it (%s)", (override) => {
+    const startChild = jest.fn();
+    const startBlock = jest.fn();
+    button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
+    block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
+    if (override) {
+      graph.updateSettings({
+        resolveDragClaimConflict: (_, claims) => claims.find((claim) => claim.recipient === block),
+      });
+    }
+
+    send("pointerdown", BUTTON);
+    send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
+    send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
+
+    expect(startChild).toHaveBeenCalledTimes(override ? 0 : 1);
+    expect(startBlock).toHaveBeenCalledTimes(override ? 1 : 0);
+  });
+
   it("cancels a one-time background drag claim when the observing component unmounts", () => {
     if (!button) throw new Error("The observing button must be mounted");
     button.claimNextBackgroundDrag({

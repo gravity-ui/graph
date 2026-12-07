@@ -1,7 +1,14 @@
 import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
 
+export type EventDeliveryPhase = "capture" | "normal" | "afterDispatch";
+export type DragClaimContext = {
+  recipient: GraphEventTarget;
+  phase: Exclude<EventDeliveryPhase, "afterDispatch">;
+  signals: readonly AbortSignal[];
+};
 type Delivery = {
   target: GraphEventTarget;
+  phase: EventDeliveryPhase;
   canDecide: boolean;
   getDragSignals?: () => readonly AbortSignal[];
 };
@@ -54,12 +61,17 @@ export class GraphEvent<K extends string = string, T extends GraphEventTarget = 
     event: GraphEventContext<string>,
     target: GraphEventTarget,
     callback: () => void,
-    observing = false,
+    phase: EventDeliveryPhase = "normal",
     getDragSignals?: () => readonly AbortSignal[]
   ): void {
     if (!(event instanceof GraphEvent)) throw new TypeError("Expected a graph event");
     const previous = event.delivery;
-    event.delivery = { target, canDecide: !observing && (previous?.canDecide ?? true), getDragSignals };
+    event.delivery = {
+      target,
+      phase,
+      canDecide: phase !== "afterDispatch" && (previous?.canDecide ?? true),
+      getDragSignals,
+    };
     try {
       return callback();
     } finally {
@@ -67,8 +79,9 @@ export class GraphEvent<K extends string = string, T extends GraphEventTarget = 
     }
   }
 
-  public static dragClaimSignals(event: GraphEvent): readonly AbortSignal[] | undefined {
-    if (!event.delivery?.canDecide) return undefined;
-    return event.delivery.getDragSignals?.() ?? [];
+  public static dragClaimContext(event: GraphEvent): DragClaimContext | undefined {
+    const delivery = event.delivery;
+    if (!delivery?.canDecide || delivery.phase === "afterDispatch") return undefined;
+    return { recipient: delivery.target, phase: delivery.phase, signals: delivery.getDragSignals?.() ?? [] };
   }
 }

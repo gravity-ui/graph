@@ -28,6 +28,8 @@ export type {
   GraphReleaseEvent,
   GraphDragStartEvent,
   GraphDragOperation,
+  GraphDragClaim,
+  ResolveDragClaimConflict,
 } from "./services/input/press";
 export { layerConfig, type LayerConfig } from "./services/LayerConfig";
 export type {

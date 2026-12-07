@@ -1,9 +1,10 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
-import type { GraphEventContext } from "../../graphEvents";
+import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragOperationOptions } from "../drag";
 import { GraphEvent } from "../events/GraphEvent";
+import type { DragClaimContext } from "../events/GraphEvent";
 
 interface GraphInputEvent extends GraphEventContext<string> {
   readonly event: PointerEvent;
@@ -24,11 +25,26 @@ export type GraphDragOperation = Pick<
   "cursor" | "autopanning" | "component" | "suppressTextSelection"
 > & {
   owner: string;
+  /** Instance that offered the operation, if the application needs to distinguish tools with the same name. */
+  claimant?: object;
   start?: PointerDragCallback;
   move?: (event: PointerEvent, world: [number, number], cause: "pointer" | "scene") => void;
   end?: PointerDragCallback;
   cancel?: PointerDragCallback;
 };
+
+export interface GraphDragClaim {
+  readonly owner: string;
+  readonly claimant?: object;
+  readonly recipient: GraphEventTarget;
+  readonly phase: "capture" | "normal";
+}
+
+/** Choose one of the active claims, or return undefined to suppress the drag. */
+export type ResolveDragClaimConflict = (
+  event: GraphDragStartEvent,
+  claims: readonly GraphDragClaim[]
+) => GraphDragClaim | undefined;
 
 export interface GraphDragStartEvent extends GraphInputEvent {
   readonly type: "dragstart";
@@ -70,7 +86,7 @@ type DragStart = {
   type: "dragstart";
   start: CameraPoint;
   pressEvent: PointerEvent;
-  claim(operation: GraphDragOperation, subscriberSignals: readonly AbortSignal[]): () => void;
+  claim(operation: GraphDragOperation, context: DragClaimContext): () => void;
 };
 
 export type RecognizedInput =
@@ -100,8 +116,8 @@ export function createGestureEvent(
   });
   return Object.assign(drag, {
     claim(operation: GraphDragOperation) {
-      const signals = GraphEvent.dragClaimSignals(drag);
-      if (signals) return kind.claim(operation, signals);
+      const context = GraphEvent.dragClaimContext(drag);
+      if (context) return kind.claim(operation, context);
       console.warn("dragstart.claim() must be called during event delivery:", operation.owner);
       return () => {};
     },

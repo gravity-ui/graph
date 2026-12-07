@@ -107,7 +107,7 @@ block.on("dragstart", (gesture) => {
 });
 ```
 
-At `dragstart`, a single claimant receives the press position, the move that reached `dragThreshold`, subsequent moves and either `end` or `cancel`. Competing claims suppress the drag. With no claim, the graph can drag the nearest draggable component or pan the camera. During a captured drag the start target remains hovered. When it ends, hover follows the pointer again.
+At `dragstart`, the winning claimant receives the press position, the move that reached `dragThreshold`, subsequent moves and either `end` or `cancel`. With no claim, the graph can drag the nearest draggable component or pan the camera. During a captured drag the start target remains hovered. When it ends, hover follows the pointer again.
 
 A drag started with the primary button and both Alt and Shift skips the default component drag and camera pan. The graph still delivers `dragstart`, and a tool can claim the drag.
 
@@ -126,6 +126,23 @@ If a target or participating entity disappears during a drag, the operation canc
 A claimed drag commits through `end` on normal completion. Cancelling it through the returned handle, the layer lifetime, or `graph.dragService.cancel()` calls its optional `cancel` callback. A connection tool can still look up its drop port independently of hover.
 
 `graph.dragService.cancel()` cancels component drags, claims and operations created by `startDrag()`. It also suppresses drag starts for pending presses. An active background camera pan or pinch has its own lifetime. Escape, pointer cancellation, loss of pointer capture, window blur, a hidden document or stopping the graph interrupts navigation. To reserve navigation for a tool from the outset, veto `press` or `pinch` start.
+
+#### Competing drag claims
+
+The graph chooses an operation after `dragstart` delivery. If all active claims came from components on the press route, a single claim from the component closest to the target wins. Other conflicts suppress the drag, including its default action, and produce a warning.
+
+Set `resolveDragClaimConflict` to decide among competing claims from your application's tools. The resolver runs synchronously when at least two active claims remain and can override the component-route rule. Return one of the supplied claims to start it, or `undefined` to leave the conflict unresolved.
+
+```ts
+graph.updateSettings({
+  resolveDragClaimConflict(event, claims) {
+    const tool = event.pressEvent.shiftKey && layoutMode ? groupTransfer : connectionEditing;
+    return claims.find((claim) => claim.claimant === tool);
+  },
+});
+```
+
+Each claim includes its diagnostic `owner` name, its delivery `recipient` and `phase`, and the optional `claimant` supplied by the tool. A tool can pass `claimant: this` with its operation so the application can distinguish two instances of the same tool. The graph checks that the chosen claim and the drag session are still active before starting the operation.
 
 ### Two-finger navigation
 

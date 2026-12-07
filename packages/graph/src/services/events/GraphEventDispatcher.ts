@@ -12,7 +12,7 @@ import type {
 } from "../../graphEvents";
 import type { CameraPoint } from "../camera/CameraPoint";
 import { createGestureEvent } from "../input/press";
-import type { GestureEvents, GestureName, GraphClickEvent, RecognizedInput } from "../input/press";
+import type { GestureEvents, GraphClickEvent, RecognizedInput } from "../input/press";
 
 import { GraphEvent } from "./GraphEvent";
 import type { DeliveryOptions } from "./GraphEventListeners";
@@ -65,13 +65,13 @@ export class GraphEventDispatcher {
     this.listeners.deliver(event, "afterDispatch");
   }
 
-  public dispatchGesture(
+  public dispatchGesture<Input extends RecognizedInput>(
     path: readonly EventedComponent[],
     nativeEvent: PointerEvent,
     point: CameraPoint,
-    kind: RecognizedInput,
+    kind: Input,
     options?: DeliveryOptions & { clickDefault?: (event: GraphClickEvent) => void }
-  ): GestureEvents[GestureName] {
+  ): GestureEvents[Input["type"]] {
     const event = createGestureEvent(path[0] ?? this.graph, nativeEvent, point, kind);
     this.listeners.deliver(event, "capture", options);
     for (const component of path) {
@@ -81,7 +81,7 @@ export class GraphEventDispatcher {
     if (!event.propagationStopped) this.listeners.deliver(event, "normal", options);
     this.listeners.deliver(event, "afterDispatch");
     if (event.type === "click" && !event.defaultPrevented) options?.clickDefault?.(event);
-    return event;
+    return event as GestureEvents[Input["type"]];
   }
 
   private deliverGraphListeners(event: GraphEventContext<string>): void {

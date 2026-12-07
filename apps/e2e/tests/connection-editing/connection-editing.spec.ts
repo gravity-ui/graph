@@ -614,6 +614,44 @@ for (const duplicateFirst of [false, true]) {
   });
 }
 
+test("lets the application choose between connection editing and its own Shift-drag tool", async ({ page }) => {
+  await setup(page);
+  await layerPO.addLayer();
+  await layerPO.recordEvents();
+  const appStarts = await page.evaluateHandle(() => {
+    const calls: string[] = [];
+    window.graph.on("dragstart", (event) => {
+      if (event.pressEvent.shiftKey) event.claim({ owner: "AppTool", start: () => calls.push("start") });
+    });
+    return calls;
+  });
+
+  const dragWithTool = async (tool: "app" | "connection"): Promise<void> => {
+    await page.evaluate((preferred) => {
+      window.graph.updateSettings({
+        resolveDragClaimConflict: (_, claims) =>
+          claims.find((claim) =>
+            preferred === "connection"
+              ? claim.claimant instanceof window.GraphModule.ConnectionEditingLayer
+              : claim.owner === "AppTool"
+          ),
+      });
+    }, tool);
+    await page.keyboard.down("Shift");
+    await graphPO.drag({ x: 100, y: 50 }, { x: 600, y: 50 });
+    await page.keyboard.up("Shift");
+  };
+
+  await dragWithTool("app");
+  expect(await appStarts.jsonValue()).toEqual(["start"]);
+  expect(await layerPO.getEventTypes()).toEqual([]);
+
+  await dragWithTool("connection");
+  expect(await appStarts.jsonValue()).toEqual(["start"]);
+  expect(await layerPO.getEventTypes()).toContain("connection-create-start");
+  await appStarts.dispose();
+});
+
 test.describe("ConnectionEditingLayer – port addressing mode", () => {
   test.beforeEach(async ({ page }) => {
     await setup(page);
