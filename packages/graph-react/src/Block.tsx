@@ -69,7 +69,8 @@ export type TGraphBlockProps<T extends TBlock> = {
   /**
    * With `autoHideCanvas={false}`: `true` and `undefined` both keep the canvas block drawn and register the view's
    * presence, so the block's children are hit through it at the detailed level. Passing `false` hands the block over to
-   * the HTML view. See [HTML handover](../../graph/docs/design/scene-decisions.md#html-handover).
+   * the HTML view.
+   * @see https://github.com/gravity-ui/graph/blob/v2/packages/graph/docs/design/scene-decisions.md#html-handover
    */
   canvasVisible?: boolean;
 
