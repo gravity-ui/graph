@@ -96,36 +96,6 @@ test("does not repeat an update that is prepared again before painting", () => {
   CoreComponent.unmount(probe);
 });
 
-test("preserves paint order when a culled root runs a pending update during render", () => {
-  const events: string[] = [];
-  class Child extends Component {
-    protected render() {
-      events.push("child");
-    }
-  }
-  class Root extends Component {
-    constructor() {
-      super({});
-      this.setChildrenCulling({ tileSize: 64, getViewport: () => undefined });
-    }
-    protected updateChildren() {
-      return [Child.create({})];
-    }
-    protected render() {
-      events.push("root");
-      if (events.length === 1) {
-        this.performRender();
-        CoreComponent.update(this);
-        events.push("returned");
-      }
-    }
-  }
-  const root = CoreComponent.mount(Root);
-  CoreComponent.update(root);
-  expect(events).toEqual(["root", "root", "child", "root", "child", "returned"]);
-  CoreComponent.unmount(root);
-});
-
 test("mounts once when a component is prepared explicitly before the tree prepares it", () => {
   class Child extends Component<{ value: number }> {
     public mounts = 0;

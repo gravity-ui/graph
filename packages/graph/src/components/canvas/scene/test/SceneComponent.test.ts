@@ -165,7 +165,7 @@ describe("SceneComponent", () => {
     });
   });
 
-  it("keeps signals read by level methods out of the effect requesting a rebuild", () => {
+  it("keeps signals read by level methods out of the effect requesting a rebuild", (): void => {
     const width = signal(10);
     class ReactiveBox extends Box {
       protected override schematic(): TScenePrimitive[] {
@@ -173,7 +173,7 @@ describe("SceneComponent", () => {
       }
     }
     mount(ReactiveBox);
-    const refresh = jest.fn(() => {
+    const refresh = jest.fn((): void => {
       box.refresh();
       frames(1);
     });
@@ -182,7 +182,7 @@ describe("SceneComponent", () => {
       width.value = 20;
       expect(refresh).toHaveBeenCalledTimes(1);
       refresh();
-      expect(element()?.primitives.some((p) => p.kind === "rect" && p.width === 20)).toBe(true);
+      expect(element()?.primitives.some((p): boolean => p.kind === "rect" && p.width === 20)).toBe(true);
     } finally {
       stop();
     }
