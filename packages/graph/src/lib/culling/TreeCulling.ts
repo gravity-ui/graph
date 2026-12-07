@@ -229,7 +229,8 @@ export class TreeCulling {
       // Painting can remove or re-register a node; nodes it adds or moves are painted from the next frame.
       if (node !== owner && (node.scope !== this || node.freshSlot >= 0)) continue;
       const prepared = node.preparedStamp === stamp;
-      if (prepared) this.preparedPainted++;
+      // A nested paint can replay this node. Count its completed preparation only on the first visit of this walk.
+      if (prepared && node.paintedStamp !== stamp) this.preparedPainted++;
       node.preparedStamp = stamp;
       node.paintedStamp = stamp;
       node.framePrepared = prepared;
