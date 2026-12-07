@@ -51,6 +51,8 @@ const cameraAwareTitle: TStyleRule<typeof CanvasBlock> = {
 /**
  * A camera scale on each level of the default constants (`block.SCALES` [0.125, 0.225, 0.7]): anchors are drawn on the
  * schematic level only, the title from 0.125 on and not on the detailed level, and the running body on minimalistic.
+ * The stock anchor receives hits at the schematic level.
+ * See [Hit levels](../../../../../../packages/graph/docs/design/scene-decisions.md#hit-levels).
  */
 const LEVEL_SCALES: readonly { level: TSceneLevel; scale: number }[] = [
   { level: "minimalistic", scale: 0.18 },
