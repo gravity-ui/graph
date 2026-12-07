@@ -1,7 +1,7 @@
 import React from "react";
 
 import type { Graph } from "@gravity-ui/graph";
-import { GraphBlock, GraphBlockAnchor } from "@gravity-ui/graph-react";
+import { GraphBlock, GraphBlockAnchor, useTagValue } from "@gravity-ui/graph-react";
 import { ArrowRotateRight, Pause, Play } from "@gravity-ui/icons";
 import { Button, Icon } from "@gravity-ui/uikit";
 import type { IconProps } from "@gravity-ui/uikit";
@@ -13,7 +13,6 @@ import type { TStageAction } from "./etlAtScale";
 import { DashedRing, PulseRing, Spinner } from "./htmlEffects";
 import { DEFAULT_STAGE_STATUS, stageStatusColors, stageStatusLabels, statusTag } from "./stageBlock";
 import type { TStageBlock, TStageStatus } from "./stageBlock";
-import { useTagValue } from "./useTagValue";
 
 import "./StageCardView.css";
 
