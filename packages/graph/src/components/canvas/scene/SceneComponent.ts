@@ -420,7 +420,7 @@ export abstract class SceneComponent<
     const previous = this.lastLevels;
     if (this.levelsPending) {
       this.levelsPending = false;
-      untracked(() => this.runLevels());
+      untracked(this.runLevels.bind(this));
     }
     if (
       this.walked &&

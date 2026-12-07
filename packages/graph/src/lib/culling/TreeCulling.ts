@@ -84,6 +84,8 @@ export class TreeCulling {
   private paintOrder?: TPaintOrder;
 
   private readonly visitList: Tree[] = [];
+  // Nested synchronous updates append to the active list and their cleanup also stops the outer paint.
+  private visitCount = 0;
 
   constructor(
     public readonly owner: Tree,
@@ -145,7 +147,9 @@ export class TreeCulling {
       this.painting = false;
       // Frame lists must not keep removed nodes alive until the next traversal.
       this.prepared = [];
-      this.visitList.length = 0;
+      if (this.visitList.length > this.nodes.length + 1) this.visitList.length = this.nodes.length + 1;
+      this.visitList.fill(this.owner, 0, this.visitCount);
+      this.visitCount = 0;
     }
   }
 
@@ -222,9 +226,9 @@ export class TreeCulling {
     const owner = this.owner;
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      if (node === owner || node.published || node.preparedStamp === stamp) list.push(node);
+      if (node === owner || node.published || node.preparedStamp === stamp) list[this.visitCount++] = node;
     }
-    for (let k = 0; k < list.length; k++) {
+    for (let k = 0; k < this.visitCount; k++) {
       const node = list[k];
       // Painting can remove or re-register a node; nodes it adds or moves are painted from the next frame.
       if (node !== owner && (node.scope !== this || node.freshSlot >= 0)) continue;

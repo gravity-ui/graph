@@ -1,4 +1,4 @@
-import { batch } from "@preact/signals-core";
+import { batch, effect, signal } from "@preact/signals-core";
 
 import { Graph } from "../../../../graph";
 import { CoreComponent } from "../../../../lib/CoreComponent";
@@ -163,6 +163,29 @@ describe("SceneComponent", () => {
       frames(1);
       expect(marker.runs).toBe(initial + 1);
     });
+  });
+
+  it("keeps signals read by level methods out of the effect requesting a rebuild", (): void => {
+    const width = signal(10);
+    class ReactiveBox extends Box {
+      protected override schematic(): TScenePrimitive[] {
+        return [{ kind: "rect", x: 0, y: 0, width: width.value, height: 10 }];
+      }
+    }
+    mount(ReactiveBox);
+    const refresh = jest.fn((): void => {
+      box.refresh();
+      frames(1);
+    });
+    const stop = effect(refresh);
+    try {
+      width.value = 20;
+      expect(refresh).toHaveBeenCalledTimes(1);
+      refresh();
+      expect(element()?.primitives.some((p): boolean => p.kind === "rect" && p.width === 20)).toBe(true);
+    } finally {
+      stop();
+    }
   });
 
   it("writes one element from its level methods without being walked", () => {
