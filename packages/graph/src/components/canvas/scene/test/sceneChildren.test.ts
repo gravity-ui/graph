@@ -298,6 +298,70 @@ describe("child scene components", () => {
     expect(graph.getElementOverPoint({ x: 315, y: 15 })).toBe(kept.c1);
   });
 
+  it("tags the direct button, activates the nearest handler, and removes both hooks on unmount", () => {
+    const changes: string[] = [];
+    class Button extends SceneComponent<TChipProps> {
+      public static override entityType = "button";
+      public override getEntityId(): string {
+        return this.props.id;
+      }
+      protected override willMount(): void {
+        super.willMount();
+        this.onHover(function (this: Button, hovered) {
+          changes.push(`${this.props.id}:${hovered}`);
+        });
+        this.onClick(function (this: Button, event) {
+          changes.push(`${this.props.id}:${event.type}`);
+        });
+      }
+      protected override schematic(): TScenePrimitive[] {
+        return [{ kind: "rect", x: this.props.x, y: 10, width: 20, height: 10 }];
+      }
+      protected override updateChildren(): ChildDescriptor[] {
+        return this.props.inner ?? [];
+      }
+    }
+    function button(id: string, x: number, inner?: ChildDescriptor[]): ChildDescriptor {
+      return Button.create({ id, x, inner }, { key: id });
+    }
+
+    mount([button("outer", 5, [button("inner", 15), chip("icon", 40)])]);
+    const inner = graph.getElementOverPoint({ x: 28, y: 15 });
+    if (!(inner instanceof Button)) throw new Error("Missing inner button");
+    const hover = jest.fn();
+    const click = jest.fn();
+    inner.on("pointerenter", hover);
+    inner.on("click", click);
+    const clickAt = (clientX: number): void => {
+      pointer(graph, "pointerdown", { clientX, clientY: 15 });
+      pointer(graph, "pointerup", { clientX, clientY: 15 });
+    };
+
+    move(10, 15);
+    expect(tagged("button", "outer")).toBe(true);
+    move(28, 15);
+    expect([tagged("button", "outer"), tagged("button", "inner")]).toEqual([false, true]);
+    clickAt(28);
+    expect(changes).toEqual(["outer:true", "outer:false", "inner:true", "inner:click"]);
+    expect(events).not.toContain("box:click:none");
+    const enter = hover.mock.calls[0][0];
+    const activation = click.mock.calls[0][0];
+
+    move(50, 15);
+    clickAt(50);
+    expect(changes.slice(-2)).toEqual(["inner:false", "outer:click"]);
+    expect(events).not.toContain("box:click:icon");
+    move(28, 15);
+    box?.setChips([]);
+    frames(3);
+    expect(tagged("button", "inner")).toBe(false);
+    changes.length = 0;
+    inner.dispatchEvent(enter);
+    inner.deliverGesture(activation);
+    expect(changes).toEqual([]);
+    expect(tagged("button", "inner")).toBe(false);
+  });
+
   it("is the pointer's target over its look, above its parent; its click bubbles to the parent unless stopped", () => {
     mount([chip("c1", 5), chip("stop", 40, { stop: true })]);
     expect(graph.getElementOverPoint({ x: 15, y: 15 })).toBe(kept.c1);

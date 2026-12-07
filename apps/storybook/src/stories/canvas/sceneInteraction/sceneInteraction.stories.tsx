@@ -8,7 +8,6 @@ import {
   SceneComponent,
   defineTag,
   hoveredTag,
-  pointerTargetAfter,
 } from "@gravity-ui/graph";
 import type {
   ChildDescriptor,
@@ -47,6 +46,22 @@ function toggleRunning(graph: Graph, id: string): void {
  */
 const BUTTON_SIZE = 32;
 const BUTTON_INSET = 8;
+const BUTTON_FACE = {
+  kind: "rect",
+  part: "button",
+  y: BUTTON_INSET,
+  width: BUTTON_SIZE,
+  height: BUTTON_SIZE,
+  radius: 6,
+  fill: "#e8f0fe",
+} as const;
+const BUTTON_GLYPH = {
+  kind: "circle",
+  part: "glyph",
+  cy: BUTTON_INSET + BUTTON_SIZE / 2,
+  r: 6,
+  fill: "#1a73e8",
+} as const;
 
 /** The 1px border of GraphBlock's wrapper (`.graph-block-wrapper`): the HTML's offsets start inside it. */
 const WRAPPER_BORDER = 1;
@@ -56,9 +71,7 @@ type TRunButtonProps = TGraphComponentProps & { blockId: string; width: number }
 /** A run button at the block's top right: a rounded square and a dot, on the schematic and detailed levels. */
 class RunButton extends SceneComponent<TRunButtonProps> {
   public static override entityType = "runButton";
-
   public declare readonly __styleParts?: TStyleParts<"button" | "glyph">;
-
   public override readonly cursor = "pointer";
 
   public override getEntityId(): string {
@@ -67,39 +80,18 @@ class RunButton extends SceneComponent<TRunButtonProps> {
 
   protected override willMount(): void {
     super.willMount();
-    // The button is tagged only while hit directly; its block stays tagged over the child.
-    this.listenEvents(["pointerenter", "pointerleave"], (event) => {
-      this.setHoveredTag(pointerTargetAfter(event) === this);
-    });
-    this.on("click", (event) => {
-      // The button's click is its own: it does not select the block.
-      event.stopPropagation();
-      toggleRunning(this.context.graph, this.props.blockId);
-    });
+    this.onHover();
+    this.onClick(() => toggleRunning(this.context.graph, this.getEntityId()));
   }
 
-  /** Too small to click on the minimalistic level: no look, so not hit there either. */
   protected override minimalistic(): readonly TScenePrimitive[] {
     return [];
   }
 
-  /** The detailed level takes this list too (no `detailed` method). */
   protected override schematic(): readonly TScenePrimitive[] {
     const x = this.props.width - BUTTON_INSET - BUTTON_SIZE;
-    const half = BUTTON_SIZE / 2;
-    return [
-      {
-        kind: "rect",
-        part: "button",
-        x,
-        y: BUTTON_INSET,
-        width: BUTTON_SIZE,
-        height: BUTTON_SIZE,
-        radius: 6,
-        fill: "#e8f0fe",
-      },
-      { kind: "circle", part: "glyph", cx: x + half, cy: BUTTON_INSET + half, r: 6, fill: "#1a73e8" },
-    ];
+    const glyph = { ...BUTTON_GLYPH, cx: x + BUTTON_SIZE / 2 };
+    return [{ ...BUTTON_FACE, x }, glyph];
   }
 }
 
@@ -208,8 +200,8 @@ function StageHtml({ graph, block }: { graph: Graph; block: TBlock }): React.JSX
             right: BUTTON_INSET - WRAPPER_BORDER,
             width: BUTTON_SIZE,
             height: BUTTON_SIZE,
-            borderRadius: 6,
-            background: "#e8f0fe",
+            borderRadius: BUTTON_FACE.radius,
+            background: BUTTON_FACE.fill,
             cursor: "pointer",
           }}
         />

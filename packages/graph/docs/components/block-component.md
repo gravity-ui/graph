@@ -312,11 +312,12 @@ under the anchors) or the other way round.
 
 `hoveredTag` is written by components on themselves, for styles only. The library `Block` tags itself while the
 pointer is on it or on any of its descendants, as CSS `:hover`. Override `isHoveredBy(target)` to change that: for
-example, `return target === this;` for a block that is not hovered over its children. A custom child tags itself only
-if it does so, as the `CloseButton` below does while it is the target.
+example, `return target === this;` to hover only the block body. A scene child can call `this.onHover()` in
+`willMount` to tag itself on direct pointer entry and clear the tag on exit. An optional callback receives the
+new hover state. Use `this.onClick(handler)` to handle a bubbling click at the child.
 
 ```typescript
-import { CanvasBlock, SceneComponent, hoveredTag, pointerTargetAfter } from "@gravity-ui/graph";
+import { CanvasBlock, SceneComponent, hoveredTag } from "@gravity-ui/graph";
 import type { ChildDescriptor, Graph, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
 
 declare const graph: Graph;
@@ -331,14 +332,8 @@ class CloseButton extends SceneComponent<TGraphComponentProps & { blockId: strin
 
   protected override willMount(): void {
     super.willMount();
-    // Hovered while it is the pointer's target: its own choice.
-    this.listenEvents(["pointerenter", "pointerleave"], (event) => {
-      this.setHoveredTag(pointerTargetAfter(event) === this);
-    });
-    this.on("click", (event) => {
-      event.stopPropagation();
-      this.context.graph.api.deleteSelected();
-    });
+    this.onHover();
+    this.onClick(() => this.context.graph.api.deleteSelected());
   }
 
   protected override minimalistic(): readonly TScenePrimitive[] {
