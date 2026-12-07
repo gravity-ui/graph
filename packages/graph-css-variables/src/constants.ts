@@ -14,9 +14,9 @@ export const DEFAULT_CSS_VARIABLES_LAYER_PROPS: Partial<CSSVariablesLayerProps> 
 };
 
 /**
- * Mapping of CSS variables to graph colors and constants
+ * Mapping of CSS color variables to graph colors
  */
-export const CSS_VARIABLE_MAPPINGS: CSSVariableMappings = [
+export const COLOR_MAPPINGS: CSSVariableMappings = [
   // Canvas colors
   {
     cssVariable: "--graph-canvas-background",
@@ -100,7 +100,9 @@ export const CSS_VARIABLE_MAPPINGS: CSSVariableMappings = [
     typeConverter: CSSVariableType.COLOR,
   },
   { cssVariable: "--graph-selection-border", graphPath: "selection.border", typeConverter: CSSVariableType.COLOR },
+];
 
+export const CONSTANT_MAPPINGS: CSSVariableMappings = [
   // Block constants
   { cssVariable: "--graph-block-width", graphPath: "block.WIDTH", typeConverter: CSSVariableType.FLOAT },
   { cssVariable: "--graph-block-height", graphPath: "block.HEIGHT", typeConverter: CSSVariableType.FLOAT },
@@ -112,11 +114,6 @@ export const CSS_VARIABLE_MAPPINGS: CSSVariableMappings = [
   { cssVariable: "--graph-grid-size", graphPath: "system.GRID_SIZE", typeConverter: CSSVariableType.INT },
   { cssVariable: "--graph-usable-rect-gap", graphPath: "system.USABLE_RECT_GAP", typeConverter: CSSVariableType.FLOAT },
 
-  // Camera constants
-  { cssVariable: "--graph-camera-speed", graphPath: "camera.SPEED", typeConverter: CSSVariableType.FLOAT },
-  { cssVariable: "--graph-camera-step", graphPath: "camera.STEP", typeConverter: CSSVariableType.FLOAT },
-  { cssVariable: "--graph-camera-pan-speed", graphPath: "camera.PAN_SPEED", typeConverter: CSSVariableType.FLOAT },
-
   // Text constants
   {
     cssVariable: "--graph-text-base-font-size",
@@ -124,6 +121,18 @@ export const CSS_VARIABLE_MAPPINGS: CSSVariableMappings = [
     typeConverter: CSSVariableType.FLOAT,
   },
   { cssVariable: "--graph-text-padding", graphPath: "text.PADDING", typeConverter: CSSVariableType.FLOAT },
+];
+
+export const SETTINGS_MAPPINGS: CSSVariableMappings = [
+  { cssVariable: "--graph-camera-speed", graphPath: "camera.wheel.zoomSpeed", typeConverter: CSSVariableType.FLOAT },
+  { cssVariable: "--graph-camera-step", graphPath: "camera.wheel.zoomStep", typeConverter: CSSVariableType.FLOAT },
+  { cssVariable: "--graph-camera-pan-speed", graphPath: "camera.wheel.panSpeed", typeConverter: CSSVariableType.FLOAT },
+];
+
+export const CSS_VARIABLE_MAPPINGS: CSSVariableMappings = [
+  ...COLOR_MAPPINGS,
+  ...CONSTANT_MAPPINGS,
+  ...SETTINGS_MAPPINGS,
 ];
 
 /**

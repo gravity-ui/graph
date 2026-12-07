@@ -26,7 +26,13 @@ interface Args {
 
 function PolylineBends({ renderer, bend, repeatVertex, width, pattern, view }: Args) {
   const { graph, setEntities, start, updateEntities } = useGraph({
-    settings: { renderer, connection: MultipointConnection, showConnectionArrows: false, showConnectionLabels: false },
+    settings: {
+      camera: { scaleMax: 8 },
+      renderer,
+      connection: MultipointConnection,
+      showConnectionArrows: false,
+      showConnectionLabels: false,
+    },
     viewConfiguration,
   });
   const activeRenderer = useSignal(graph.scene.$renderer);
@@ -75,7 +81,6 @@ function PolylineBends({ renderer, bend, repeatVertex, width, pattern, view }: A
         x: Math.round(width / 2 - (detail ? 155 : 255) * scale),
         y: Math.round(height / 2 - (detail ? 215 : 160) * scale),
         scale,
-        scaleMax: 8,
       });
     });
   }, [graph, view]);

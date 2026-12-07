@@ -29,12 +29,7 @@ const RenderBlock = ({ graph, block }: { graph: Graph; block: TBlock }) => {
 
 // Storybook Component Template
 const DevToolsStoryComponent = (args: LayerPublicProps<typeof DevToolsLayer>) => {
-  const { graph } = useGraph({
-    settings: {
-      canZoomCamera: true,
-      canDragCamera: true,
-    },
-  });
+  const { graph } = useGraph({});
 
   // Add the DevToolsLayer using the useLayer hook
   useLayer(graph, DevToolsLayer, {
@@ -104,13 +99,7 @@ import '@gravity-ui/graph-react/styles.css';
 import '@gravity-ui/graph-devtools/styles.css';
 
 function MyGraphWithDevTools() {
-  const { graph } = useGraph({
-    settings: {
-      canZoomCamera: true,
-      canDragCamera: true,
-    }
-    /* Other graph config */
-  });
+  const { graph } = useGraph({});
 
   // Add the DevToolsLayer with desired options
   useLayer(graph, DevToolsLayer, {

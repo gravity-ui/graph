@@ -7,8 +7,10 @@ import {
   filterSupportedCSSChanges,
   mapCSSChangesToGraphColors,
   mapCSSChangesToGraphConstants,
+  mapCSSChangesToGraphSettings,
   mapGraphColorsToCSSVariables,
   mapGraphConstantsToCSSVariables,
+  mapGraphSettingsToCSSVariables,
   type CSSVariableChange,
   type CSSVariableMapping,
   type CSSVariableMappings,
@@ -45,7 +47,9 @@ const colorsPatch = mapCSSChangesToGraphColors(changes);
 const constantsPatch = mapCSSChangesToGraphConstants(changes);
 graph.setColors(colorsPatch);
 graph.setConstants(constantsPatch);
+graph.updateSettings(mapCSSChangesToGraphSettings(changes));
 const colors: TGraphColors = graph.graphColors;
 const colorVariables: Record<string, string> = mapGraphColorsToCSSVariables(colors);
 const constantVariables: Record<string, string> = mapGraphConstantsToCSSVariables(graph.graphConstants);
-void [configured, mappings, supported, debugDefault, colorVariables, constantVariables];
+const settingsVariables: Record<string, string> = mapGraphSettingsToCSSVariables(graph.rootStore.settings.asConfig);
+void [configured, mappings, supported, debugDefault, colorVariables, constantVariables, settingsVariables];

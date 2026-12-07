@@ -2,28 +2,29 @@ import type { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { CursorLayerCursorTypes } from "../../components/canvas/layers/cursorLayer/CursorLayer";
 
 /**
- * Options for creating a custom drag operation via DragService.startOperation()
+ * Options for creating a custom drag operation via DragService.startDrag()
  */
 export type DragOperationOptions = {
   /** Document to attach listeners to. Defaults to graph canvas document if not provided */
   document?: Document;
   /** Cursor to show during drag */
   cursor?: CursorLayerCursorTypes;
+  /** Capture graph pointer events for this component while the drag is active. */
   component?: GraphComponent;
   /** Enable autopanning when dragging near edges */
   autopanning?: boolean;
-  /** Stop drag when mouse leaves the document */
-  stopOnMouseLeave?: boolean;
+  /** Stop drag when the pointer leaves the document */
+  stopOnPointerLeave?: boolean;
   /**
-   * Minimum distance in pixels the mouse must move before drag starts.
+   * Minimum distance in CSS pixels the pointer must move before drag starts.
    * If not set, uses graph's dragThreshold setting.
    */
   threshold?: number;
   /**
    * Initial event to use for threshold calculation.
-   * If not set, uses the first mousemove event.
+   * If not set, uses the first movement as the origin.
    */
-  initialEvent?: MouseEvent;
+  initialEvent?: PointerEvent;
   /**
    * Blocks browser text selection for the drag session.
    * @default true
@@ -35,12 +36,17 @@ export type DragOperationOptions = {
  * Callbacks for custom drag operation lifecycle
  */
 export type DragOperationCallbacks = {
-  /** Called when drag starts (first mousemove after mousedown) */
-  onStart?: (event: MouseEvent, coords: [number, number]) => void;
-  /** Called on each mousemove during drag */
-  onUpdate?: (event: MouseEvent, coords: [number, number]) => void;
-  /** Called when drag ends (mouseup) */
-  onEnd?: (event: MouseEvent, coords: [number, number]) => void;
+  /** Called when movement reaches the threshold */
+  onStart?: (event: PointerEvent, coords: [number, number]) => void;
+  /** Called on movement and when autopanning moves the camera */
+  onUpdate?: (event: PointerEvent, coords: [number, number], cause: "pointer" | "scene") => void;
+  /** Called when the initiating button is released */
+  onEnd?: (event: PointerEvent, coords: [number, number]) => void;
+  /**
+   * Called with the last pointer event and coordinates on cancellation. Calling DragService.cancel()
+   * falls back to onEnd when this is omitted. Pointer cancellation discards the operation.
+   */
+  onCancel?: (event: PointerEvent, coords: [number, number]) => void;
 };
 
 /**
@@ -49,10 +55,12 @@ export type DragOperationCallbacks = {
 export type DragState = {
   /** Whether a drag operation is currently in progress */
   isDragging: boolean;
-  /** The initial mouse event that started the drag operation (for checking modifiers like shiftKey) */
-  initialEvent: MouseEvent | null;
-  /** The current mouse event (updated on each drag move) */
-  currentEvent: MouseEvent | null;
+  /** True on the idle state published after the component drag was cancelled. */
+  cancelled: boolean;
+  /** The initial pointer event that started the drag operation (for checking modifiers like shiftKey) */
+  initialEvent: PointerEvent | null;
+  /** The current pointer event (updated on each drag move) */
+  currentEvent: PointerEvent | null;
   /** Components participating in the current drag operation */
   components: GraphComponent[];
   /** Set of component type names (constructor names) participating in drag */
@@ -71,8 +79,10 @@ export type DragState = {
  * Context passed to drag lifecycle methods
  */
 export type DragContext = {
-  /** The native mouse event */
-  sourceEvent: MouseEvent;
+  /** Aborted when this component drag finishes or is cancelled. */
+  signal: AbortSignal;
+  /** The native pointer event */
+  sourceEvent: PointerEvent;
   /** Starting coordinates in world space when drag began */
   startCoords: [number, number];
   /** Previous coordinates in world space from last frame */
@@ -80,7 +90,7 @@ export type DragContext = {
   /** Current coordinates in world space */
   currentCoords: [number, number];
   /** All components participating in this drag operation */
-  components: GraphComponent[];
+  components: readonly GraphComponent[];
 };
 
 /**

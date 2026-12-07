@@ -1,4 +1,10 @@
-import type { LayerProps, TComponentState, TGraphColorsPatch, TGraphConstantsPatch } from "@gravity-ui/graph";
+import type {
+  LayerProps,
+  TComponentState,
+  TGraphColorsPatch,
+  TGraphConstantsPatch,
+  TGraphSettingsPatch,
+} from "@gravity-ui/graph";
 
 /**
  * Describes a change to a CSS variable
@@ -34,6 +40,8 @@ export interface CSSVariablesLayerState extends TComponentState {
   colors: TGraphColorsPatch;
   /** Accumulated CSS input overrides for Graph.setConstants, not resolved graph state. */
   constants: TGraphConstantsPatch;
+  /** Accumulated CSS input overrides for Graph.updateSettings. */
+  settings: TGraphSettingsPatch;
 }
 
 /**
@@ -54,11 +62,11 @@ export const CSS_VALUE_CONVERTERS = {
   [CSSVariableType.COLOR]: (value: string): string => value.trim(),
   [CSSVariableType.FLOAT]: (value: string): number => {
     const parsed = parseFloat(value);
-    return isNaN(parsed) ? 0 : parsed;
+    return Number.isFinite(parsed) ? parsed : 0;
   },
   [CSSVariableType.INT]: (value: string): number => {
     const parsed = parseInt(value, 10);
-    return isNaN(parsed) ? 0 : parsed;
+    return Number.isFinite(parsed) ? parsed : 0;
   },
   [CSSVariableType.STRING]: (value: string): string => value.trim(),
   [CSSVariableType.BOOLEAN]: (value: string): boolean => {
@@ -73,7 +81,7 @@ export const CSS_VALUE_CONVERTERS = {
 export interface CSSVariableMapping {
   /** CSS variable name */
   cssVariable: string;
-  /** Path in TGraphColorsPatch or TGraphConstantsPatch (e.g., 'block.background') */
+  /** Path in the mapped colors, constants or settings patch (e.g., 'camera.wheel.panSpeed') */
   graphPath: string;
   /** Type converter for the CSS variable value */
   typeConverter: CSSVariableType;

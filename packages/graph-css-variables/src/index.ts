@@ -17,7 +17,9 @@ export { DEFAULT_CSS_VARIABLES_LAYER_PROPS, CSS_VARIABLE_MAPPINGS, SUPPORTED_CSS
 export {
   mapCSSChangesToGraphColors,
   mapCSSChangesToGraphConstants,
+  mapCSSChangesToGraphSettings,
   mapGraphColorsToCSSVariables,
   mapGraphConstantsToCSSVariables,
+  mapGraphSettingsToCSSVariables,
   filterSupportedCSSChanges,
 } from "./mapping";

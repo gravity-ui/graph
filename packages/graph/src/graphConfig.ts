@@ -2,13 +2,12 @@ import { GraphComponent } from "./components/canvas/GraphComponent";
 import { Block } from "./components/canvas/blocks/Block";
 import { ESelectionStrategy } from "./services/selection";
 import { mergeDefined } from "./utils/functions/mergeDefined";
-import type { TMouseWheelBehavior, TWheelInputDevice } from "./utils/functions/wheelIntent";
 import type { Class } from "./utils/types/classes";
 
 export type {
   TResolveWheelIntent,
   TResolveWheelIntentOptions,
-  TWheelInputDevice,
+  TMouseWheelBehavior,
   TWheelIntentRule,
 } from "./utils/functions/wheelIntent";
 export {
@@ -19,7 +18,6 @@ export {
   isI4WheelIntentRule,
   WHEEL_INTENT_RULE,
 } from "./utils/functions/wheelIntent";
-export type { TMouseWheelBehavior };
 
 /** Complete colors stored by Graph and consumed by rendering. */
 export type TGraphColors = {
@@ -199,79 +197,6 @@ export type TGraphConstants = {
     VISIBILITY_TILE_SIZE: number;
   };
 
-  camera: {
-    /**
-     * Multiplier for the relative camera zoom speed.
-     *
-     * Wheel zoom applies this value in log-scale space together with STEP, so
-     * equal zoom-in and zoom-out deltas are reciprocal.
-     */
-    SPEED: number;
-    /** Base log-scale step for camera zoom. */
-    STEP: number;
-    /**
-     * Auto-panning threshold: distance from edge in pixels to activate auto-panning
-     * @default 50
-     */
-    AUTO_PAN_THRESHOLD: number;
-    /**
-     * Auto-panning speed: base pixels per frame for camera movement
-     * @default 10
-     */
-    AUTO_PAN_SPEED: number;
-    /**
-     * Controls the behavior of mouse wheel events.
-     *
-     * - **"zoom"**: Mouse wheel will zoom in/out the graph
-     * - **"scroll"**: Mouse wheel will scroll the graph vertically by default, or horizontally when Shift is pressed
-     *
-     * @remarks
-     * **Mouse wheel scrolling behavior:**
-     * - Default scroll direction is vertical (up/down)
-     * - Holding Shift key switches to horizontal scrolling (left/right)
-     * - This is an environment-dependent behavior as per W3C UI Events specification
-     * - Different browsers and operating systems may handle Shift+wheel differently
-     *
-     * **Trackpad behavior (via `resolveWheelIntent`):**
-     * - Integer PIXEL two-finger swipe resolves to pan (I3) — not affected by this constant
-     * - Pinch-to-zoom (Cmd/Ctrl + scroll) resolves to zoom with {@link PINCH_ZOOM_SPEED}
-     * - Horizontal / diagonal swipe resolves to pan (I2)
-     * - Override ambiguous Mac Chrome input with camera constant `WHEEL_INPUT_DEVICE`
-     * - See `docs/system/wheel-intent.md` for classification rules
-     *
-     * @default "zoom"
-     * @see https://w3c.github.io/uievents/#events-wheelevents - W3C UI Events Wheel Events specification
-     */
-    MOUSE_WHEEL_BEHAVIOR: TMouseWheelBehavior;
-    /**
-     * Explicit primary wheel input device passed to {@link TResolveWheelIntent}.
-     * When `"auto"`, the resolver infers trackpad vs mouse from gesture shape.
-     * Set to `"trackpad"` or `"mouse"` when the app knows the device (e.g. Mac Chrome
-     * where both emit integer PIXEL + linear wheelDelta).
-     *
-     * @default "auto"
-     */
-    WHEEL_INPUT_DEVICE: TWheelInputDevice;
-    /**
-     * Multiplier for trackpad pinch-to-zoom gesture speed.
-     * Applied when zooming with trackpad using pinch gesture (Cmd/Ctrl + scroll).
-     *
-     * @default 1
-     */
-    PINCH_ZOOM_SPEED: number;
-    /**
-     * Multiplier for camera pan speed applied to trackpad two-finger swipe (and
-     * mouse-wheel scroll when MOUSE_WHEEL_BEHAVIOR is "scroll"). Pointer drag
-     * (mouse drag and single-finger trackpad drag) tracks the cursor 1:1 and
-     * is not affected — applying a multiplier there would slide the canvas
-     * out from under the cursor. Does not affect auto-panning (see AUTO_PAN_SPEED)
-     * or zoom speed (see SPEED, PINCH_ZOOM_SPEED).
-     *
-     * @default 1
-     */
-    PAN_SPEED: number;
-  };
-
   block: {
     WIDTH_MIN: number;
     BORDER_WIDTH: number;
@@ -323,16 +248,6 @@ export const initGraphConstants: TGraphConstants = {
     USABLE_RECT_GAP: 400,
     CAMERA_VIEWPORT_TRESHOLD: 0.5,
     VISIBILITY_TILE_SIZE: 1024,
-  },
-  camera: {
-    SPEED: 1,
-    STEP: 0.008,
-    AUTO_PAN_THRESHOLD: 50,
-    AUTO_PAN_SPEED: 5,
-    MOUSE_WHEEL_BEHAVIOR: "zoom",
-    WHEEL_INPUT_DEVICE: "auto",
-    PINCH_ZOOM_SPEED: 1,
-    PAN_SPEED: 1,
   },
   block: {
     WIDTH_MIN: 16 * 10,
@@ -390,7 +305,6 @@ export function resolveGraphConstants(patch: TGraphConstantsPatch = {}, current 
   return {
     selectionLayer: mergeDefined(current.selectionLayer, patch.selectionLayer),
     system: mergeDefined(current.system, patch.system),
-    camera: mergeDefined(current.camera, patch.camera),
     block: mergeDefined(current.block, patch.block),
     connection: {
       ...mergeDefined(current.connection, connection),

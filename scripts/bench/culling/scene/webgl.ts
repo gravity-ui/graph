@@ -25,10 +25,7 @@ export async function setupWebGL(
   scene: TBenchScene,
   options: { blockOpacity?: number } = {}
 ): Promise<TColumn> {
-  const graph = new Graph(
-    { settings: { canDragCamera: true, canZoomCamera: true } } as unknown as ConstructorParameters<typeof Graph>[0],
-    root
-  );
+  const graph = new Graph({}, root);
   const { store } = graph.scene;
   for (const group of scene.groups) {
     const { x, y, width, height } = group.rect;

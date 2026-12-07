@@ -127,10 +127,8 @@ alwaysApply: false
 #### useGraphEvent Hook
 - Use for subscribing to graph events:
 ```tsx
-useGraphEvent(graph, "connection-created", 
-  ({ sourceBlockId, targetBlockId }, event) => {
-    // Handle new connection
-    // Use event.preventDefault() to cancel
+useGraphEvent(graph, "connection-created", (event) => {
+  if (!allowConnection(event.sourcePort, event.targetPort)) event.preventDefault();
 });
 
 useGraphEvent(graph, "blocks-selection-change", 
@@ -187,9 +185,7 @@ const config = {
 ```tsx
 const config = {
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
-    canDragBlocks: true,
+    camera: { navigation: true },
     showConnectionArrows: true,
     useBezierConnections: true
   }

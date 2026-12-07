@@ -15,6 +15,7 @@ import { clearSceneTextMetrics } from "../../lib/scene/text/textMetrics";
 import type { TSceneChange, TSceneElement, TSceneStyle, TSceneTextPolicy } from "../../lib/scene/types";
 import { elementBounds } from "../../lib/scene/utils/elementBounds";
 import { HAS_NODE_ENV } from "../../utils/development";
+import { reportListenerError } from "../../utils/eventListener";
 import { noop } from "../../utils/functions";
 import { clearMeasureTextCache } from "../../utils/functions/text";
 import { track } from "../../utils/functions/track";
@@ -41,6 +42,7 @@ import type {
   TSceneExportPreparer,
   TSceneImageOptions,
   TSceneLevel,
+  TSceneLevelRenderHandoverListener,
   TSceneQueryOptions,
   TSceneRenderer,
   TSceneRendererState,
@@ -413,6 +415,35 @@ export class GraphScene implements IGraphScene {
     };
     this.frameEndListeners = new Map(this.frameEndListeners).set(listener, unsubscribe);
     return unsubscribe;
+  }
+
+  public onLevelRenderHandover(listener: TSceneLevelRenderHandoverListener): () => void {
+    let previous = this.$level.peek();
+    let finish = noop;
+    const unsubscribe = this.$level.subscribe((level) => {
+      if (level === previous) return;
+      previous = level;
+      finish();
+      finish = noop;
+      let notifying = true;
+      try {
+        listener(level, (onTimeout) => {
+          if (!notifying || this.state === "init" || this.$level.peek() !== level) return noop;
+          finish();
+          finish = this.graph.input.hover.holdRetarget(onTimeout);
+          return finish;
+        });
+      } catch (error) {
+        finish();
+        reportListenerError(error);
+      } finally {
+        notifying = false;
+      }
+    });
+    return () => {
+      unsubscribe();
+      finish();
+    };
   }
 
   public revisionOf(entityType: string): ReadonlySignal<number> {

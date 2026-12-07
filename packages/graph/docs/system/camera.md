@@ -17,8 +17,6 @@ export type TCameraState = {
   width: number;          // canvas width in CSS pixels
   height: number;         // canvas height in CSS pixels
   scale: number;          // zoom scale
-  scaleMin: number;
-  scaleMax: number;
   // Camera-space viewport derived from full canvas (ignores insets)
   relativeX: number;
   relativeY: number;
@@ -30,6 +28,10 @@ export type TCameraState = {
   autoPanningEnabled: boolean;
 };
 ```
+
+The configured zoom limits belong to `settings.camera`. Read them from `graph.rootStore.settings.asConfig.camera`
+and update them with `graph.updateSettings({ camera: { scaleMin: 0.25, scaleMax: 4 } })`.
+Zoom, pinch and fit-to-content use these bounds. Use `cameraService.set({ x, y, scale })` to restore an exact transform.
 
 ## Coordinate conversions
 
@@ -87,100 +89,19 @@ const graph = new Graph(
 );
 ```
 
-### Mouse wheel behavior
+### Wheel navigation
 
-Mouse wheel interactions can be configured to either zoom the graph or scroll it.
+Scrolling with a mouse wheel or two fingers pans the camera. Hold Ctrl or Cmd while scrolling to zoom at the cursor. A trackpad pinch delivered as Ctrl+wheel also zooms. The default uses only the modifier keys, so pauses between wheel events preserve the action.
 
-**Configuration:**
-```ts
-const graph = new Graph(canvas, {
-  constants: {
-    camera: {
-      MOUSE_WHEEL_BEHAVIOR: "zoom" // "zoom" | "scroll" (default: "zoom")
-    }
-  }
-});
-```
-
-**Behavior modes:**
-- `"zoom"` (default) – Mouse wheel zooms the graph in/out at the cursor position.
-- `"scroll"` – Mouse wheel scrolls the graph vertically by default, or horizontally when Shift key is pressed.
-
-**Scroll direction:**
-- Default: Vertical scrolling (up/down along Y axis)
-- With Shift: Horizontal scrolling (left/right along X axis)
-
-### Wheel input device (`WHEEL_INPUT_DEVICE`)
-
-Camera **constant** (alongside `MOUSE_WHEEL_BEHAVIOR`). Passed to the resolver on each wheel event. Tells the resolver how to treat **vertical** wheel input before the camera acts.
+To let the previous heuristic distinguish wheel ticks from trackpad scrolling, install one resolver per graph:
 
 ```ts
-const graph = new Graph({
-  constants: {
-    camera: {
-      MOUSE_WHEEL_BEHAVIOR: "zoom",
-      WHEEL_INPUT_DEVICE: "auto", // "auto" | "mouse" | "trackpad" (default: "auto")
-    },
-  },
-});
+import { createWheelIntentResolver } from "@gravity-ui/graph";
+
+graph.updateSettings({ camera: { wheel: { resolveIntent: createWheelIntentResolver() } } });
 ```
 
-| `WHEEL_INPUT_DEVICE` | Vertical two-finger / wheel | Pinch (Cmd/Ctrl + scroll) | Horizontal swipe |
-|----------------------|----------------------------|---------------------------|------------------|
-| **`"auto"`** | Inferred: trackpad → pan, mouse → per `MOUSE_WHEEL_BEHAVIOR` | Zoom (`PINCH_ZOOM_SPEED`) | Pan |
-| **`"trackpad"`** | Always **pan** | Zoom | Pan |
-| **`"mouse"`** | Per **`MOUSE_WHEEL_BEHAVIOR`** (`"zoom"` → zoom, `"scroll"` → pan) | Zoom | Pan |
-
-**Camera routing (all modes):**
-
-1. `resolveWheelIntent(event, { mouseWheelBehavior, wheelInputDevice })` → `pan` or `zoom`
-2. **Pan** → `handlePan` (move viewport)
-3. **Zoom** → `handleZoom` at cursor (× `PINCH_ZOOM_SPEED` when pinch gesture)
-
-Full gesture tables, Mac Chrome edge cases, and `I5:sticky-stream`: [Wheel Intent Resolution — Wheel input device modes](./wheel-intent.md#wheel-input-device-modes-wheel_input_device).
-
-**Important notes:**
-- `MOUSE_WHEEL_BEHAVIOR` applies only when input is classified as **mouse** (I4 or `WHEEL_INPUT_DEVICE: "mouse"`). Trackpad vertical scroll always pans.
-- On Mac Chrome/YaBrowser, `"auto"` may confuse trackpads and some mice (both emit integer PIXEL + `wheelDelta ≈ 3×deltaY`). Set `WHEEL_INPUT_DEVICE` explicitly if needed.
-- Inside a rapid stream (< 38 ms), intent does not flip mid-gesture (`I5:sticky-stream`).
-- Scroll direction switching with Shift is an environment-dependent behavior according to [W3C UI Events specification](https://w3c.github.io/uievents/#events-wheelevents).
-- Constants can be updated at runtime: `graph.setConstants({ camera: { WHEEL_INPUT_DEVICE: "trackpad", MOUSE_WHEEL_BEHAVIOR: "scroll" } })`.
-
-### Custom wheel intent classification
-
-The camera routes wheel input by **intent** (pan vs zoom). Classification is configured on **graph settings** (`resolveWheelIntent`). By default it uses `createWheelIntentResolver()`, which reads gesture shape directly. Replace with your own resolver if needed:
-
-```ts
-import { EWheelIntent, createWheelIntentResolver } from "@gravity-ui/graph";
-
-graph.updateSettings({
-  resolveWheelIntent: (event, { mouseWheelBehavior, wheelInputDevice }) => {
-    // Example: always zoom on vertical wheel
-    return EWheelIntent.Zoom;
-    // Or use the built-in resolver:
-    // return createWheelIntentResolver()(event, { mouseWheelBehavior, wheelInputDevice });
-  },
-});
-```
-
-See [Wheel Intent Resolution](./wheel-intent.md) for the I1–I5 heuristics.
-
-**Example (MOUSE_WHEEL_BEHAVIOR):**
-```ts
-// Configure mouse wheel to scroll instead of zooming
-graph.setConstants({
-  camera: {
-    MOUSE_WHEEL_BEHAVIOR: "scroll"
-  }
-});
-
-// Switch back to zoom mode
-graph.setConstants({
-  camera: {
-    MOUSE_WHEEL_BEHAVIOR: "zoom"
-  }
-});
-```
+The factory accepts `{ mouseWheelBehavior: "zoom" | "scroll" }` for events it classifies as mouse wheel ticks. See [Wheel intent resolution](./wheel-intent.md) for custom resolvers and debugging.
 
 ### Auto-panning
 
@@ -191,19 +112,19 @@ Auto-panning automatically moves the camera when the cursor is near viewport edg
 - `isAutoPanningEnabled()` – check if auto-panning is currently enabled.
 
 **How it works:**
-- When enabled, the camera monitors mouse position relative to viewport edges (respecting `viewportInsets`).
+- When enabled, the camera monitors the dragging pointer’s position relative to viewport edges (respecting `viewportInsets`).
 - If the cursor is within the threshold distance from any edge, the camera pans in the corresponding direction.
 
-**Configuration:**
-Auto-panning behavior can be customized via configuration:
+Configure the edge distance and speed through camera settings. Built-in edge scrolling requires `camera.navigation`.
+
 ```ts
-const graph = new Graph(canvas, {
-  constants: {
-    camera: {
-      AUTO_PAN_THRESHOLD: 50,  // pixels from edge to activate (default: 50)
-      AUTO_PAN_SPEED: 10,      // base pixels per frame (default: 10)
-    }
-  }
+graph.updateSettings({
+  camera: {
+    autoPan: {
+      threshold: 50, // CSS pixels from the edge
+      speed: 5,      // maximum CSS pixels per frame
+    },
+  },
 });
 ```
 
@@ -236,22 +157,22 @@ graph.cameraService.disableAutoPanning();
 
 Camera updates use the same **preventable default action** pattern as `block-change`:
 
-1. **`camera-change` event** — emitted synchronously **before** commit. `event.detail` is the **proposed** next `TCameraState`. Listeners may call `event.preventDefault()` to cancel the update.
+1. **`camera-change` event** — emitted synchronously **before** commit. The fields of the **proposed** next `TCameraState` are available directly on the event, including `event.x`, `event.y` and `event.scale`. Listeners may call `event.preventDefault()` to cancel the update.
 2. **`graph.$camera` signal** — holds the **committed** camera state. Updated only when the default action was not prevented.
 
 ### Choosing an API
 
 | API | State | Use for |
 |-----|-------|---------|
-| `camera-change` event | **Proposed** (`event.detail`) | Intercept, validate, `preventDefault()`, log intent before commit |
+| `camera-change` event | **Proposed** (`event.x`, `event.y`, `event.scale`, …) | Intercept, validate, `preventDefault()`, log intent before commit |
 | `graph.$camera` | **Committed** | Reactive subscriptions, React hooks, rendering, derived UI |
 | `graph.cameraService` | **Committed** (via `getCameraState()`) | Imperative control: `move`, `zoom`, `set`, `resize`, `setViewportInsets` |
 
-Outside event handlers, `$camera.value` and `cameraService.getCameraState()` refer to the same committed state. During a `camera-change` handler, `event.detail` is proposed; `$camera` and `cameraService` still hold the previous committed state until the default action runs.
+Outside event handlers, `$camera.value` and `cameraService.getCameraState()` refer to the same committed state. Inside a `camera-change` handler, the event carries the proposed state. The signal and service still hold the previous committed state until the default action runs.
 
 ### Why both event and signal?
 
-Event listeners run in registration order **before** commit. If an early handler calls `preventDefault()`, later handlers still see the proposed state in `event.detail` and may incorrectly update their own state unless they re-read committed values.
+Event listeners run in registration order **before** commit. If an early handler calls `preventDefault()`, later handlers still see the proposed camera coordinates on the event and may incorrectly update their own state unless they re-read committed values.
 
 **Prefer `$camera` for rendering and side effects** (layers, React hooks, auto-panning sync). Subscribe via `Layer.onSignal(graph.$camera, …)` or `graph.$camera.subscribe()`.
 
