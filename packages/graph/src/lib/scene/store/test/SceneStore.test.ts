@@ -102,6 +102,26 @@ describe("SceneStore", () => {
     expect(ids()).toEqual(["earlier", "edge", "unbounded", "later"]);
   });
 
+  it("reuses the draw buffer across shrinking and growing views while preserving ordinary query results", () => {
+    const store = new SceneStore();
+    const top = store.add(input("top", { x: 90, zIndex: 2 }));
+    const bottom = store.add(input("bottom", { x: 2, zIndex: 0 }));
+    const full = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    const empty = { ...full, minX: 30, maxX: 60 };
+    store.queryForCanvas(full, 1);
+    const snapshot = store.queryForCanvas(full, 1);
+    const draw = store.queryForCanvas(full, 1, undefined, "reuse");
+    expect(draw).toEqual([bottom, top]);
+    expect(store.queryForCanvas(empty, 1, undefined, "reuse")).toBe(draw);
+    expect(draw).toEqual([]);
+    expect(snapshot).toEqual([bottom, top]);
+    expect(store.queryForCanvas(full, 1, undefined, "reuse")).toBe(draw);
+    expect(draw).toEqual([bottom, top]);
+    store.delete("bottom");
+    expect(store.queryForCanvas(full, 1, undefined, "reuse")).toEqual([top]);
+    expect(snapshot).toEqual([bottom, top]);
+  });
+
   it("preserves candidate order during geometry edits and picks up elements moving into the region", () => {
     const store = new SceneStore(100);
     const dot = element("a", 1);

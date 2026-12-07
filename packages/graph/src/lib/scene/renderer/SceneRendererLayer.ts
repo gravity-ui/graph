@@ -203,7 +203,7 @@ export class SceneRendererLayer extends Layer<TSceneRendererLayerProps> {
     const store = this.props.store;
     const level = this.props.level?.peek();
     // The query leaves out elements with nothing to draw on the level (an anchor at the minimalistic level).
-    drawElements(ctx, store.queryForCanvas(viewport, scale, level), scale, {
+    drawElements(ctx, store.queryForCanvas(viewport, scale, level, "reuse"), scale, {
       styles: store.getStyles(),
       dimColor: store.getDimColor(),
       level,
