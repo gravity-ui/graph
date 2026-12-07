@@ -3,10 +3,11 @@ import type { Buffer, BufferLayout, Device } from "@luma.gl/core";
 import { Model } from "@luma.gl/engine";
 import type { ShaderPlugin } from "@luma.gl/shadertools";
 
+import { PATH_RECORD_TEXELS } from "../contract";
 import { InstanceRanges } from "../instances/InstanceRanges";
 import { INSTANCE_FLOATS } from "../paths/encodePathInstances";
 import { PathDrawIds } from "../paths/pathDrawIds";
-import { PATH_ELEMENT_FLOATS, PATH_RECORD_TEXELS } from "../paths/pathRecords";
+import { PATH_ELEMENT_FLOATS } from "../paths/pathRecords";
 import { GLYPH_FRAGMENT, GLYPH_VERTEX } from "../shaders/glyph";
 import { PATH_FRAGMENT, PATH_VERTEX, SAMPLE_PATH_FRAGMENT, SAMPLE_PATH_VERTEX } from "../shaders/path";
 import { QUAD_TEMPLATE } from "../shaders/scene";

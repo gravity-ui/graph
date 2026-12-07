@@ -1,4 +1,5 @@
-import { MIXED_PATH_MAX_SOURCES, MIXED_PATH_SOURCE_STRIDE } from "./mixedPathPlan";
+import { MIXED_PATH_MAX_SOURCES, MIXED_PATH_SOURCE_STRIDE } from "../contract";
+
 import type { TLowerPathCommand } from "./mixedPathPlan";
 import type { TPathDrawSpan } from "./pathDrawIds";
 

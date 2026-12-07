@@ -1,6 +1,6 @@
+import { PATH_RECORD_TEXELS } from "../contract";
 import type { TInstanceUpload } from "../instances/InstanceRanges";
 
-export const PATH_RECORD_TEXELS = 10;
 const RECORD_FLOATS = PATH_RECORD_TEXELS * 4;
 const PATH_FLOATS = 32;
 /**

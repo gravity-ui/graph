@@ -1,4 +1,5 @@
 import type { TTileRect } from "../../../culling/TileIndex";
+import { float32ProjectionPadding } from "../contract";
 
 import { OverlapGrid } from "./OverlapGrid";
 import type { TBox, TCompareSlots } from "./OverlapGrid";
@@ -428,7 +429,7 @@ export class TranslucentLevels {
         Math.abs(paint.maxX),
         Math.abs(paint.maxY)
       );
-      const pad = Number.isFinite(magnitude) ? (magnitude + 1) * 2 ** -18 : 0;
+      const pad = Number.isFinite(magnitude) ? float32ProjectionPadding(magnitude) : 0;
       return [x + paint.minX - pad, y + paint.minY - pad, x + paint.maxX + pad, y + paint.maxY + pad];
     }
     return [

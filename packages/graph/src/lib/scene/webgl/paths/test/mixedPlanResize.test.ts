@@ -1,4 +1,5 @@
-import { MIXED_PATH_SOURCE_STRIDE as STRIDE, mixedPathSchedule } from "../mixedPathPlan";
+import { MIXED_PATH_SOURCE_STRIDE as STRIDE } from "../../contract";
+import { mixedPathSchedule } from "../mixedPathPlan";
 import { resizeMixedPlan } from "../mixedPlanResize";
 
 const span = (first: number, count: number) => ({ first, count });

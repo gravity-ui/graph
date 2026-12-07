@@ -102,6 +102,13 @@ import {
   noStyles,
 } from "./backend/resources";
 import { changedTexts } from "./backend/textChanges";
+import {
+  MIXED_PATH_MAX_SOURCES,
+  MIXED_PATH_SOURCE_STRIDE,
+  PATH_RECORD_TEXELS,
+  PATH_SOURCE_FLAGS,
+  float32ProjectionPadding,
+} from "./contract";
 import { InstanceRanges } from "./instances/InstanceRanges";
 import {
   NO_LIMIT,
@@ -137,8 +144,6 @@ import { createPathScratch, encodePaths } from "./paths/encodePaths";
 import { firstOverlappingOwnerRange, updateMixedOwnerRanges } from "./paths/mixedOwnerRanges";
 import type { TMixedOwnerSnapshot } from "./paths/mixedOwnerRanges";
 import {
-  MIXED_PATH_MAX_SOURCES,
-  MIXED_PATH_SOURCE_STRIDE,
   MixedStockDepthBands,
   canonicalizeMixedSources,
   fullySubpixelPaths,
@@ -154,7 +159,7 @@ import { PathCulling, sameViewport } from "./paths/pathCulling";
 import { PathDrawIds } from "./paths/pathDrawIds";
 import { appendPathPlanInputs, pathPlanResizes, visiblePathResize } from "./paths/pathPlanInputs";
 import type { TMixedResize, TPathPlanInput } from "./paths/pathPlanInputs";
-import { PATH_ELEMENT_FLOATS, PATH_RECORD_TEXELS, pathRecordWrites } from "./paths/pathRecords";
+import { PATH_ELEMENT_FLOATS, pathRecordWrites } from "./paths/pathRecords";
 import { StockCommandGroups } from "./paths/stockCommandGroups";
 import { orderResidentPathDraws } from "./paths/stockPathOrder";
 import { MIXED_COMPOSITE_FRAGMENT, MIXED_COMPOSITE_VERTEX } from "./shaders/composite";
@@ -2342,7 +2347,7 @@ class WebGLSceneBackend implements ISceneBackend {
         Math.abs(clip.maxY)
       );
       // Include encoded float coordinates, origin addition and projection, even for cancelling large operands.
-      const pad = (magnitude + 1) * 2 ** -18 + 2 / minScale;
+      const pad = float32ProjectionPadding(magnitude) + 2 / minScale;
       return {
         minX: ox + box.minX - pad,
         minY: oy + box.minY - pad,
@@ -3248,18 +3253,18 @@ class WebGLSceneBackend implements ISceneBackend {
 
   private setPathSources(draw: TMixedDraw, sources: readonly TMixedSource[]): void {
     const bindings: Record<string, Texture> = this.bindings(PATH_TEXTURES);
-    const widths = Array<number>(8).fill(10);
-    const kinds = Array<number>(8).fill(16);
+    const widths = Array<number>(MIXED_PATH_MAX_SOURCES).fill(PATH_RECORD_TEXELS);
+    const kinds = Array<number>(MIXED_PATH_MAX_SOURCES).fill(CURVE_CHORDS);
     sources.forEach(({ records, chords, group }, index) => {
       const { texture } = records;
       bindings[`graph_records${index}`] = texture;
       widths[index] = texture.width;
       kinds[index] =
-        (isSplitPathSource(draw.splitSources ?? 0, index) ? 256 : 0) +
+        (isSplitPathSource(draw.splitSources ?? 0, index) ? PATH_SOURCE_FLAGS.split : 0) +
         chords +
-        (group.effectActive ? 0 : 32) +
-        (group.effect?.programKey === GRADIENT_PROGRAM ? 64 : 0) +
-        (records.overview?.pieces === 2 ? 128 : 0);
+        (group.effectActive ? 0 : PATH_SOURCE_FLAGS.plain) +
+        (group.effect?.programKey === GRADIENT_PROGRAM ? PATH_SOURCE_FLAGS.gradient : 0) +
+        (records.overview?.pieces === 2 ? PATH_SOURCE_FLAGS.overviewPairs : 0);
     });
     draw.model.setBindings(bindings);
     draw.model.setVertexCount(draw.splitSources ? 18 : (Math.max(...sources.map(({ chords }) => chords)) + 1) * 2);

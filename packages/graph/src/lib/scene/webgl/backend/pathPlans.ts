@@ -3,9 +3,10 @@ import { DynamicBuffer } from "@luma.gl/engine";
 
 import { toPathEffect } from "../../effects/PathEffect";
 import { dashFlow, pathGradient } from "../../effects/library";
+import { MIXED_PATH_SOURCE_STRIDE } from "../contract";
 import { InstanceRanges } from "../instances/InstanceRanges";
 import { SUB_FLOAT } from "../order/translucentSteps";
-import { MIXED_PATH_SOURCE_STRIDE, comparePathOrder } from "../paths/mixedPathPlan";
+import { comparePathOrder } from "../paths/mixedPathPlan";
 import type { TLowerPathCommand, TMixedPathRange, TNativePathRange, TSubpixelPathWidth } from "../paths/mixedPathPlan";
 import { PathDrawIds } from "../paths/pathDrawIds";
 import type { TPathDrawGroups, TPathDrawSpan } from "../paths/pathDrawIds";

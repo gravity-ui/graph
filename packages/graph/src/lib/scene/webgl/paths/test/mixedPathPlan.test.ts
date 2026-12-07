@@ -1,5 +1,5 @@
+import { MIXED_PATH_SOURCE_STRIDE } from "../../contract";
 import {
-  MIXED_PATH_SOURCE_STRIDE,
   MixedStockDepthBands,
   canonicalizeMixedSources,
   fullySubpixelPaths,

@@ -1,6 +1,7 @@
+import { MIXED_PATH_SOURCE_STRIDE } from "../contract";
 import type { TInstanceSpan } from "../instances/InstanceRanges";
 
-import { MIXED_PATH_SOURCE_STRIDE, isSplitPathSource } from "./mixedPathPlan";
+import { isSplitPathSource } from "./mixedPathPlan";
 import type { OverviewCurveGroups } from "./overviewCurves";
 import { MAX_LOCAL_OVERVIEW_RANGES } from "./overviewCurves";
 

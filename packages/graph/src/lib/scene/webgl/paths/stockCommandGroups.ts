@@ -1,4 +1,6 @@
-import { MIXED_PATH_MAX_SOURCES, packOrderedPaths } from "./mixedPathPlan";
+import { MIXED_PATH_MAX_SOURCES } from "../contract";
+
+import { packOrderedPaths } from "./mixedPathPlan";
 import type { TLowerPathCommand } from "./mixedPathPlan";
 import type { TPathDrawGroups, TPathDrawSpan } from "./pathDrawIds";
 
