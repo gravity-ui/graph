@@ -60,14 +60,20 @@ export async function compileShaderPrograms(): Promise<{
 }> {
   const gl = document.createElement("canvas").getContext("webgl2");
   if (!gl) throw new Error("The shader compile test requires WebGL2.");
-  const device = await luma.attachDevice(gl, { adapters: [webgl2Adapter], debug: false, debugShaders: "never" });
+  const device = await luma.attachDevice(gl, {
+    adapters: [webgl2Adapter],
+    debug: false,
+    debugShaders: "never",
+  });
   const programs = scenePrograms();
   const errors: string[] = [];
   let linked = 0;
   for (const program of programs) {
     const model = new Model(device, program);
     const pipeline = model.pipeline;
-    if (!(pipeline instanceof WEBGLRenderPipeline)) throw new Error("Expected a WebGL render pipeline.");
+    if (!(pipeline instanceof WEBGLRenderPipeline)) {
+      throw new Error("Expected a WebGL render pipeline.");
+    }
     if (gl.getProgramParameter(pipeline.handle, gl.LINK_STATUS)) {
       linked++;
     } else {
