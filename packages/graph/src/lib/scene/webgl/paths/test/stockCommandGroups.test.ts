@@ -1,4 +1,5 @@
-import { MIXED_PATH_SOURCE_STRIDE, mixedPathSchedule } from "../mixedPathPlan";
+import { MIXED_PATH_SOURCE_STRIDE } from "../../contract";
+import { mixedPathSchedule } from "../mixedPathPlan";
 import type { TMixedPathRange, TNativePathRange } from "../mixedPathPlan";
 import { StockCommandGroups } from "../stockCommandGroups";
 

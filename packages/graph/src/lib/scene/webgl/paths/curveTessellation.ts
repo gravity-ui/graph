@@ -1,4 +1,5 @@
 import type { TSceneFrame } from "../../renderer/backendTypes";
+import { float32ProjectionPadding } from "../contract";
 
 import { INSTANCE_FLOATS } from "./encodePathInstances";
 import { PATH_ELEMENT_FLOATS } from "./pathRecords";
@@ -111,7 +112,10 @@ export function canCoarsenCurves(frame: TSceneFrame, untranslated: boolean): boo
   const scale = Math.fround(frame.scale);
   const dpr = Math.fround(frame.dpr);
   const deviceScale = scale * dpr;
-  const projection = (Math.max(Math.abs(frame.x), Math.abs(frame.y), frame.width, frame.height) + 1) * dpr * 2 ** -18;
+  const projection = float32ProjectionPadding(
+    Math.max(Math.abs(frame.x), Math.abs(frame.y), frame.width, frame.height),
+    dpr
+  );
   return (
     untranslated &&
     scale > 0 &&

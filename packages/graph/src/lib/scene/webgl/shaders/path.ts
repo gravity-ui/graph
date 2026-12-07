@@ -1,13 +1,12 @@
 import type { ShaderModule, ShaderPlugin } from "@luma.gl/shadertools";
 
-import { toPathEffect } from "../../effects/PathEffect";
 import type { PathEffect } from "../../effects/PathEffect";
-import { dashFlow, pathGradient } from "../../effects/library";
+import { dashFlowFragment, pathGradientFragment } from "../../effects/fragments";
 import type { TUniformTypes } from "../../effects/types";
+import { MIXED_PATH_SOURCE_BITS, MIXED_PATH_SOURCE_STRIDE, PATH_RECORD_TEXELS, PATH_SOURCE_FLAGS } from "../contract";
 import { MITER_LIMIT } from "../paths/closedStroke";
-import { MIXED_PATH_SOURCE_BITS, MIXED_PATH_SOURCE_STRIDE } from "../paths/mixedPathPlan";
 
-import { FRAGMENT_MAIN, FRAGMENT_PRELUDE, IDENTITY_EFFECT } from "./pathSource";
+import { FRAGMENT_PRELUDE, IDENTITY_EFFECT, pathFragmentMain } from "./pathSource";
 import { SCENE_COMMON } from "./scene";
 
 const MIXED_RECORD_ADDRESS = /* glsl */ `
@@ -17,18 +16,18 @@ const MIXED_RECORD_ADDRESS = /* glsl */ `
   int lane = graph_source & 3;
   int rowWidth = graph_source < 4 ? graph_widths0[lane] : graph_widths1[lane];
   int flags = graph_source < 4 ? graph_kinds0[lane] : graph_kinds1[lane];
-  int kind = flags & 31;
-  graph_vMixedPlain = float((flags >> 5) & 1);
-  graph_vStockEffect = float((flags >> 6) & 1);
-  int groupShift = (flags & 128) != 0 ? 1 : 2;
+  int kind = flags & ${PATH_SOURCE_FLAGS.plain - 1};
+  graph_vMixedPlain = float((flags >> ${Math.log2(PATH_SOURCE_FLAGS.plain)}) & 1);
+  graph_vStockEffect = float((flags >> ${Math.log2(PATH_SOURCE_FLAGS.gradient)}) & 1);
+  int groupShift = (flags & ${PATH_SOURCE_FLAGS.overviewPairs}) != 0 ? 1 : 2;
   int chordShift = (kind == 8 ? 3 : 4) - groupShift;
   int slot = packedSlot & ${MIXED_PATH_SOURCE_STRIDE - 1};
-  if ((flags & 256) != 0) {
+  if ((flags & ${PATH_SOURCE_FLAGS.split}) != 0) {
     chord += (slot & 1) * 8;
     slot >>= 1;
   }
   int piece = min(chord >> chordShift, (1 << groupShift) - 1);
-  int record = (slot + (overview ? piece : 0)) * 10;
+  int record = (slot + (overview ? piece : 0)) * ${PATH_RECORD_TEXELS};
   graph_recordBase = ivec2(record % rowWidth, record / rowWidth);
   // Records each occupy ten contiguous texels from the start of a physical row.
   record = 0;
@@ -135,7 +134,7 @@ void main() {
       : `int groupShift = graph_overviewPairs == 1 ? 1 : 2;
   int chordShift = (graph_curveStep == 2.0 ? 3 : 4) - groupShift;
   int piece = min(chord >> chordShift, (1 << groupShift) - 1);
-  int record = (physicalSlot + (overview ? piece : 0)) * 10;`
+  int record = (physicalSlot + (overview ? piece : 0)) * ${PATH_RECORD_TEXELS};`
   }
   vec4 graph_p0c1 = graph_record(record);         // p0, c1
   vec4 graph_c2p3 = graph_record(record + 1);     // c2, p3
@@ -230,10 +229,7 @@ const PATH_IDENTITY_COLOR = "graph_vInteraction.z * f.selected > 0.5 ? f.selecti
 
 /** Native groups can suspend their effect without changing the resident stroke or its selection treatment. */
 const NATIVE_PATH_FRAGMENT = `uniform highp float graph_effectEnabled;
-${FRAGMENT_MAIN.replace(
-  "vec4 color = effect(f, graph_vColor);",
-  `vec4 color = graph_effectEnabled > 0.5 ? effect(f, graph_vColor) : (${PATH_IDENTITY_COLOR});`
-)}`;
+${pathFragmentMain(`graph_effectEnabled > 0.5 ? effect(f, graph_vColor) : (${PATH_IDENTITY_COLOR})`)}`;
 
 export const PATH_FRAGMENT = `#version 300 es
 ${NATIVE_PATH_FRAGMENT}`;
@@ -246,20 +242,14 @@ ${NATIVE_PATH_FRAGMENT}`;
 export const MIXED_PATH_FRAGMENT = `#version 300 es
 precision highp float;
 flat in float graph_vMixedPlain;
-${FRAGMENT_MAIN.replace(
-  "vec4 color = effect(f, graph_vColor);",
-  `vec4 color = graph_vMixedPlain > 0.5 ? (${PATH_IDENTITY_COLOR}) : effect(f, graph_vColor);`
-)}`;
+${pathFragmentMain(`graph_vMixedPlain > 0.5 ? (${PATH_IDENTITY_COLOR}) : effect(f, graph_vColor)`)}`;
 
 /** Built-in effects share a program in logical draw order; each source independently selects identity or its effect. */
 export const STOCK_PATH_FRAGMENT = `#version 300 es
 precision highp float;
 flat in float graph_vMixedPlain;
 flat in float graph_vStockEffect;
-${FRAGMENT_MAIN.replace(
-  "vec4 color = effect(f, graph_vColor);",
-  `vec4 color = graph_vMixedPlain > 0.5 ? (${PATH_IDENTITY_COLOR}) : (graph_vStockEffect > 0.5 ? graph_gradientEffect(f, graph_vColor) : graph_dashFlowEffect(f, graph_vColor));`
-)}`;
+${pathFragmentMain(`graph_vMixedPlain > 0.5 ? (${PATH_IDENTITY_COLOR}) : (graph_vStockEffect > 0.5 ? graph_gradientEffect(f, graph_vColor) : graph_dashFlowEffect(f, graph_vColor))`)}`;
 
 /**
  * The path fragment prelude (inputs, uniforms, `PathFragment`, effect helpers) as a shader module. luma places
@@ -299,8 +289,8 @@ export function createPathPlugin(effect: PathEffect<TUniformTypes, never> | unde
 
 /** Uses the exact built-in bodies and shared prelude, changing only their entry point names to coexist. */
 export function createStockPathPlugin(): ShaderPlugin {
-  const dash = toPathEffect(dashFlow).fragment.replace("vec4 effect(", "vec4 graph_dashFlowEffect(");
-  const gradient = toPathEffect(pathGradient).fragment.replace("vec4 effect(", "vec4 graph_gradientEffect(");
+  const dash = dashFlowFragment("graph_dashFlowEffect");
+  const gradient = pathGradientFragment("graph_gradientEffect");
   return {
     name: "sceneStockPathEffects",
     modules: [PATH_PRELUDE_MODULE],

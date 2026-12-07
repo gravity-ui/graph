@@ -1,7 +1,5 @@
-/** Eight table slots fit over a 21-bit physical record index in the existing Float32 draw ID. */
-export const MIXED_PATH_SOURCE_BITS = 21;
-export const MIXED_PATH_SOURCE_STRIDE = 2 ** MIXED_PATH_SOURCE_BITS;
-export const MIXED_PATH_MAX_SOURCES = 8;
+import { MIXED_PATH_MAX_SOURCES, MIXED_PATH_SOURCE_STRIDE } from "../contract";
+
 const SUBPIXEL_GUARD = 1 - 2 ** -16;
 
 type TSceneRootDepth = { key: number; entityType?: string; hidden?: boolean };

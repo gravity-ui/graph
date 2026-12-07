@@ -73,7 +73,8 @@ export const IDENTITY_EFFECT = /* glsl */ `vec4 effect(PathFragment f, vec4 colo
   return graph_vInteraction.z * f.selected > 0.5 ? f.selectionColor : color;
 }`;
 
-export const FRAGMENT_MAIN = /* glsl */ `
+export function pathFragmentMain(colorExpression: string): string {
+  return /* glsl */ `
 void main() {
   if (graph_vDash.z < 0.0) {
     // A stock head uses its base paint and analytical coverage, independent of the path's effect.
@@ -124,7 +125,7 @@ void main() {
     graph_vInteraction.y,
     graph_vSelectionColor
   );
-  vec4 color = effect(f, graph_vColor);
+  vec4 color = ${colorExpression};
   float alpha = clamp(color.a, 0.0, 1.0) * edge * graph_vHairline;
 #ifdef GRAPH_STROKE_SAMPLES
   if (alpha <= 0.0) discard;
@@ -132,6 +133,7 @@ void main() {
   graph_fragColor = vec4(color.rgb * alpha, alpha);
 }
 `;
+}
 
 /** Triangle strip of uniform chords along one piece: (t, side) pairs. */
 export function createCurveTemplate(chords = CURVE_CHORDS): Float32Array {
