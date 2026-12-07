@@ -182,7 +182,8 @@ export class SceneRendererLayer extends Layer<TSceneRendererLayerProps> {
       this.lastStyles = styles;
       backend.setStyles(styles);
     }
-    const { width, height, x, y, scale, scaleMin } = this.props.graph.cameraService.getCameraState();
+    const { width, height, x, y, scale } = this.props.graph.cameraService.getCameraState();
+    const { scaleMin } = this.props.graph.rootStore.settings.$settings.peek().camera;
     const time = this.props.clock ? this.props.clock.now() : (performance.now() - this.start) / 1000;
     const dimColor = store.getDimColor();
     const level = this.props.level?.peek();

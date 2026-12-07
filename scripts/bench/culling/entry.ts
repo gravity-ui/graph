@@ -397,8 +397,6 @@ async function setup(options: {
       settings: {
         ...rendererSettings,
         ...(connection ? { connection } : {}),
-        canDragCamera: true,
-        canZoomCamera: true,
         canDrag: ECanDrag.ALL,
         showConnectionLabels: Boolean(options.labels),
         blockComponents: { "block-action": ActionBlock },

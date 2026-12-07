@@ -465,8 +465,6 @@ function EtlScene(args: EtlArgs) {
       connection,
       blockComponents: { [ETL_BLOCK_IS]: EtlBlock },
       canDrag: ECanDrag.ALL,
-      canDragCamera: true,
-      canZoomCamera: true,
       showConnectionLabels: false,
       useBezierConnections: true,
       showConnectionArrows: true,

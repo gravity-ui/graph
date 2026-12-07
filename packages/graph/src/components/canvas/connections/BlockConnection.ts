@@ -5,6 +5,7 @@ import type { TPathGap, TPathInteraction, TScenePrimitive, TSceneStroke, TSceneS
 import { resolveSceneSize } from "../../../lib/scene/utils/size";
 import { largestSize } from "../../../lib/scene/webgl/order/levelBounds";
 import { HitBoxData } from "../../../services/HitTest";
+import type { GraphClickEvent } from "../../../services/input/press";
 import { ESelectionStrategy } from "../../../services/selection/types";
 import type { TStyleParts } from "../../../services/styles/types";
 import { TConnection } from "../../../store/connection/ConnectionState";
@@ -194,7 +195,6 @@ export class BlockConnection<T extends TConnection = TConnection>
    */
   constructor(props: TConnectionProps, parent: BlockConnections) {
     super(props, parent);
-    this.addEventListener("click", this);
     if (HAS_NODE_ENV && process.env.NODE_ENV !== "production")
       warnRemovedConnectionMethods(this.constructor, BlockConnection);
 
@@ -269,7 +269,6 @@ export class BlockConnection<T extends TConnection = TConnection>
   }
 
   protected override onSceneStyleChange(style: TSceneStyle): void {
-    const previous = this.sceneHitStyle;
     const labelsWereVisible = this.routeLabels && this.isScenePartVisible("label");
     this.sceneHitStyle = style;
     if (this.routeLabels && labelsWereVisible !== this.isScenePartVisible("label")) {
@@ -282,9 +281,6 @@ export class BlockConnection<T extends TConnection = TConnection>
     if (halfWidth !== this.sceneHitHalfWidth) {
       this.sceneHitHalfWidth = halfWidth;
       if (this.isRenderAllowed() && this.shape) this.updateHitBox();
-    }
-    if (previous?.raise !== style.raise || previous?.base !== style.base || previous?.parts !== style.parts) {
-      this.context.graph.getGraphLayer().requestRetarget();
     }
   }
 
@@ -427,12 +423,8 @@ export class BlockConnection<T extends TConnection = TConnection>
   /**
    * Re-reads the line's look: for looks that depend on data outside the connection's store. It also re-evaluates
    * an `isRenderAllowed()` override that reads such data, for the line, its arrow and the label.
-   *
-   * A stroke whose width follows the camera (a width in screen pixels, read again on zoom) passes
-   * `{ followsCamera: true }`: the hit box it resizes then asks GraphLayer for no new pointer target, as camera moves
-   * keep today's rule (settled item 11). A width that follows data asks, so hover follows it under a still pointer.
    */
-  public invalidateLine(options?: { readonly followsCamera?: boolean }): void {
+  public invalidateLine(): void {
     // An unmounted connection has left the batch and the label pass.
     if (!this.isEntityAvailable()) return;
     const lineHalfWidth = this.line.getLineHalfWidth();
@@ -440,12 +432,8 @@ export class BlockConnection<T extends TConnection = TConnection>
     this.line.readStrokes();
     if (lineHalfWidth !== this.line.getLineHalfWidth() || arrowHalfWidth !== this.line.getArrowHalfWidth()) {
       // Bounds and the hit box pad by half the stroke widths.
-      const updateBounds = (): void => {
-        this.updateBounds();
-        this.updateCullingBounds();
-      };
-      if (options?.followsCamera) this.withCameraDerivedHitBox(updateBounds);
-      else updateBounds();
+      this.updateBounds();
+      this.updateCullingBounds();
     }
     this.updateDrawing();
   }
@@ -494,15 +482,9 @@ export class BlockConnection<T extends TConnection = TConnection>
         if (previous === next) return;
         previous = next;
         // Offscreen labels can grow into the viewport; keep their bounds current without recomputing the geometry.
-        const updateBounds = (): void => {
-          this.updateBounds();
-          this.updateCullingBounds();
-          this.updateDrawing();
-        };
-        // A zoom that changed the font size resizes the box without a retarget (settled item 11: camera moves keep
-        // today's rule); a change of the graph constants (the label's threshold) asks for one.
-        if (this.context.isLabelFontSizeFromCamera?.()) this.withCameraDerivedHitBox(updateBounds);
-        else updateBounds();
+        this.updateBounds();
+        this.updateCullingBounds();
+        this.updateDrawing();
       });
     }
   }
@@ -745,21 +727,14 @@ export class BlockConnection<T extends TConnection = TConnection>
     }
   }
 
-  protected override handleEvent(event: MouseEvent) {
-    event.stopPropagation();
-    super.handleEvent(event);
-
-    switch (event.type) {
-      case "click": {
-        this.context.graph.api.selectConnections(
-          [this.props.id],
-          !isMetaKeyEvent(event) ? true : !this.state.selected,
-          !isMetaKeyEvent(event) ? ESelectionStrategy.REPLACE : ESelectionStrategy.APPEND
-        );
-
-        break;
-      }
-    }
+  public override applyClickDefault(event: GraphClickEvent): boolean {
+    const isMeta = isMetaKeyEvent(event.event);
+    this.context.graph.api.selectConnections(
+      [this.props.id],
+      isMeta ? !this.state.selected : true,
+      isMeta ? ESelectionStrategy.APPEND : ESelectionStrategy.REPLACE
+    );
+    return true;
   }
 
   /** The line's hit test at the world center of the hit box (`THRESHOLD_LINE_HIT` in world units), then the label. */

@@ -387,7 +387,7 @@ describe("ReactLayer", () => {
       const layer = createLayer();
       const htmlElement = getHTMLElement(layer);
       const activationScale = graph.graphConstants.block.SCALES[2];
-      const minScale = camera.getCameraState().scaleMin;
+      const minScale = graph.rootStore.settings.getConfigFlag("camera").scaleMin;
       const belowScale = Math.max(activationScale - 0.05, minScale);
 
       camera.set({ scale: belowScale });
@@ -401,8 +401,8 @@ describe("ReactLayer", () => {
       const layer = createLayer();
       const htmlElement = getHTMLElement(layer);
       const activationScale = graph.graphConstants.block.SCALES[2];
-      const minScale = camera.getCameraState().scaleMin;
-      const maxScale = camera.getCameraState().scaleMax;
+      const minScale = graph.rootStore.settings.getConfigFlag("camera").scaleMin;
+      const maxScale = graph.rootStore.settings.getConfigFlag("camera").scaleMax;
       const belowScale = Math.max(activationScale - 0.05, minScale);
       const aboveScale = Math.min(activationScale + 0.05, maxScale);
 

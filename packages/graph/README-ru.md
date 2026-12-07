@@ -133,8 +133,7 @@ const graph = new Graph({
     blocks: [],
     connections: [],
     settings: {
-        canDragCamera: true,
-        canZoomCamera: true,
+        camera: { navigation: true },
         useBezierConnections: true,
         showConnectionArrows: true
     }

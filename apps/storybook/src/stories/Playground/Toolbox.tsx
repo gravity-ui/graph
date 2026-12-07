@@ -7,6 +7,7 @@ import { Button, Flex, Icon, Tooltip } from "@gravity-ui/uikit";
 
 export function Toolbox({ className, graph }: { className: string; graph: Graph }) {
   const scale = useSignal(graph.$camera).scale;
+  const { scaleMin, scaleMax } = useSignal(graph.rootStore.settings.$settings).camera;
   return (
     <Flex grow={1} justifyContent="center" className={className} direction="column">
       <Tooltip content="Zoom in" placement="right">
@@ -16,7 +17,7 @@ export function Toolbox({ className, graph }: { className: string; graph: Graph 
           onClick={() => {
             graph.zoom({ scale: graph.cameraService.getCameraScale() + 0.08 });
           }}
-          disabled={scale >= graph.cameraService.getCameraState().scaleMax}
+          disabled={scale >= scaleMax}
         >
           <Icon data={MagnifierPlus} />
         </Button>
@@ -39,7 +40,7 @@ export function Toolbox({ className, graph }: { className: string; graph: Graph 
           onClick={() => {
             graph.zoom({ scale: graph.cameraService.getCameraScale() - 0.08 });
           }}
-          disabled={scale <= graph.cameraService.getCameraState().scaleMin}
+          disabled={scale <= scaleMin}
         >
           <Icon data={MagnifierMinus} />
         </Button>

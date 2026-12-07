@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { ECanDrag, Graph, GraphState, TBlock, TGraphConfig, TPoint } from "@gravity-ui/graph";
+import { Graph, GraphState, TBlock, TGraphConfig, TPoint } from "@gravity-ui/graph";
 import { ConnectionEditingLayer } from "@gravity-ui/graph-connection-editing";
 import { GraphBlock, GraphCanvas, HookGraphParams, useGraph, useGraphEvent, useLayer } from "@gravity-ui/graph-react";
 import {
@@ -39,7 +39,7 @@ import "@gravity-ui/uikit/styles/styles.css";
 const generated = generatePlaygroundActionBlocks(0, 5);
 const textBlocks = [
   createTextBlock(-144, 80, 448, 0, "To create new block, drag and drop new connection from edge"),
-  createTextBlock(-64, 160, 240, 1, "Use scroll to zoom in or out"),
+  createTextBlock(-64, 160, 240, 1, "Ctrl/Cmd + scroll to zoom"),
 ];
 
 const config: HookGraphParams = {
@@ -76,9 +76,6 @@ const config: HookGraphParams = {
     },
   },
   settings: {
-    canDragCamera: true,
-    canZoomCamera: true,
-    canDrag: ECanDrag.ALL,
     showConnectionArrows: false,
     scaleFontSize: 1,
     useBezierConnections: true,

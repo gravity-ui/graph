@@ -686,7 +686,7 @@ test("a saved polyline with a filled arrow follows a CollapsibleGroup without re
       { ...END, y: 430 },
     ],
     connections: [connection],
-    settings: { renderer: "webgl", showConnectionArrows: true, canDrag: "all", canDragCamera: false },
+    settings: { renderer: "webgl", showConnectionArrows: true, canDrag: "all", camera: { navigation: false } },
   });
   test.skip(!(await hasWebGL2(page)), "WebGL2 unavailable");
   await page.evaluate(() => {
