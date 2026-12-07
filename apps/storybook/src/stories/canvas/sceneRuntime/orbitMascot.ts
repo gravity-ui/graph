@@ -12,6 +12,8 @@ const footLift = 12;
 // Includes the full stride and the outstretched hand at both ends of the walk.
 export const orbitBounds = { x: -walkDistance / 2 - 24, y: -4, width: walkDistance + 208, height: 150 };
 
+export const orbitMotion = { bounds: orbitBounds, minScale: 1 / footLift };
+
 function rect(x: number, y: number, width: number, height: number, radius: number, fill: string): TScenePrimitive {
   return { kind: "rect", x, y, width, height, radius, fill };
 }
@@ -139,38 +141,7 @@ export class OrbitLayer extends Layer<LayerProps & OrbitProps> {
 
 /** Advance only the origin signal, preserving the pose when the animation is paused. */
 export function animateOrbit(graph: Graph, elapsed: Signal<number>): () => void {
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let lastTime = 0;
-  let frame: number | undefined;
-
-  function tick(): void {
-    const now = graph.scene.clock.now();
-    elapsed.value += now - lastTime;
-    lastTime = now;
-    frame = window.requestAnimationFrame(tick);
-  }
-
-  function sync(): void {
-    const camera = graph.cameraService;
-    const visibleMotion =
-      footLift * camera.getCameraScale() >= 1 &&
-      camera.isRectVisible(orbitBounds.x, orbitBounds.y, orbitBounds.width, orbitBounds.height);
-    if (document.hidden || reducedMotion.matches || !visibleMotion) {
-      if (frame !== undefined) window.cancelAnimationFrame(frame);
-      frame = undefined;
-    } else if (frame === undefined) {
-      lastTime = graph.scene.clock.now();
-      frame = window.requestAnimationFrame(tick);
-    }
-  }
-
-  const offCamera = graph.$camera.subscribe(sync);
-  document.addEventListener("visibilitychange", sync);
-  reducedMotion.addEventListener("change", sync);
-  return () => {
-    offCamera();
-    document.removeEventListener("visibilitychange", sync);
-    reducedMotion.removeEventListener("change", sync);
-    if (frame !== undefined) window.cancelAnimationFrame(frame);
-  };
+  return graph.scene.animate((delta) => {
+    elapsed.value += delta;
+  }, orbitMotion);
 }

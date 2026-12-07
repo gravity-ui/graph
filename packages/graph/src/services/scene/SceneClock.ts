@@ -1,3 +1,6 @@
+import { signal } from "@preact/signals-core";
+import type { Signal } from "@preact/signals-core";
+
 type TPauseReason = "graph" | "hidden";
 
 /**
@@ -10,6 +13,8 @@ export class SceneClock {
   /** Source timestamp of the last resume, or null while paused. */
   private startedAt: number | null = null;
 
+  private pauseState?: Signal<boolean>;
+
   private readonly reasons = new Set<TPauseReason>(["graph"]);
 
   constructor(private readonly nowMs: () => number = () => performance.now()) {}
@@ -21,7 +26,8 @@ export class SceneClock {
   }
 
   public get paused(): boolean {
-    return this.reasons.size > 0;
+    this.pauseState ??= signal(this.reasons.size > 0);
+    return this.pauseState.value;
   }
 
   public pause(): void {
@@ -53,12 +59,14 @@ export class SceneClock {
     if (this.reasons.has(reason)) return;
     this.settle();
     this.reasons.add(reason);
+    if (this.pauseState) this.pauseState.value = true;
   }
 
   private removeReason(reason: TPauseReason): void {
     if (!this.reasons.delete(reason)) return;
     if (this.reasons.size === 0) {
       this.startedAt = this.nowMs();
+      if (this.pauseState) this.pauseState.value = false;
     }
   }
 

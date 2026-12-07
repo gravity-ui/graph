@@ -33,11 +33,14 @@ import { cameraWorldViewport } from "../visibilityCulling";
 
 import { DelegatedRanks } from "./DelegatedRanks";
 import { SceneClock } from "./SceneClock";
+import { followSceneAnimation } from "./sceneAnimation";
 import { isSceneKeyed } from "./sceneKey";
 import { createSceneLevel } from "./sceneLevel";
 import type {
   IGraphScene,
   ITextMeasurer,
+  TSceneAnimation,
+  TSceneAnimationOptions,
   TSceneElementView,
   TSceneExportPreparer,
   TSceneImageOptions,
@@ -199,6 +202,7 @@ export class GraphScene implements IGraphScene {
   public readonly layer: SceneRendererLayer;
 
   private readonly sceneClock = new SceneClock();
+  private animations?: Set<() => void>;
 
   private readonly $scale: ReadonlySignal<number>;
 
@@ -403,6 +407,21 @@ export class GraphScene implements IGraphScene {
         this.layer.performRender();
       }
     }
+  }
+
+  public animate(animation: TSceneAnimation, options?: TSceneAnimationOptions): () => void {
+    if (this.disposed) return noop;
+    const stop = followSceneAnimation(this.graph, this.sceneClock, animation, options);
+    if (this.disposed) {
+      // The initial playback callback can unmount the graph.
+      stop();
+      return noop;
+    }
+    const unsubscribe = (): void => {
+      if (this.animations?.delete(unsubscribe)) stop();
+    };
+    (this.animations ??= new Set()).add(unsubscribe);
+    return unsubscribe;
   }
 
   public onFrameEnd(listener: () => void): () => void {
@@ -1034,6 +1053,7 @@ export class GraphScene implements IGraphScene {
     this.disposed = true;
     this.contentPaint = undefined;
     this.drawnCamera = undefined;
+    this.animations?.forEach((stop) => stop());
     this.unsubscribeChanges();
     this.unsubscribeBackendState();
     this.changedTypes.clear();
