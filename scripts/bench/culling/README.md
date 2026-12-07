@@ -13,6 +13,8 @@ for several versions of `packages/graph` side by side, and checks that they draw
 - Every variant is compiled like the published package (`packages/graph/tsconfig.json`, target es2020).
   Without that, a git-ref copy in a temporary directory gets native class fields while the working tree
   gets constructor assignments, which alone moves dense frames by about a millisecond.
+  Git refs include the package manifest so esbuild applies the ref's module type to its CommonJS imports.
+  For directory variants, put the matching `package.json` next to the copied `src` directory.
 
 ```bash
 node scripts/bench/culling/run.mjs --variants base=origin/v2,current=. --scales 0.01,0.02,0.05,0.1
@@ -29,8 +31,9 @@ culling without the blending of overlaps inside a chunk), `--labels` (draw conne
 have labels). Each Canvas result reports `stroke(Path2D)` and `fill(Path2D)` separately from `strokeRect` and `fillRect` for one
 frame at the measured view. Counting happens after the timed frames.
 
-`--renderers canvas,webgl` (default `canvas`): every variant x renderer is a column named `variant/renderer`, and
-the first column is the pixel reference. The API is detected per variant from the bundle's exports:
+`--renderers canvas,webgl` (default `canvas`): every variant x renderer is a column named `variant/renderer`.
+Pixels are compared against the first column and against the first variant with the same renderer.
+The API is detected per variant from the bundle's exports:
 
 - **Unified scene** uses the graph's `renderer` setting and reports the active backend through `graph.scene.$renderer`.
   Both columns use `SceneLine`. Older unified revisions expose `WebGLLine` and omit the separate renderer diagnostics.
@@ -54,12 +57,28 @@ forth). Each mode prints `<mode> <mean update ms> ms frames <p50>/<p95>`: the fr
 intervals between measured steps. In `pan`, `zoom` and `drag` each step waits for a graph-layer update, so the frames are
 update-gated and include GPU-bound frames the update time does not see; in `idle` they are pure `requestAnimationFrame`
 intervals. `timeouts N` appears when N measured steps waited 20 frames without an update, which inflates the p95. In `idle`
-the update time is 0 when no GraphLayer update ran. WebGL columns add `gl <ms> ms <calls> calls <instances> inst <items> items`:
+the update time is 0 when no GraphLayer update ran. Older standalone WebGL renderers add `gl <ms> ms <calls> calls <instances> inst <items> items`:
 the main-thread time of WebGL draws per measured frame, and the instanced draw calls, instances (cubic pieces) and
 connection items with an appearance per WebGL draw; stats that have them add `(<line> line + <curve> curve)` instances (items compare with the visible connections despite curve
 subdivision). `gl` ms includes WebGL draws inside graph-layer updates, which `update` already counts, so `gl` is reported
 next to `update` and never added to it; it also covers draws in WebGL's own animation loop. With
 `--shots`, a column name's `/` becomes `-` in the file name.
+
+The unified scene's `reference` counters describe one paint after moving the settled camera one CSS pixel to the right,
+once per scene, scale, view, variant and renderer. Canvas `drawCalls` counts path, rectangle, text and image paints
+across the page's 2D contexts, including `putImageData`. WebGL `drawCalls` and `instances` come from the active
+scene backend's last frame. Its `uploads` counts instance-list and table upload writes in that frame
+(`lastUploadWrites`), and `lifetimeUploads` counts writes since backend creation. Canvas reports `n/a` for GPU counters.
+Both renderers count logical `items` using the same unsnapped world viewport and current scene level. Each visible
+connection element with intersecting bounds and a nonempty primitive list counts once, including curves whose bounds
+cross the viewport. The older standalone WebGL `items` above counts appearances in submitted draws.
+
+Each pan and idle column lists one GC count and one pair of used heap sizes in bytes per repeat. After timing, the
+runner repeats these modes under CDP tracing on the same page. It counts main-thread `MinorGC` and `MajorGC` events
+that begin between the first measured action and the end of the last one. CDP `Performance.getMetrics` reads
+`JSHeapUsedSize` immediately before and after those markers. The benchmark lets Chromium schedule collections.
+To check the trace counter with a known collection inside and outside the window, run
+`node --test scripts/bench/culling/memory.test.mjs`.
 
 Both scenes register connections layer by layer along X, so registration order is already spatial. `--shuffle`
 measures the order of graphs loaded from a store. Variants that chunk connection batches by registration order

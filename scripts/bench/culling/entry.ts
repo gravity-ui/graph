@@ -483,7 +483,8 @@ async function run(options: {
   warmup: number;
   steps: number;
   scale: number;
-}): Promise<{ samples: number[]; frames: number[]; gl?: TGLStats; timeouts: number }> {
+  profileMemory?: boolean;
+}) {
   const graph = state.graph;
   if (!graph) throw new Error("setup() first");
   const camera = graph.cameraService;
@@ -504,9 +505,16 @@ async function run(options: {
   glStats.resetWebGLConnectionsStats?.();
   const base = camera.getCameraState().scale;
   const stamps: number[] = [];
+  // Only the separate profiling run installs this CDP binding; timed runs stay untraced.
+  const heap = options.profileMemory ? (window as unknown as { readBenchHeap(): Promise<number> }).readBenchHeap : undefined;
+  let heapStart: number | undefined;
   // Measured steps that waited the full 20 frames without a graph-layer update.
   let timeouts = 0;
   for (let i = 0; i < options.warmup + options.steps; i++) {
+    if (heap && i === options.warmup) {
+      heapStart = await heap();
+      performance.mark("culling-start");
+    }
     const previous = state.samples.length;
     if (options.mode === "pan") {
       const direction = Math.floor(i / 15) % 2 === 0 ? 1 : -1;
@@ -529,6 +537,11 @@ async function run(options: {
     }
     if (i >= options.warmup) stamps.push(performance.now());
   }
+  let heapEnd: number | undefined;
+  if (heap) {
+    performance.mark("culling-end");
+    heapEnd = await heap();
+  }
   const samples = state.samples.slice();
   const gl = glStats.getWebGLConnectionsStats?.();
   if (options.mode === "drag" && state.dragBlock) {
@@ -538,7 +551,7 @@ async function run(options: {
     await waitForUpdate(previous);
   }
   const frames = stamps.slice(1).map((stamp, index) => stamp - stamps[index]);
-  return { samples, frames, gl, timeouts };
+  return { samples, frames, gl, timeouts, heapStart, heapEnd };
 }
 
 /** Moves back to the measured view and waits until it is painted, for screenshot comparison. */
@@ -549,40 +562,48 @@ async function settle(options: { scale: number }) {
 }
 
 /** Counts retained paths and direct rectangle paints in one frame, outside the timing samples. */
-async function count(options: { scale: number }): Promise<{ strokes: number; fills: number; strokeRects: number; fillRects: number }> {
+async function count(options: { scale: number }) {
   const graph = state.graph;
   if (!graph) throw new Error("setup() first");
   const proto = CanvasRenderingContext2D.prototype;
-  const { stroke, fill, strokeRect, fillRect } = proto;
-  const counts = { strokes: 0, fills: 0, strokeRects: 0, fillRects: 0 };
-  proto.stroke = function (this: CanvasRenderingContext2D, ...args: unknown[]): void {
-    if (args[0] instanceof Path2D) counts.strokes++;
-    Reflect.apply(stroke, this, args);
-  } as unknown as typeof proto.stroke;
-  proto.fill = function (this: CanvasRenderingContext2D, ...args: unknown[]): void {
-    if (args[0] instanceof Path2D) counts.fills++;
-    Reflect.apply(fill, this, args);
-  } as unknown as typeof proto.fill;
-  proto.strokeRect = function (...args) {
-    counts.strokeRects++;
-    strokeRect.apply(this, args);
-  };
-  proto.fillRect = function (...args) {
-    counts.fillRects++;
-    fillRect.apply(this, args);
-  };
+  const methods = ["stroke", "fill", "strokeRect", "fillRect", "strokeText", "fillText", "drawImage", "putImageData"] as const;
+  const originals = methods.map((name) => [name, proto[name]] as const);
+  const counts = { drawCalls: 0, strokes: 0, fills: 0, strokeRects: 0, fillRects: 0 };
+  for (const [name, original] of originals) {
+    proto[name] = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
+      counts.drawCalls++;
+      if (name === "stroke" && args[0] instanceof Path2D) counts.strokes++;
+      if (name === "fill" && args[0] instanceof Path2D) counts.fills++;
+      if (name === "strokeRect") counts.strokeRects++;
+      if (name === "fillRect") counts.fillRects++;
+      Reflect.apply(original, this, args);
+    };
+  }
   try {
     centerAt(options.scale);
     const previous = state.samples.length;
     graph.cameraService.move(1, 0);
-    await waitForUpdate(previous);
+    if (!(await waitForUpdate(previous))) throw new Error("No update while counting the reference frame");
   } finally {
-    proto.stroke = stroke;
-    proto.fill = fill;
-    proto.strokeRect = strokeRect;
-    proto.fillRect = fillRect;
+    Object.assign(proto, Object.fromEntries(originals));
   }
-  return counts;
+  // Both renderers use the same logical (unsnapped) camera bounds for the item comparison.
+  const { width, height, x, y, scale } = graph.cameraService.getCameraState();
+  const viewport = { minX: -x / scale, minY: -y / scale, maxX: (width - x) / scale, maxY: (height - y) / scale };
+  const items = graph.scene?.store?.query(viewport, graph.scene.$level?.value)
+    .filter((element) => element.entityType === "connection" && element.primitives.length > 0).length;
+  const stats = graph.scene?.layer?.getBackend?.()?.stats;
+  return {
+    ...counts,
+    items,
+    webgl: stats && {
+      drawCalls: stats.drawCalls,
+      instances: stats.instances,
+      uploads: stats.lastUploadWrites,
+      totalUploads: stats.uploads,
+    },
+    renderer: graph.scene?.$renderer?.value,
+  };
 }
 
 /** The API this variant exports, for the runner to decide which columns exist. */
