@@ -108,7 +108,12 @@ describe("scene input delivery", () => {
     button = undefined;
     root = pointerRoot();
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-    graph = new Graph({ settings: { blockComponents: { ButtonBlock }, dragThreshold: 2 } }, root);
+    graph = new Graph(
+      {
+        settings: { blockComponents: { ButtonBlock }, input: { dragThreshold: 2 } },
+      },
+      root
+    );
     graph.start();
     graph.cameraService.set({ scale: 0.5, x: 0, y: 0 });
     graph.setEntities({ blocks: [blockData], connections: [] });
@@ -144,7 +149,7 @@ describe("scene input delivery", () => {
     button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
     block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
     graph.on("block-drag-end", defaultDrag);
-    if (resolve) graph.updateSettings({ resolveDragClaimConflict: resolve });
+    if (resolve) graph.updateSettings({ input: { resolveDragClaimConflict: resolve } });
 
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -196,7 +201,7 @@ describe("scene input delivery", () => {
   });
 
   it("routes a pinch spanning a child and its block from their common ancestor", () => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const first = { pointerType: "touch", pointerId: 5 };
     const second = { pointerType: "touch", pointerId: 8 };
     const record = ({ currentTarget, target, phase }: GraphPinchEvent) =>
@@ -217,7 +222,7 @@ describe("scene input delivery", () => {
     const moved = [BODY[0] + 10, BODY[1]] as const;
 
     beforeEach(() => {
-      graph.updateSettings({ touchPolicy: "editor" });
+      graph.updateSettings({ input: { touchPolicy: "editor" } });
       graph.on("press", ({ signal, event }) =>
         signal.addEventListener("abort", () => log.push(`abort:${event.pointerId}`))
       );

@@ -9,7 +9,7 @@ test.describe("Block Click Selection", () => {
 
     // Initialize graph with test blocks
     await graphPO.initialize({
-      settings: { doubleClickInterval: 2000 },
+      settings: { input: { doubleClickInterval: 2000 } },
       blocks: [
         {
           id: "block-1",
@@ -179,7 +179,7 @@ test.describe("Block Click Selection", () => {
   test("exclusive double-click leaves a block unselected and the following single selects it", async ({ page }) => {
     const log = await page.evaluateHandle(() => {
       const graph = window.graph;
-      graph.updateSettings({ clickPolicy: "exclusive", doubleClickInterval: 250 });
+      graph.updateSettings({ input: { clickPolicy: "exclusive", doubleClickInterval: 250 } });
       const events: string[] = [];
       graph.on("click", ({ type }) => events.push(type));
       graph.on("dblclick", ({ type }) => events.push(type));

@@ -46,7 +46,12 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
   function start(scale = NEAR): void {
     const root = pointerRoot();
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-    graph = new Graph({ settings: { useBlocksAnchors: true, dragThreshold: 0, canDrag: ECanDrag.ALL } }, root);
+    graph = new Graph(
+      {
+        settings: { useBlocksAnchors: true, canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
+      },
+      root
+    );
     graph.setEntities({
       blocks: [block("a", 100, [IN, OUT]), block("b", 600, [{ id: "out", blockId: "b", type: "OUT" }])],
       connections: [],

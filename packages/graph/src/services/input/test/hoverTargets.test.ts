@@ -98,7 +98,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
   });
 
   it("distinguishes motion of the mouse from a camera moving below a stationary mouse", () => {
-    start({}, { retargetHoverOnCameraChange: true });
+    start({}, { input: { retargetHoverOnCameraChange: true } });
     const causes: string[] = [];
     const sources: (MouseEvent | undefined)[] = [];
     graph.on("pointerenter", (event) => {
@@ -279,7 +279,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
 
     it("uses the configured minimalistic hover delay after the last pointer move", () => {
       start();
-      graph.updateSettings({ minimalisticHoverDelayMs: 120 });
+      graph.updateSettings({ input: { minimalisticHoverDelayMs: 120 } });
       graph.cameraService.set({ scale: 0.1 });
       frames();
       expect(graph.scene.$level.peek()).toBe("minimalistic");
@@ -303,7 +303,7 @@ describe("Graph input targets and the hover tags of connections and groups", () 
     });
 
     it("runs one scene query after continuous camera movement stops", () => {
-      start({}, { retargetHoverOnCameraChange: true });
+      start({}, { input: { retargetHoverOnCameraChange: true } });
       sample(50, 0);
       frames(1);
       const queries = jest.spyOn(graph.hitTest, "testPoint");
@@ -320,7 +320,10 @@ describe("Graph input targets and the hover tags of connections and groups", () 
 
   describe("camera-derived hit boxes during camera moves", () => {
     it("finds no target again when a zoom inside the label band resizes a labelled connection's box", () => {
-      start({ label: "A long connection label" }, { showConnectionLabels: true, retargetHoverOnCameraChange: false });
+      start(
+        { label: "A long connection label" },
+        { showConnectionLabels: true, input: { retargetHoverOnCameraChange: false } }
+      );
       graph.cameraService.set({ scale: 0.3 });
       frames();
       const view = connectionView();
@@ -345,7 +348,10 @@ describe("Graph input targets and the hover tags of connections and groups", () 
     });
 
     it("waits for pointer movement when a block moves during a zoom with camera retarget disabled", () => {
-      start({ label: "A long connection label" }, { showConnectionLabels: true, retargetHoverOnCameraChange: false });
+      start(
+        { label: "A long connection label" },
+        { showConnectionLabels: true, input: { retargetHoverOnCameraChange: false } }
+      );
       graph.cameraService.set({ scale: 0.3 });
       frames();
       const blockView = graph.blocks.getBlockState("a")?.getViewComponent();

@@ -66,18 +66,9 @@ These settings control the interactive behaviors and visual styles of the graph.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `dragThreshold` | number | `5` | Movement from the press in CSS pixels that starts drag arbitration |
-| `clickTolerance` | number | `3` | Maximum excursion in CSS pixels for an activation on the press target |
-| `clickPolicy` | `"immediate" \| "exclusive"` | `"immediate"` | Deliver each click at release, or distinguish singles from doubles before dispatch and selection. [Activation](./event-model.md#activation) |
-| `doubleClickInterval` | number | `350` | Maximum interval between activations in milliseconds |
-| `doubleClickDistance` | number | `12` | Maximum distance between two activation points in CSS pixels |
-| `touchPolicy` | `"editor"` \| `"page"` | `"editor"` | Enables one-finger dragging and two-finger camera navigation. Choose `"page"` before contact for native scrolling and zoom in an embedded graph. |
-| `longPressDuration` | number | `500` | Hold duration in milliseconds for touch and pen |
-| `retargetHoverOnCameraChange` | boolean | `true` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
-| `minimalisticHoverDelayMs` | number | `60` | Time in milliseconds after pointer motion before the next hover hit test on the `minimalistic` scene level. |
+| `input` | object | See below | Pointer, activation, drag and hover behavior. |
 | `camera` | object | See below | Built-in navigation, zoom limits, wheel behavior and drag edge scrolling. |
 | `canDrag` | `ECanDrag` or an object with pointer overrides | `{ default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED }` | Controls built-in component dragging. An object requires `default` and accepts optional `mouse`, `pen` and `touch` rules. |
-| `resolveDragClaimConflict` | `(event, claims) => claim \| null \| undefined` | `undefined` | Chooses among active drag claims after delivery. Return `null` to suppress the drag or `undefined` to use the built-in rule. See [competing drag claims](./event-model.md#competing-drag-claims). |
 | `scaleFontSize` | number | `1` | Scale factor for font sizes throughout the graph |
 | `showConnectionArrows` | boolean | `true` | Controls visibility of arrows at the end of connections |
 | `useBezierConnections` | boolean | `true` | Use bezier curves for connections instead of straight lines |
@@ -93,6 +84,24 @@ These settings control the interactive behaviors and visual styles of the graph.
 | `yieldBeforeSceneLoad` | boolean | `false` | Give the browser a paint for a loading overlay before scene startup, a full replacement or a renderer switch. See [Scene readiness](./scene.md#scene-readiness-and-loading-overlays). |
 | `webglBackend` | () => Promise<ISceneBackendModule> | built-in dynamic import | Loader of the WebGL backend module, used when `renderer` is `'webgl'` |
 | `cameraAwareText` | boolean | `true` | Whether scene texts may follow the camera. `cameraAware` texts keep a fixed screen size and re-fit their box as the camera zooms; `false` makes every scene text world-sized, whatever its primitive and the styles say. It is the switch for weak devices, which an app may hand to its users. A change redraws the scene (WebGL lays its camera-aware texts out again); no block rebuilds its look. `graph.scene.$cameraAwareText` is the setting as a signal, and `graph.scene.explain()` reports `cameraAwareText: "forced-off"` while it is off. See [Text primitives](./scene.md#text-primitives) |
+
+### Input settings
+
+Configure pointer behavior under `settings.input`. A partial update preserves other input settings. Use
+`graph.resetSettings(["input"])` to restore the complete input configuration from the constructor.
+
+| Field in `settings.input` | Type | Default | Description |
+|---------|------|---------|-------------|
+| `dragThreshold` | number | `5` | Movement from the press in CSS pixels that starts drag arbitration |
+| `clickTolerance` | number | `3` | Maximum excursion in CSS pixels for an activation on the press target |
+| `clickPolicy` | `"immediate" \| "exclusive"` | `"immediate"` | Deliver each click at release, or distinguish singles from doubles before dispatch and selection. [Activation](./event-model.md#activation) |
+| `doubleClickInterval` | number | `350` | Maximum interval between activations in milliseconds |
+| `doubleClickDistance` | number | `12` | Maximum distance between two activation points in CSS pixels |
+| `touchPolicy` | `"editor"` \| `"page"` | `"editor"` | Enables one-finger dragging and two-finger camera navigation. Choose `"page"` before contact for native scrolling and zoom in an embedded graph. |
+| `longPressDuration` | number | `500` | Hold duration in milliseconds for touch and pen |
+| `retargetHoverOnCameraChange` | boolean | `true` | Recheck the hover target after the camera moves beneath a stationary mouse or pen. A target change emits hover events with `cause: "scene"`. |
+| `minimalisticHoverDelayMs` | number | `60` | Time in milliseconds after pointer motion before the next hover hit test on the `minimalistic` scene level. |
+| `resolveDragClaimConflict` | `(event, claims) => claim \| null \| undefined` | `undefined` | Chooses among active drag claims after delivery. Return `null` to suppress the drag or `undefined` to use the built-in rule. See [competing drag claims](./event-model.md#competing-drag-claims). |
 
 ### Camera settings
 
@@ -115,15 +124,15 @@ Pass only the fields you want to configure under `settings.camera`. To update a 
 Wheel speeds, zoom step, auto-pan speed and edge threshold must be finite. An invalid numeric camera setting rejects the entire settings patch.
 
 `navigation: false` leaves programmatic camera control, component dragging and selection available.
-Use the top-level `touchPolicy: "page"` when the browser should handle page scrolling and zooming on touch.
+Set `settings.input.touchPolicy` to `"page"` when the browser should handle page scrolling and zooming on touch.
 
 ### Dragging selected blocks on touch
 
 By default a mouse or pen can start dragging an unselected block once it has moved 5 CSS pixels from the press. A finger can drag a block that was selected when the touch began.
 
-In editor touch mode, swiping the body of an unselected block pans the camera when `camera.navigation` is enabled. Tap the block to select it, then drag it with the next touch. The graph checks which components were selected when that touch began. With `clickPolicy: "exclusive"`, wait for selection to appear before starting the drag. A layer can still claim a drag on a port to create a connection.
+In editor touch mode, swiping the body of an unselected block pans the camera when `camera.navigation` is enabled. Tap the block to select it, then drag it with the next touch. The graph checks which components were selected when that touch began. With `input.clickPolicy` set to `"exclusive"`, wait for selection to appear before starting the drag. A layer can still claim a drag on a port to create a connection.
 
-Set `canDrag: ECanDrag.NONE` to keep blocks fixed for all pointers, or `ECanDrag.ALL` to allow direct dragging for all pointers. In the object form, omitted and unrecognized pointer types use `default`.
+Set `settings.canDrag` to `ECanDrag.NONE` to keep blocks fixed for all pointers, or to `ECanDrag.ALL` to allow direct dragging for all pointers. In the object form, omitted and unrecognized pointer types use `default`.
 
 ## Graph Colors
 

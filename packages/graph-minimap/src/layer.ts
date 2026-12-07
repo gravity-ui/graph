@@ -530,7 +530,7 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
     this.onCanvasEvent("pointerdown", (event) => {
       event.stopPropagation();
       if (!navigation || !event.isPrimary || !graph.input.reserveSurfacePress(event, navigation.signal, cancel)) return;
-      if (event.pointerType === "touch" && graph.rootStore.settings.$settings.peek().touchPolicy === "page") {
+      if (event.pointerType === "touch" && graph.rootStore.settings.$settings.peek().input.touchPolicy === "page") {
         // The browser may still take this contact for scrolling and send pointercancel.
         tap = event;
         return;
@@ -546,7 +546,7 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
     const movedPastTap = (event: PointerEvent) =>
       tap &&
       Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) >
-        graph.rootStore.settings.$settings.peek().clickTolerance;
+        graph.rootStore.settings.$settings.peek().input.clickTolerance;
     this.onCanvasEvent("pointermove", (event) => {
       if (tap?.pointerId === event.pointerId && movedPastTap(event)) tap = undefined;
     });

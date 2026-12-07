@@ -1,5 +1,5 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
-import type { TGraphSettingsConfig } from "../../store/settings";
+import type { TInputSettings } from "../../store/settings";
 
 type ClickSample = {
   target?: EventedComponent;
@@ -10,7 +10,7 @@ type ClickSample = {
   time: number;
 };
 
-type ClickSettings = Pick<TGraphSettingsConfig, "clickPolicy" | "doubleClickInterval" | "doubleClickDistance">;
+type ClickSettings = Pick<TInputSettings, "clickPolicy" | "doubleClickInterval" | "doubleClickDistance">;
 
 export class ClickSequencer {
   private lastClick?: ClickSample & { policy: ClickSettings["clickPolicy"] };

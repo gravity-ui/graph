@@ -85,11 +85,8 @@ function mergeCameraSettings(current: TCameraSettings, patch?: TCameraSettingsPa
   return camera;
 }
 
-export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection extends TConnection = TConnection> = {
-  camera: TCameraSettings;
-  /** One rule for all pointers, or a default with overrides for individual pointer types. */
-  canDrag: ECanDrag | { default: ECanDrag; mouse?: ECanDrag; pen?: ECanDrag; touch?: ECanDrag };
-  /** Synchronously chooses among competing drag claims after delivery of `dragstart`. */
+export interface TInputSettings {
+  /** Called after `dragstart` delivery when at least two active claims remain. */
   resolveDragClaimConflict?: ResolveDragClaimConflict;
   /**
    * Minimum distance in CSS pixels the pointer must move before a drag operation starts.
@@ -108,6 +105,21 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
   longPressDuration: number;
   /** Defaults to "editor" for touch dragging and pinch. Use "page" to let the host handle scrolling and zoom. */
   touchPolicy: "page" | "editor";
+  /**
+   * Re-evaluate the hover target when the camera moves under a stationary mouse or pen.
+   * A target change sends pointerleave and pointerenter with cause "scene".
+   * Default: true
+   */
+  retargetHoverOnCameraChange: boolean;
+  /** Wait this many milliseconds after pointer motion before hit-testing hover in the minimalistic scene. */
+  minimalisticHoverDelayMs: number;
+}
+
+export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection extends TConnection = TConnection> = {
+  camera: TCameraSettings;
+  input: TInputSettings;
+  /** One rule for all pointers, or a default with overrides for individual pointer types. */
+  canDrag: ECanDrag | { default: ECanDrag; mouse?: ECanDrag; pen?: ECanDrag; touch?: ECanDrag };
   scaleFontSize: number;
   showConnectionArrows: boolean;
   useBezierConnections: boolean;
@@ -132,14 +144,6 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
   blockComponents: Record<string, typeof Block<Block>>;
   connection: typeof BlockConnection<Connection> | undefined;
   background: typeof Component | undefined;
-  /**
-   * Re-evaluate the hover target when the camera moves under a stationary mouse or pen.
-   * A target change sends pointerleave and pointerenter with cause "scene".
-   * Default: true
-   */
-  retargetHoverOnCameraChange: boolean;
-  /** Wait this many milliseconds after pointer motion before hit-testing hover in the minimalistic scene. */
-  minimalisticHoverDelayMs: number;
   /**
    * Maps camera scale to block zoom tier (minimalistic / schematic / detailed).
    * Always set at runtime; `setupSettings` falls back to the exported `defaultGetCameraBlockScaleLevel` when omitted.
@@ -169,9 +173,10 @@ export type TGraphSettingsConfig<Block extends TBlock = TBlock, Connection exten
 /** Partial public settings input. Undefined never resets or clears a value. */
 export type TGraphSettingsPatch<B extends TBlock = TBlock, C extends TConnection = TConnection> = Omit<
   Partial<TGraphSettingsConfig<B, C>>,
-  "blockComponents" | "camera"
+  "blockComponents" | "camera" | "input"
 > & {
   camera?: TCameraSettingsPatch;
+  input?: Partial<TInputSettings>;
   blockComponents?: Partial<TGraphSettingsConfig<B, C>["blockComponents"]>;
 };
 
@@ -183,16 +188,18 @@ export const DefaultSettings: TGraphSettingsConfig = {
     wheel: { resolveIntent: defaultResolveWheelIntent, panSpeed: 1, zoomSpeed: 1, zoomStep: 0.008, pinchZoomSpeed: 1 },
     autoPan: { threshold: 50, speed: 5 },
   },
+  input: {
+    dragThreshold: 5,
+    clickTolerance: 3,
+    clickPolicy: "immediate",
+    doubleClickInterval: 350,
+    doubleClickDistance: 12,
+    longPressDuration: 500,
+    touchPolicy: "editor",
+    retargetHoverOnCameraChange: true,
+    minimalisticHoverDelayMs: 60,
+  },
   canDrag: { default: ECanDrag.ALL, touch: ECanDrag.ONLY_SELECTED },
-  dragThreshold: 5,
-  clickTolerance: 3,
-  clickPolicy: "immediate",
-  doubleClickInterval: 350,
-  doubleClickDistance: 12,
-  longPressDuration: 500,
-  touchPolicy: "editor",
-  retargetHoverOnCameraChange: true,
-  minimalisticHoverDelayMs: 60,
   showConnectionArrows: true,
   scaleFontSize: 1,
   useBezierConnections: true,
@@ -247,10 +254,11 @@ export class GraphEditorSettings {
 
   public setupSettings(config: TGraphSettingsPatch = {}) {
     const current = this.$settings.value;
-    const { blockComponents, camera, ...settings } = config;
+    const { blockComponents, camera, input, ...settings } = config;
     this.$settings.value = {
       ...mergeDefined(current, settings),
       camera: mergeCameraSettings(current.camera, camera),
+      input: input ? mergeDefined(current.input, input) : current.input,
       blockComponents: mergeDefined(current.blockComponents, blockComponents),
     };
   }
@@ -302,7 +310,7 @@ export class GraphEditorSettings {
     () => this.$settings.value.webglBackend
   );
 
-  public $dragThreshold = computed(() => this.$settings.value.dragThreshold);
+  public $dragThreshold = computed(() => this.$settings.value.input.dragThreshold);
 
   public toJSON() {
     return cloneDeep(this.$settings.toJSON());

@@ -1,11 +1,11 @@
 import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
 
 export type EventDeliveryPhase = "capture" | "normal" | "afterDispatch";
-export type DragClaimContext = {
+export interface DragClaimContext {
   recipient: GraphEventTarget;
   phase: Exclude<EventDeliveryPhase, "afterDispatch">;
   signals: readonly AbortSignal[];
-};
+}
 type Delivery = {
   target: GraphEventTarget;
   phase: EventDeliveryPhase;
@@ -82,6 +82,10 @@ export class GraphEvent<K extends string = string, T extends GraphEventTarget = 
   public static dragClaimContext(event: GraphEvent): DragClaimContext | undefined {
     const delivery = event.delivery;
     if (!delivery?.canDecide || delivery.phase === "afterDispatch") return undefined;
-    return { recipient: delivery.target, phase: delivery.phase, signals: delivery.getDragSignals?.() ?? [] };
+    return {
+      recipient: delivery.target,
+      phase: delivery.phase,
+      signals: delivery.getDragSignals?.() ?? [],
+    };
   }
 }

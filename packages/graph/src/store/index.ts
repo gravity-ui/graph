@@ -49,4 +49,4 @@ export class RootStore {
   }
 }
 
-export type { TCameraSettings, TGraphSettingsPatch, TGraphSettingsConfig } from "./settings";
+export type { TCameraSettings, TInputSettings, TGraphSettingsPatch, TGraphSettingsConfig } from "./settings";

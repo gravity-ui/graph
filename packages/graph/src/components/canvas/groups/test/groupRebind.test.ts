@@ -64,7 +64,12 @@ describe("a kept group rebinds to the new group state of a group added back in t
   function start(group: TGroup | TCollapsibleGroup): void {
     const root = pointerRoot();
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-    graph = new Graph({ settings: { useBezierConnections: false, dragThreshold: 0, canDrag: ECanDrag.ALL } }, root);
+    graph = new Graph(
+      {
+        settings: { useBezierConnections: false, canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
+      },
+      root
+    );
     graph.setEntities({
       blocks: [block("a", 100, "g"), block("b", 300, "g"), block("o", 700)],
       connections: [{ id: "c", sourceBlockId: "a", targetBlockId: "o" }],

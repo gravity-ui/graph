@@ -144,7 +144,7 @@ The default action of `blocks-duplicate` changed in three ways:
   of a duplicated block; v1 skipped them. Connections whose end uses a custom port are not copied. v1 copied them when
   they also had block IDs and re-attached the copy to the block.
 
-Unlike `NewBlockLayer`, the layer also works when blocks are not draggable (`canDrag: ECanDrag.NONE`): the
+Unlike `NewBlockLayer`, the layer also works when blocks are not draggable (`canDrag` set to `ECanDrag.NONE`): the
 camera no longer pans with the cursor during the gesture ([#405](https://github.com/gravity-ui/graph/issues/405)).
 
 The deprecated `canDuplicateBlocks` setting is removed; it had no effect. Add the layer to enable duplication, and
@@ -481,19 +481,19 @@ Constructor callbacks and component registrations are restored too; overrides
 added later are removed when their setting is reset. For example:
 
 ```ts
-const graph = new Graph({ settings: { dragThreshold: 10 } });
-graph.updateSettings({ dragThreshold: 20 });
-graph.resetSettings(["dragThreshold"]); // 10, rather than the library default of 5.
+const graph = new Graph({ settings: { input: { dragThreshold: 10 } } });
+graph.updateSettings({ input: { dragThreshold: 20 } });
+graph.resetSettings(["input"]); // Restores the input group, including dragThreshold: 10.
 ```
 
 Resetting selected settings preserves every other setting and publishes one update.
 Pass an empty array to leave settings unchanged. `resetSettings()` affects
 settings only; it does not reset colors, constants or graph entities. The
-`dragThreshold` default is 5 CSS pixels. By default a mouse or pen can drag any draggable block, and
-a finger can drag a previously selected block. Set `canDrag: ECanDrag.NONE` to keep blocks fixed
+`input.dragThreshold` default is 5 CSS pixels. By default a mouse or pen can drag any draggable block, and
+a finger can drag a previously selected block. Set `canDrag` to `ECanDrag.NONE` to keep blocks fixed
 for every pointer. See [drag settings](../system/graph-settings.md#dragging-selected-blocks-on-touch).
 
-`retargetHoverOnCameraChange` replaces the v1 setting `emulateMouseEventsOnCameraChange`. It defaults to `true`
+`input.retargetHoverOnCameraChange` replaces the v1 setting `emulateMouseEventsOnCameraChange`. It defaults to `true`
 and refreshes hover after the camera moves beneath a stationary pointer. Set it to `false` to opt out.
 
 Arrays and tuples replace the previous value completely. For example,
@@ -509,10 +509,13 @@ omitted Shift strategy previously inherited `STRATEGY`; it now has its own
 default. Set both fields when ordinary and Shift selection should use the same
 custom strategy.
 
-### One drag setting
+### Input settings
 
-`canChangeBlockGeometry` and `ECanChangeBlockGeometry` are removed. There is no
-legacy priority rule. Replace them with `canDrag` and `ECanDrag`:
+Pointer, click, drag and hover settings belong under [`settings.input`](../system/graph-settings.md#input-settings).
+Pass the same group to `updateSettings`, or use `graph.api.setSetting("input", { dragThreshold: 8 })` for a partial update.
+`graph.resetSettings(["input"])` restores the full group from the constructor.
+
+Replace `canChangeBlockGeometry` and `ECanChangeBlockGeometry` with `canDrag` and `ECanDrag`.
 
 ```ts
 // v1
@@ -1380,9 +1383,9 @@ Configure camera behavior under `settings.camera` in the constructor or with `gr
 
 **Wheel.** Ordinary scrolling now pans, including a mouse wheel tick. Ctrl/Cmd + wheel zooms. To keep heuristic mouse-wheel zoom and trackpad pan, set `settings.camera.wheel.resolveIntent` to `createWheelIntentResolver()` once per graph. Move `camera.MOUSE_WHEEL_BEHAVIOR` to the factory argument, e.g. `createWheelIntentResolver({ mouseWheelBehavior: "scroll" })`. Replace a forced `camera.WHEEL_INPUT_DEVICE` with the desired `(event: WheelEvent) => EWheelIntent` policy. Existing callbacks that read a second options argument should capture their configuration when created. [Wheel examples](../system/wheel-intent.md#choosing-a-resolver)
 
-**Touch.** The default `touchPolicy: "editor"` enables touch dragging and two-finger camera navigation. Set `settings: { touchPolicy: "page" }` before contact in an embedded graph that should let the host page scroll and zoom. Both policies support taps and holds. Double-click and double-tap share the configurable `doubleClickInterval` (350 ms) and `doubleClickDistance` (12 CSS pixels). Touch and pen holds use `longPressDuration` (500 ms). [Full event model](../system/event-model.md)
+**Touch.** The default `input.touchPolicy: "editor"` enables touch dragging and two-finger camera navigation. Set `settings: { input: { touchPolicy: "page" } }` before contact in an embedded graph that should let the host page scroll and zoom. Both policies support taps and holds. Double-click and double-tap share the configurable `doubleClickInterval` (350 ms) and `doubleClickDistance` (12 CSS pixels). Touch and pen holds use `longPressDuration` (500 ms). [Full event model](../system/event-model.md)
 
-**Single versus double click.** The default `clickPolicy: "immediate"` preserves immediate selection. Use `"exclusive"` for editors where a double-click must run on the original selection. The graph delays single-click handlers and selection together, and delivers a qualifying pair as a single `dblclick`. [Activation](../system/event-model.md#activation)
+**Single versus double click.** The default `input.clickPolicy: "immediate"` preserves immediate selection. Use `"exclusive"` for editors where a double-click must run on the original selection. The graph delays single-click handlers and selection together, and delivers a qualifying pair as a single `dblclick`. [Activation](../system/event-model.md#activation)
 
 **Visible changes of the event model**, each with its reason:
 
@@ -1394,7 +1397,7 @@ Configure camera behavior under `settings.camera` in the constructor or with `gr
   `pointerleave` in its place when the pointer is no longer on it, so a block whose hovered child is removed stops
   showing as hovered. Reason: otherwise the block stayed hovered.
 - **A still pointer.** Camera and scene level changes can refresh hover and the cursor without a pointer move.
-  Level changes still refresh hover with `retargetHoverOnCameraChange` off. A component that mounts, moves or changes
+  Level changes still refresh hover with `input.retargetHoverOnCameraChange` off. A component that mounts, moves or changes
   visibility is picked up on the next hover refresh. [Hover behavior](../system/event-model.md#hover)
 - **Hover of a block.** A block stays hovered (`hoveredTag`, React's `graph-tag-hovered`) while the pointer is on its
   anchor or another child; the tag used to go away there. Reason: a block shows as hovered as an element does with

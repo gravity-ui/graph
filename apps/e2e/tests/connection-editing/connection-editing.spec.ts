@@ -562,7 +562,7 @@ test.describe("ConnectionEditingLayer – the detailed level without HTML (D4)",
   });
 });
 
-test("falls back to ordinary drag for unclaimed Alt+Shift and respects an application veto", async ({ page }) => {
+test("uses default drag for unclaimed Alt+Shift unless vetoed", async ({ page }) => {
   await setup(page);
   await layerPO.addLayer();
   await graphPO.evaluate((graph) => {
@@ -601,7 +601,7 @@ test("falls back to ordinary drag for unclaimed Alt+Shift and respects an applic
 });
 
 for (const duplicateFirst of [false, true]) {
-  test(`conflicting Shift-drag claims keep the graph still (duplicate first: ${duplicateFirst})`, async ({ page }) => {
+  test(`suppresses conflicting Shift-drag claims (duplicate first: ${duplicateFirst})`, async ({ page }) => {
     await setup(page);
     const addCopy = () =>
       graphPO.evaluate((graph) => {
@@ -641,7 +641,7 @@ for (const duplicateFirst of [false, true]) {
   });
 }
 
-test("lets the application choose between connection editing and its own Shift-drag tool", async ({ page }) => {
+test("lets the application pick the Shift-drag tool", async ({ page }) => {
   await setup(page);
   await layerPO.addLayer();
   await layerPO.recordEvents();
@@ -656,12 +656,14 @@ test("lets the application choose between connection editing and its own Shift-d
   const dragWithTool = async (tool: "app" | "connection"): Promise<void> => {
     await page.evaluate((preferred) => {
       window.graph.updateSettings({
-        resolveDragClaimConflict: (_, claims) =>
-          claims.find((claim) =>
-            preferred === "connection"
-              ? claim.claimant instanceof window.GraphModule.ConnectionEditingLayer
-              : claim.owner === "AppTool"
-          ),
+        input: {
+          resolveDragClaimConflict: (_, claims) =>
+            claims.find((claim) =>
+              preferred === "connection"
+                ? claim.claimant instanceof window.GraphModule.ConnectionEditingLayer
+                : claim.owner === "AppTool"
+            ),
+        },
       });
     }, tool);
     await page.keyboard.down("Shift");
@@ -721,7 +723,7 @@ test.describe("ConnectionEditingLayer – port addressing mode", () => {
     await layerPO.addCustomPort({ blockId: "block-a" }, "source", from);
     await layerPO.addCustomPort({ blockId: "block-b" }, "target", to);
     await graphPO.evaluate((graph) => {
-      graph.updateSettings({ camera: { navigation: true }, dragThreshold: 5 });
+      graph.updateSettings({ camera: { navigation: true }, input: { dragThreshold: 5 } });
       // Keep browser-generated Pointer Events; mask compatibility events to prove which transport drives the drag.
       for (const type of ["mousemove", "mouseup"]) {
         document.addEventListener(type, (event) => event.stopImmediatePropagation(), { capture: true });

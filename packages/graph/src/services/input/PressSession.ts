@@ -1,6 +1,6 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { GraphComponent } from "../../components/canvas/GraphComponent";
-import type { TGraphSettingsConfig } from "../../store/settings";
+import type { TInputSettings } from "../../store/settings";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragClaimContext } from "../events/GraphEvent";
 
@@ -17,7 +17,7 @@ type PressSnapshot = {
   readonly path: readonly EventedComponent[];
   readonly dragThreshold: number;
   readonly clickTolerance: number;
-  readonly touchPolicy: TGraphSettingsConfig["touchPolicy"];
+  readonly touchPolicy: TInputSettings["touchPolicy"];
   /** A delayed click may select the block between this press and its first movement. */
   readonly selectedAtPress?: readonly GraphComponent[];
 };

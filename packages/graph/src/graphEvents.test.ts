@@ -246,7 +246,12 @@ test("a camera proposal and its controls are delivered on one event with the gra
 describe("camera press default", () => {
   let graph: Graph;
   beforeEach(() => {
-    graph = new Graph({ settings: { dragThreshold: 0 } }, pointerRoot());
+    graph = new Graph(
+      {
+        settings: { input: { dragThreshold: 0 } },
+      },
+      pointerRoot()
+    );
     graph.start();
     globalScheduler.performUpdate();
     graph.cameraService.set({ x: 0, y: 0, scale: 1 });

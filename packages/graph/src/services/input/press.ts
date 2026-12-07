@@ -25,7 +25,7 @@ export type GraphDragOperation = Pick<
   "cursor" | "autopanning" | "component" | "suppressTextSelection"
 > & {
   owner: string;
-  /** Instance that offered the operation, if the application needs to distinguish tools with the same name. */
+  /** Tool instance used to distinguish operations with the same owner name. */
   claimant?: object;
   start?: PointerDragCallback;
   move?: (event: PointerEvent, world: [number, number], cause: "pointer" | "scene") => void;
@@ -33,14 +33,25 @@ export type GraphDragOperation = Pick<
   cancel?: PointerDragCallback;
 };
 
+/** An operation offered during `dragstart` and passed to the conflict resolver. */
 export interface GraphDragClaim {
+  /** The operation's diagnostic owner name. */
   readonly owner: string;
+  /** The tool instance, when supplied with the operation. */
   readonly claimant?: object;
+  /** The graph or component handling `dragstart` when the claim was made. */
   readonly recipient: GraphEventTarget;
+  /** The delivery phase in which the operation was offered. */
   readonly phase: "capture" | "normal";
 }
 
-/** Return an active claim, `null` to suppress the drag, or `undefined` to use the graph's built-in rule. */
+/**
+ * Synchronously resolves competing drag claims after event delivery.
+ * @param event The delivered `dragstart` event, including the initial press.
+ * @param claims The claims active at the start of resolution.
+ * @returns One of the supplied claims, `null` to cancel the drag,
+ * or `undefined` to let the graph apply its built-in rule.
+ */
 export type ResolveDragClaimConflict = (
   event: GraphDragStartEvent,
   claims: readonly GraphDragClaim[]

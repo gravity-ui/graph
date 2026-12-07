@@ -82,7 +82,12 @@ describe("a press on a child that is not draggable", () => {
     root = document.createElement("div");
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
     document.body.append(root);
-    graph = new Graph({ settings: { blockComponents: { ButtonBlock }, dragThreshold: 0, ...settings } }, root);
+    graph = new Graph(
+      {
+        settings: { blockComponents: { ButtonBlock }, input: { dragThreshold: 0 }, ...settings },
+      },
+      root
+    );
     graph.start();
     graph.cameraService.set({ scale: 0.5, x: 0, y: 0 });
     graph.setEntities({ blocks: [blockAt("a", 100), blockAt("b", 400)], connections: [] });

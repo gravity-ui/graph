@@ -55,7 +55,7 @@ test.describe("Touch tap", () => {
     test(`implicit capture releases the original target without a click over ${surface}`, async ({ page }) => {
       const probe = await page.evaluateHandle((surface) => {
         const graph = window.graph;
-        graph.updateSettings({ touchPolicy: "editor", clickTolerance: 16, dragThreshold: 20 });
+        graph.updateSettings({ input: { touchPolicy: "editor", clickTolerance: 16, dragThreshold: 20 } });
         const root = document.querySelector<HTMLElement>("#root")!;
         root.style.width = "calc(100vw - 80px)";
         const block = graph.blocks.getBlockState("block-1")!;
@@ -110,7 +110,7 @@ test.describe("Touch tap", () => {
   test("pairs native taps across contact IDs and suppresses activation after a longpress", async ({ page }) => {
     const probe = await page.evaluateHandle(() => {
       const graph = window.graph;
-      graph.updateSettings({ touchPolicy: "editor", longPressDuration: 80, doubleClickInterval: 2000 });
+      graph.updateSettings({ input: { touchPolicy: "editor", longPressDuration: 80, doubleClickInterval: 2000 } });
       const events: string[] = [];
       const ids: number[] = [];
       graph.on("click", ({ event, type }) => {
@@ -140,7 +140,7 @@ test.describe("Touch tap", () => {
   }) => {
     const holds = await page.evaluateHandle(() => {
       const graph = window.graph;
-      graph.updateSettings({ touchPolicy: "editor" });
+      graph.updateSettings({ input: { touchPolicy: "editor" } });
       const events: string[] = [];
       graph.on("longpress", ({ type }) => events.push(type));
       const root = document.querySelector<HTMLElement>("#root")!;

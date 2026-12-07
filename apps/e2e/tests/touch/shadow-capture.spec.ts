@@ -12,7 +12,7 @@ async function mountInShadow(page: Page, mode: ShadowRootMode) {
   const fixture = new GraphPageObject(page);
   await fixture.initialize({
     blocks: [{ id: "block", is: "Block", x: 200, y: 200, width: 200, height: 100, name: "Block", anchors: [] }],
-    settings: { touchPolicy: "editor" },
+    settings: { input: { touchPolicy: "editor" } },
   });
   await page.evaluate((mode) => {
     const root = document.querySelector("#root")!;

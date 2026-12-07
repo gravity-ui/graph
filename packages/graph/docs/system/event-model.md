@@ -78,7 +78,7 @@ With the default touch settings and camera navigation enabled, swiping an unsele
 
 The graph checks for a pair when the second pointer is released. Both taps or clicks must qualify on their own and use the same pointer type and live target. With the defaults, the two releases can be up to 350 ms and 12 CSS pixels apart (`doubleClickInterval` and `doubleClickDistance`). Two taps can have different pointer IDs.
 
-| `settings.clickPolicy`  | One tap or click                                        | A qualifying pair                                              |
+| `settings.input.clickPolicy`  | One tap or click                                        | A qualifying pair                                              |
 | ----------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
 | `"immediate"` (default) | `press → release → click`                               | `press → release → click → press → release → click → dblclick` |
 | `"exclusive"`           | `press → release`, then `click` when the window expires | `press → release → press → release → dblclick`                 |
@@ -131,13 +131,17 @@ A claimed drag commits through `end` on normal completion. Cancelling it through
 
 The graph chooses an operation after `dragstart` delivery. Under the built-in rule, if all active claims came from components on the press route, a single claim from the component closest to the target wins. If the conflict remains unresolved, the graph suppresses the drag, including its default action, and logs a warning.
 
-Set `resolveDragClaimConflict` to decide among competing claims from your application's tools. The resolver runs synchronously when at least two active claims remain. Return one of the supplied claims to start it, `null` to suppress the drag, or `undefined` to apply the built-in rule to the remaining active claims.
+Set `settings.input.resolveDragClaimConflict` to decide among competing claims from your application's tools. The resolver runs synchronously when at least two active claims remain. Return one of the supplied claims to start it, `null` to suppress the drag, or `undefined` to apply the built-in rule to the remaining active claims.
+
+If the resolver throws, the graph reports the error and suppresses the drag. The physical press still ends normally on release or cancellation.
 
 ```ts
 graph.updateSettings({
-  resolveDragClaimConflict(event, claims) {
-    const tool = event.pressEvent.shiftKey && layoutMode ? groupTransfer : connectionEditing;
-    return claims.find((claim) => claim.claimant === tool);
+  input: {
+    resolveDragClaimConflict(event, claims) {
+      const tool = event.pressEvent.shiftKey && layoutMode ? groupTransfer : connectionEditing;
+      return claims.find((claim) => claim.claimant === tool);
+    },
   },
 });
 ```
@@ -146,7 +150,7 @@ Each claim includes its diagnostic `owner` name, its delivery `recipient` and `p
 
 ### Two-finger navigation
 
-The default `settings.touchPolicy` is `"editor"`. With `settings.camera.navigation` enabled, a swipe on the background pans the camera and two fingers can pan and zoom. Disabling camera navigation keeps component dragging and pinch event delivery available to tools. For an embedded graph that should let the host page scroll and zoom, set `settings.touchPolicy` to `"page"` before contact. Both policies support taps and holds. In editor mode, a swipe that starts on the scene stays with the graph when it crosses the edge. A swipe that starts on the surrounding page stays with the page.
+The default `settings.input.touchPolicy` is `"editor"`. With `settings.camera.navigation` enabled, a swipe on the background pans the camera and two fingers can pan and zoom. Disabling camera navigation keeps component dragging and pinch event delivery available to tools. For an embedded graph that should let the host page scroll and zoom, set `settings.input.touchPolicy` to `"page"` before contact. Both policies support taps and holds. In editor mode, a swipe that starts on the scene stays with the graph when it crosses the edge. A swipe that starts on the surrounding page stays with the page.
 
 In `"page"` mode, the graph leaves the host's CSS `touch-action` in effect. The first touch on the scene emits `press`. A second touch cancels a pending tap or hold, and the graph skips touch `dragstart` and `pinch`. When the browser takes over for scrolling or zooming, a native `pointercancel` aborts the press signal without a graph `release`. If the browser delivers `pointerup` after a drag, the graph emits `release` and skips the click.
 
@@ -169,9 +173,9 @@ Calling `preventDefault()` on `"start"` lets a tool handle navigation for the ge
 
 `graph.input.$hoveredComponent` publishes the current scene component. Mouse and pen move it. The old target receives `pointerleave` and `pointerout`, then the new target receives `pointerenter` and `pointerover`. Subscribe through `graph.on` or `component.on`. The event’s `target` is the side receiving the notification and `relatedTarget` is the opposite side, or undefined for the background or outside. `pointerPressed` describes the button state. A physical transition carries `cause: "pointer"` and `sourceEvent`. A transition without pointer movement carries `cause: "scene"` with no physical sample.
 
-During rapid motion or movement on the minimalistic level, hover clears and resumes when the pointer settles. Set `minimalisticHoverDelayMs` to adjust how long the pointer must rest before the next hover hit test on that level. The default is 60 ms. Presses still use their own positions, and a connection tool can still look up its drop port.
+During rapid motion or movement on the minimalistic level, hover clears and resumes when the pointer settles. Set `settings.input.minimalisticHoverDelayMs` to adjust how long the pointer must rest before the next hover hit test on that level. The default is 60 ms. Presses still use their own positions, and a connection tool can still look up its drop port.
 
-**Hover can change while the pointer is still.** Hover refreshes when the camera moves, the scene level changes, a captured pointer is released, or the hovered component unmounts. Set `retargetHoverOnCameraChange: false` to opt out of camera-driven refreshes. When a hovered child unmounts, its nearest remaining graph ancestor can receive the leave event. A component that mounts, moves or changes visibility is picked up on the next hover refresh.
+**Hover can change while the pointer is still.** Hover refreshes when the camera moves, the scene level changes, a captured pointer is released, or the hovered component unmounts. Set `settings.input.retargetHoverOnCameraChange` to `false` to opt out of camera-driven refreshes. When a hovered child unmounts, its nearest remaining graph ancestor can receive the leave event. A component that mounts, moves or changes visibility is picked up on the next hover refresh.
 
 An external renderer can report a [level handover](../components/block-component.md#the-handover-to-html). The graph can keep the current hover briefly while the new views become ready.
 

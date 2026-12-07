@@ -32,7 +32,7 @@ test.describe("Hover retargeting on camera movement (retargetHoverOnCameraChange
       await graphPO.initialize({
         blocks: [BLOCK_1, BLOCK_2],
         connections: [],
-        settings: { retargetHoverOnCameraChange: false },
+        settings: { input: { retargetHoverOnCameraChange: false } },
       });
     });
 
