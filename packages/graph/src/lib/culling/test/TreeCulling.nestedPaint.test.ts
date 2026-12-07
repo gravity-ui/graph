@@ -25,7 +25,10 @@ test("completes a prepared child reattached during a synchronous nested paint", 
         root.remove(child);
         root.append(child);
       }
-      if (inner === child) events.push(inner.framePrepared && !inner.frameVisible ? "complete" : "paint");
+      if (inner === child) {
+        const completing = inner.framePrepared && !inner.frameVisible;
+        events.push(completing ? "complete" : "paint");
+      }
       return true;
     });
     return true;
@@ -40,7 +43,7 @@ test("completes a prepared child reattached during a synchronous nested paint", 
   expect(events).toEqual(["prepare", "paint"]);
 });
 
-test("skips a clean offscreen child and completes its requested update without painting it", (): void => {
+test("skips clean offscreen children and completes their updates without painting", (): void => {
   const root = new Tree({ iterate: (): boolean => true });
   const viewport = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   root.setCulling({ tileSize: 64, getViewport: (): typeof viewport => viewport });
