@@ -1,7 +1,9 @@
 import React from "react";
 import type { CSSProperties } from "react";
 
-import { fitPattern, roundedRectPath, smoothPolylinePath, strokeInside } from "./effectPaths";
+import { roundedRectPath } from "@gravity-ui/graph";
+
+import { fitPattern, smoothPolylinePath, strokeInside } from "./effectPaths";
 import type { TBox } from "./effectPaths";
 
 import "./htmlEffects.css";
