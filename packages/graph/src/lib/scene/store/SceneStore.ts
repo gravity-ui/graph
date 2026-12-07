@@ -183,7 +183,7 @@ export class SceneStore {
   }
 
   /**
-   * Adds an element. An input with `parent` adds a child element (spec §5.2): `parent` is its owner or the child
+   * Adds an element. An input with `parent` adds a child element: `parent` is its owner or the child
    * element it is nested in; the element records its owner as `parent` and the child element as `nestedIn`, takes no
    * `order` of its own (0), and its drawn row starts composed with its scene parent's drawn row. The element keeps the
    * input's `entityType`. A `childOrder` that is not an integer of at least 0 is a development error.
@@ -510,6 +510,7 @@ export class SceneStore {
    * Scene order of two elements: the root's zIndex with its style's raise, the root's `order`, then the root before
    * its children, which follow in `childrenOf` order (by `childOrder`, then in the order they were added), as the
    * WebGL backend gives them their depth sub-orders.
+   * See [Child order](../../../../docs/design/scene-decisions.md#child-order).
    */
   public compareOrder(a: TSceneElement, b: TSceneElement): number {
     const rootA = this.rootOf(a);
@@ -555,7 +556,7 @@ export class SceneStore {
   }
 
   /**
-   * Raises the elements above the others of their bucket, keeping their order among themselves (spec V3): each gets a
+   * Raises the elements above the others of their bucket, keeping their order among themselves: each gets a
    * new highest `order`, in their current scene order, with one update each. A child stands for its root; unknown ids
    * are skipped.
    */

@@ -7,11 +7,11 @@ import { TTExtRect, renderText } from "../../../utils/renderers/text";
 import { Block } from "./Block";
 import type { TBlock, TBlockComponentState, TBlockProps, TBlockViewOptions } from "./Block";
 
-/** The scene draws nothing for a legacy block: its element only orders it and is hit (spec §5.1). */
+/** The legacy block draws on the GraphLayer canvas. Its empty scene element orders the block for hit testing. */
 const NO_PRIMITIVES: readonly TScenePrimitive[] = Object.freeze([]);
 
 /**
- * @deprecated Kept for one release (decision 1). A block drawn imperatively on the GraphLayer canvas in the frame walk,
+ * @deprecated Kept for one release. A block drawn imperatively on the GraphLayer canvas in the frame walk,
  * as before the v2 scene: `render()` dispatches by level to `renderMinimalisticBlock`, `renderSchematicView` and
  * `renderDetailedView`, which subclasses override. It draws under every scene block, gets no tags, styles or WebGL,
  * and is hit by its scene order, so where it overlaps a scene block the picture and the hit order can disagree. Its

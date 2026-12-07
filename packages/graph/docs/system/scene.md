@@ -3,6 +3,7 @@
 `graph.scene` is the scene runtime of a graph. It owns the element store (flat lists of drawing primitives with
 bounds, a shared `zIndex` and a style id), the renderer that draws them, the scene level and a pausable clock.
 The graph frame task updates it right after all layers (`layers.update()`, then `scene.update()`).
+See [Scene decisions](../design/scene-decisions.md) for the reasoning behind hit levels, child order and HTML handover.
 
 ## What the scene draws
 

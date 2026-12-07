@@ -78,7 +78,7 @@ const connections: TConnection[] = [
   { id: "c3", sourceBlockId: "b4", sourceAnchorId: "b4_out", targetBlockId: "b5", targetAnchorId: "b5_in" },
 ];
 
-/** Downloads a canvas as a PNG: Chromium blocks window.open of data URLs (review M9). */
+/** Download the PNG as a blob because Chromium blocks opening a data URL in a new tab. */
 function downloadPng(canvas: HTMLCanvasElement, name: string): void {
   canvas.toBlob((blob) => {
     if (!blob) return;

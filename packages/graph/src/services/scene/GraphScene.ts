@@ -81,7 +81,7 @@ type TOutcome = { failed: boolean; error: unknown };
 const UNDO_FAILED = "graph.scene.toImage(): undoing an export's preparation failed";
 
 /**
- * @internal Bench counters of the last `toImage()` (Task 17g): the time its preparers took (the anchors an export
+ * @internal Bench counters of the last `toImage()`: the time its preparers took (the anchors an export
  * creates), the draw and the cleanup. Off by default.
  */
 export const sceneExportStats = {
@@ -122,10 +122,10 @@ export class GraphScene implements IGraphScene {
   /** Style rules: target classes, tags, root tags and scopes mapped to part values. */
   public readonly styles = new SceneStyleSheet();
 
-  /** @internal The element store; plan 3's components write to it. */
+  /** @internal The element store populated by scene components. */
   public readonly store = new SceneStore();
 
-  /** @internal React ranks (spec §10). */
+  /** @internal Dense scene-order ranks for blocks with HTML views. */
   public readonly delegatedRanks: DelegatedRanks;
 
   /** Stops the development errors for the scene limits. */
@@ -572,8 +572,8 @@ export class GraphScene implements IGraphScene {
   /**
    * @internal Late web fonts (`document.fonts` `loadingdone`): measured widths are stale, so the caches are cleared
    * (widths, the scene's shared text metrics, whose layouts are then laid out again on their next draw, and the wrapped
-   * lines of `cachedMeasureText`) and every component that measured text runs its level methods again (spec §4,
-   * decision 5). Elements with a heightless text grow their bounds to its lines in the loaded font (`growTextBounds`).
+   * lines of `cachedMeasureText`) and every component that measured text runs its level methods again.
+   * Elements with a heightless text grow their bounds to its lines in the loaded font (`growTextBounds`).
    * The renderer layer redraws or recreates its backend on the same event.
    */
   public onFontsLoaded(): void {
@@ -738,7 +738,7 @@ export class GraphScene implements IGraphScene {
   private readonly pendingRaises = new Set<string>();
 
   /**
-   * @internal Gives an element's owner a new highest `order` (spec V3): at once, or at the end of the running
+   * @internal Gives an element's owner a new highest `order`: at once, or at the end of the running
    * `batchRaises`, where all requested owners are raised in their current scene order.
    */
   public requestRaise(elementId: string): void {
@@ -762,7 +762,7 @@ export class GraphScene implements IGraphScene {
   }
 
   /**
-   * Scene order of two components (spec section 9), the key drawing and hit-testing share: negative when `a` draws
+   * Scene order of two components, the key drawing and hit-testing share: negative when `a` draws
    * below `b`. Components with a scene key compare by their elements' scene order (a child element right above its
    * parent), then by the key's sub-order; other components (groups and layer components) by
    * (zIndex, renderOrder), above scene components of the same zIndex.
@@ -852,7 +852,7 @@ export class GraphScene implements IGraphScene {
    * layer canvases under the scene come first, so the image is what the user sees below the selection and HTML layers;
    * any other rect draws the scene only, including its built-in connections.
    *
-   * The picture does not depend on where the camera has been (Task 17g): the anchor components a block creates lazily
+   * The picture does not depend on where the camera has been: the anchor components a block creates lazily
    * are created for the export when its rect and level need them, through their normal lifecycle, and dropped again
    * after the draw, also when the draw throws. Styles are those of the export's level and scale. A call made while
    * another export runs (from a component hook it triggers) throws. So does a call from a block's own lifecycle hook

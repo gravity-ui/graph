@@ -18,7 +18,8 @@ function byType(components: readonly object[]): TTagMembers<true> {
 
 /**
  * Binds the core's built-in tags to their writers. The returned function unbinds them. `hoveredTag` is not bound:
- * each component writes it on its own entity from the pointer events it gets (`GraphComponent.setHoveredTag`, D5).
+ * each component writes it on its own entity from the pointer events it gets (`GraphComponent.setHoveredTag`).
+ * See [Pointer events and hover](../../../docs/design/scene-decisions.md#pointer-events-and-hover).
  */
 export function bindBuiltinTags(graph: Graph): () => void {
   const unbinds = [

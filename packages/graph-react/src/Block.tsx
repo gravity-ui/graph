@@ -68,7 +68,7 @@ export type TGraphBlockProps<T extends TBlock> = {
   autoHideCanvas?: boolean;
   /**
    * With `autoHideCanvas={false}`: `true` and `undefined` both keep the canvas block drawn and register the view's
-   * presence, so the block's children are hit through it at the detailed level (D4); `false` hands the block over to
+   * presence, so the block's children are hit through it at the detailed level. Passing `false` hands the block over to
    * the HTML view.
    */
   canvasVisible?: boolean;
@@ -121,14 +121,13 @@ function GraphBlockInner<T extends TBlock>(
   const [interactive, setInteractive] = useState(viewState?.isInteractive() ?? false);
 
   /**
-   * The handover (spec §10): the view holds its block once React has mounted it, so the canvas look stays until the
+   * The view holds its block once React has mounted it, so the canvas look stays until the
    * HTML exists; the core hides the block only at the detailed level, so zooming out draws it in the frame that hides
    * the HTML. `autoHideCanvas={false}` with `canvasVisible` holds it the same way and lets the scene keep drawing
    * while `canvasVisible` is true (for example `canvasVisible={!ready}` until the view's data is ready).
    */
   useEffect(() => {
     if (!viewState) return undefined;
-    // The view is shown either way (D4): without auto-hide and without canvasVisible it keeps the canvas drawn.
     return viewState.delegateRender({ canvasVisible: autoHideCanvas ? false : canvasVisible ?? true });
   }, [viewState, autoHideCanvas, canvasVisible]);
 

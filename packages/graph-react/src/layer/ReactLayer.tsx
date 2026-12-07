@@ -37,8 +37,8 @@ export class ReactLayer extends Layer<TReactLayerProps, TReactLayerContext> {
     this.setHtmlActive((scene.$cameraFrame.peek()?.level ?? scene.$level.peek()) === "detailed");
     super.afterInit();
     // The HTML layer is active exactly at the "detailed" scene level. It switches at the end of the graph frame, after
-    // every layer and the scene updated, so the frame that hides the HTML is the one that draws the blocks it held
-    // (spec §10), whatever the layer order and whatever changed the camera. A stopped graph does not switch it.
+    // every layer and the scene updated, so the frame that hides the HTML is the one that draws the blocks it held,
+    // whatever the layer order and whatever changed the camera. A stopped graph does not switch it.
     const stop = scene.onFrameEnd(() => {
       this.setHtmlActive(scene.$cameraFrame.peek()?.level === "detailed");
     });

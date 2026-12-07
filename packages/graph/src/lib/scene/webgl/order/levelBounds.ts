@@ -17,7 +17,7 @@ export function lowestShownScale(minScale?: number): number {
 
 /**
  * The largest world extent of a size over the camera scales at which its primitive is shown. A camera-aware size never
- * shrinks as the camera zooms out, so this is its size at the lowest such scale (`lowestShownScale`, spec §3.2). A
+ * shrinks as the camera zooms out, so this is its size at the lowest such scale (`lowestShownScale`). A
  * camera-aware text's font size is largest there too (`largestTextSize`, `elementBounds`).
  */
 export function largestSize(size: TSceneSize, minScale?: number): number {

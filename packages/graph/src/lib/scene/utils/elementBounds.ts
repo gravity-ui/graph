@@ -15,13 +15,14 @@ function join(box: TTileRect, minX: number, minY: number, maxX: number, maxY: nu
 }
 
 /**
- * The culling bounds of primitives relative to their element's origin, at their largest extent over all camera scales
- * (spec §3.2): the geometry of rects, circles, paths and polygons with their strokes (`geometryBounds`), text and
+ * The culling bounds of primitives relative to their element's origin, at their largest extent over all camera scales.
+ * Includes the geometry of rects, circles, paths and polygons with their strokes (`geometryBounds`), text and
  * icons. A text's lines never leave its box (a text whose layout overflows is clipped to it; the glyph ink of one that
  * fits may overhang by side bearings, as in v1), so a text with a height contributes its box; a heightless one the
  * lines it can have at any size up to its largest in either mode, measured with the shared metrics (`textBounds`),
  * or, for a world text, which has one size, the lines of its layout there.
- * Hit shapes are separate (spec §9).
+ * Hit testing uses the component's hit box.
+ * See [Bounds and fonts](../../../../docs/design/scene-decisions.md#bounds-and-fonts).
  */
 export function elementBounds(primitives: readonly TScenePrimitive[]): TTileRect {
   const geometry = geometryBounds(primitives);
