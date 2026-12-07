@@ -117,6 +117,7 @@ type TCanvasQuery = {
     elements: readonly TSceneElement[];
     bounds: Float64Array;
     offsets: Map<TSceneElement, number>;
+    visible: TSceneElement[];
   };
 };
 
@@ -660,8 +661,13 @@ export class SceneStore {
     return found;
   }
 
-  /** @internal Reuses nearby elements in draw order as the camera pans or their geometry moves. */
-  public queryForCanvas(rect: TTileRect, scale: number, level?: TSceneLevel): readonly TSceneElement[] {
+  /** @internal With "reuse", consume the result before the next Canvas draw. */
+  public queryForCanvas(
+    rect: TTileRect,
+    scale: number,
+    level?: TSceneLevel,
+    result?: "reuse"
+  ): readonly TSceneElement[] {
     const { minX, minY, maxX, maxY } = rect;
     const width = maxX - minX;
     const height = maxY - minY;
@@ -696,13 +702,15 @@ export class SceneStore {
       cached.region = region;
     }
     const { elements, bounds } = region;
-    const found: TSceneElement[] = [];
+    const found: TSceneElement[] = result === "reuse" ? region.visible : [];
+    let count = 0;
     for (let i = 0, at = 0; i < elements.length; i++, at += 4) {
       // Exact per-element filtering preserves run boundaries at the viewport edges.
       if (bounds[at] <= maxX && bounds[at + 1] <= maxY && bounds[at + 2] >= minX && bounds[at + 3] >= minY) {
-        found.push(elements[i]);
+        found[count++] = elements[i];
       }
     }
+    found.length = count;
     return found;
   }
 
@@ -716,7 +724,7 @@ export class SceneStore {
       offsets.set(element, at);
       this.writeCanvasBounds(this.requireNode(element.id), bounds, at);
     }
-    return { rect, elements, bounds, offsets };
+    return { rect, elements, bounds, offsets, visible: [] };
   }
 
   private writeCanvasBounds(node: TNode, bounds: Float64Array, at: number): void {
