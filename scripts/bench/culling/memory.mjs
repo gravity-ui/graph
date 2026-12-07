@@ -1,10 +1,14 @@
-/** Profile a second pan/idle run. Trace markers identify the page's main thread and exclude warmup. */
+import { once } from "node:events";
+
+/** Trace the page's main thread during measured pan/idle steps, excluding warmup. */
 export async function measureMemory(page, modes, options) {
   const cdp = await page.context().newCDPSession(page);
   const events = [];
   cdp.on("Tracing.dataCollected", ({ value }) => {
     for (const event of value) {
-      if (["MajorGC", "MinorGC", "culling-start", "culling-end"].includes(event.name)) events.push(event);
+      if (["MajorGC", "MinorGC", "culling-start", "culling-end"].includes(event.name)) {
+        events.push(event);
+      }
     }
   });
   try {
@@ -27,9 +31,10 @@ export async function measureMemory(page, modes, options) {
         mode,
         profileMemory: true,
       });
-      const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve));
+      const complete = once(cdp, "Tracing.tracingComplete");
       await cdp.send("Tracing.end");
-      if ((await complete).dataLossOccurred) throw new Error("CDP dropped trace events");
+      const [summary] = await complete;
+      if (summary.dataLossOccurred) throw new Error("CDP dropped trace events");
       const start = events.find(({ name }) => name === "culling-start");
       const end = events.find(({ name }) => name === "culling-end");
       if (!start || !end || start.pid !== end.pid || start.tid !== end.tid || end.ts <= start.ts) {

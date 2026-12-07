@@ -484,7 +484,14 @@ async function run(options: {
   steps: number;
   scale: number;
   profileMemory?: boolean;
-}) {
+}): Promise<{
+  samples: number[];
+  frames: number[];
+  gl?: TGLStats;
+  timeouts: number;
+  heapStart?: number;
+  heapEnd?: number;
+}> {
   const graph = state.graph;
   if (!graph) throw new Error("setup() first");
   const camera = graph.cameraService;
@@ -506,7 +513,9 @@ async function run(options: {
   const base = camera.getCameraState().scale;
   const stamps: number[] = [];
   // Only the separate profiling run installs this CDP binding; timed runs stay untraced.
-  const heap = options.profileMemory ? (window as unknown as { readBenchHeap(): Promise<number> }).readBenchHeap : undefined;
+  const heap = options.profileMemory
+    ? (window as unknown as { readBenchHeap(): Promise<number> }).readBenchHeap
+    : undefined;
   let heapStart: number | undefined;
   // Measured steps that waited the full 20 frames without a graph-layer update.
   let timeouts = 0;
@@ -562,11 +571,23 @@ async function settle(options: { scale: number }) {
 }
 
 /** Counts retained paths and direct rectangle paints in one frame, outside the timing samples. */
-async function count(options: { scale: number }) {
+async function count(options: { scale: number }): Promise<{
+  drawCalls: number;
+  strokes: number;
+  fills: number;
+  strokeRects: number;
+  fillRects: number;
+  items?: number;
+  webgl?: { drawCalls: number; instances: number; uploads: number; totalUploads: number };
+  renderer?: Graph["scene"]["$renderer"]["value"];
+}> {
   const graph = state.graph;
   if (!graph) throw new Error("setup() first");
   const proto = CanvasRenderingContext2D.prototype;
-  const methods = ["stroke", "fill", "strokeRect", "fillRect", "strokeText", "fillText", "drawImage", "putImageData"] as const;
+  const methods = [
+    "stroke", "fill", "strokeRect", "fillRect",
+    "strokeText", "fillText", "drawImage", "putImageData",
+  ] as const;
   const originals = methods.map((name) => [name, proto[name]] as const);
   const counts = { drawCalls: 0, strokes: 0, fills: 0, strokeRects: 0, fillRects: 0 };
   for (const [name, original] of originals) {
@@ -583,15 +604,24 @@ async function count(options: { scale: number }) {
     centerAt(options.scale);
     const previous = state.samples.length;
     graph.cameraService.move(1, 0);
-    if (!(await waitForUpdate(previous))) throw new Error("No update while counting the reference frame");
+    if (!(await waitForUpdate(previous))) {
+      throw new Error("No update while counting the reference frame");
+    }
   } finally {
     Object.assign(proto, Object.fromEntries(originals));
   }
   // Both renderers use the same logical (unsnapped) camera bounds for the item comparison.
   const { width, height, x, y, scale } = graph.cameraService.getCameraState();
-  const viewport = { minX: -x / scale, minY: -y / scale, maxX: (width - x) / scale, maxY: (height - y) / scale };
-  const items = graph.scene?.store?.query(viewport, graph.scene.$level?.value)
-    .filter((element) => element.entityType === "connection" && element.primitives.length > 0).length;
+  const viewport = {
+    minX: -x / scale,
+    minY: -y / scale,
+    maxX: (width - x) / scale,
+    maxY: (height - y) / scale,
+  };
+  const items = graph.scene?.store
+    ?.query(viewport, graph.scene.$level?.value)
+    .filter((element) => element.entityType === "connection" && element.primitives.length > 0)
+    .length;
   const stats = graph.scene?.layer?.getBackend?.()?.stats;
   return {
     ...counts,

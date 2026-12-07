@@ -61,7 +61,11 @@ async function build({ name, ref }) {
   } else if (ref !== ".") {
     const target = path.join(work, `src-${name}`);
     fs.mkdirSync(target, { recursive: true });
-    const archive = execFileSync("git", ["archive", ref, "packages/graph/src", "packages/graph/package.json"], { cwd: repo, maxBuffer: 1 << 30 });
+    const archive = execFileSync(
+      "git",
+      ["archive", ref, "packages/graph/src", "packages/graph/package.json"],
+      { cwd: repo, maxBuffer: 1 << 30 }
+    );
     execFileSync("tar", ["-x", "-C", target], { input: archive });
     source = path.join(target, "packages/graph/src");
   }
@@ -156,7 +160,9 @@ async function countDifferentPixels(browser, a, b) {
           box[3] = Math.max(box[3], y);
         }
       }
-      return different ? `${different} px differ by up to ${delta} in [${box.join(", ")}]` : "identical";
+      return different
+        ? `${different} px differ by up to ${delta} in [${box.join(", ")}]`
+        : "identical";
     },
     [url(a), url(b)]
   );
@@ -219,7 +225,12 @@ for (const scene of scenes) {
           name,
           {
             first: [],
-            ...Object.fromEntries(modes.map((mode) => [mode, { update: [], p50: [], p95: [], gl: [], memory: [], timeouts: 0 }])),
+            ...Object.fromEntries(
+              modes.map((mode) => [
+                mode,
+                { update: [], p50: [], p95: [], gl: [], memory: [], timeouts: 0 },
+              ])
+            ),
           },
         ])
       );
@@ -282,28 +293,34 @@ for (const scene of scenes) {
               results[name].draws = await page.evaluate((o) => window.bench.count(o), { scale });
             }
             if (memoryModes.length) {
-              const memory = await measureMemory(page, memoryModes, { warmup: Math.floor(steps / 2), steps, scale });
+              const memory = await measureMemory(page, memoryModes, {
+                warmup: Math.floor(steps / 2),
+                steps,
+                scale,
+              });
               for (const mode of memoryModes) results[name][mode].memory.push(memory[mode]);
             }
           }
           await context.close();
         }
       }
-      for (const { name } of columns) {
+      for (const { name, renderer: requestedRenderer } of columns) {
         const result = results[name];
-        const isWebGL = columns.find((column) => column.name === name)?.renderer === "webgl";
         // The renderer the graph really used: "webgl-fallback" means WebGL was requested but is unavailable.
         const renderer = result.info?.renderer;
         const cells = [`first two frames ${median(result.first).toFixed(0)} ms`];
         if (!firstOnly) {
           for (const mode of modes) {
             const { update, p50, p95, gl, memory, timeouts } = result[mode];
-            let cell = `${mode} ${median(update).toFixed(2)} ms frames ${median(p50).toFixed(1)}/${median(p95).toFixed(3)}`;
+            const frames = `${median(p50).toFixed(1)}/${median(p95).toFixed(3)}`;
+            let cell = `${mode} ${median(update).toFixed(2)} ms frames ${frames}`;
             if (gl.length) {
               const ms = median(gl.map((value) => value.ms)).toFixed(2);
               const calls = median(gl.map((value) => value.calls)).toFixed(0);
               const instances = median(gl.map((value) => value.instances)).toFixed(0);
-              const items = gl.every((value) => value.items !== undefined) ? median(gl.map((value) => value.items)).toFixed(0) : "n/a";
+              const items = gl.every((value) => value.items !== undefined)
+                ? median(gl.map((value) => value.items)).toFixed(0)
+                : "n/a";
               cell += ` gl ${ms} ms ${calls} calls ${instances} inst`;
               if (gl.every((value) => value.lineInstances !== undefined)) {
                 const lines = median(gl.map((value) => value.lineInstances)).toFixed(0);
@@ -314,20 +331,28 @@ for (const scene of scenes) {
             }
             if (timeouts) cell += ` timeouts ${timeouts}`;
             if (memory.length) {
-              cell += ` GC [${memory.map((sample) => sample.gc)}] heapUsed bytes [${memory.map((sample) => `${sample.heapStart}->${sample.heapEnd}`)}]`;
+              const heaps = memory.map(({ heapStart, heapEnd }) => `${heapStart}->${heapEnd}`);
+              cell += ` GC [${memory.map((sample) => sample.gc)}] heapUsed bytes [${heaps}]`;
             }
             cells.push(cell);
           }
         }
         // Canvas paint calls are counted outside the timed frames.
-        if (result.draws && !isWebGL) {
+        const activeRenderer = result.draws?.renderer ?? renderer ?? requestedRenderer;
+        const isCanvas = activeRenderer === "canvas" || activeRenderer === "webgl-fallback";
+        if (result.draws && isCanvas) {
           const { strokes, fills, strokeRects, fillRects } = result.draws;
-          cells.push(`Path2D strokes ${strokes} fills ${fills}, rectangle strokes ${strokeRects} fills ${fillRects}`);
+          const rectangles = `rectangle strokes ${strokeRects} fills ${fillRects}`;
+          cells.push(`Path2D strokes ${strokes} fills ${fills}, ${rectangles}`);
         }
         if (result.draws?.renderer) {
-          const stats = result.draws.webgl;
-          const calls = isWebGL ? stats?.drawCalls : result.draws.drawCalls;
-          cells.push(`reference [${result.draws.renderer}] drawCalls ${calls ?? "n/a"} instances ${stats?.instances ?? "n/a"} items ${result.draws.items ?? "n/a"} uploads ${stats?.uploads ?? "n/a"}`);
+          const stats = isCanvas ? undefined : result.draws.webgl;
+          const calls = isCanvas ? result.draws.drawCalls : stats?.drawCalls;
+          cells.push([
+            `reference [${result.draws.renderer}] drawCalls ${calls ?? "n/a"}`,
+            `instances ${stats?.instances ?? "n/a"} items ${result.draws.items ?? "n/a"}`,
+            `uploads ${stats?.uploads ?? "n/a"}`,
+          ].join(" "));
           if (stats) cells.push(`lifetimeUploads ${stats.totalUploads ?? "n/a"}`);
         }
         console.log(
@@ -337,7 +362,8 @@ for (const scene of scenes) {
       }
       if (!firstOnly) {
         for (const { name, renderer } of columns.slice(1)) {
-          const references = new Set([columns[0].name, columns.find((column) => column.renderer === renderer).name]);
+          const sameRenderer = columns.find((column) => column.renderer === renderer);
+          const references = new Set([columns[0].name, sameRenderer.name]);
           references.delete(name);
           for (const reference of references) {
             const same = Buffer.compare(shots[reference], shots[name]) === 0;
