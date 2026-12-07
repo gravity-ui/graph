@@ -134,17 +134,25 @@ export class PressSession {
 
   /** An unresolved conflict suppresses the drag, including its default action. */
   public chooseOwner(event: GraphDragStartEvent, resolve?: ResolveDragClaimConflict): boolean {
-    const active = this.offers.filter(isActiveOffer);
-    if (active.length < 2) {
+    let active = this.offers.filter(isActiveOffer);
+    let selected: GraphDragClaim | undefined;
+    if (resolve && active.length > 1) {
+      const result = resolve(
+        event,
+        active.map(({ claim }) => claim)
+      );
+      if (result === null) return false;
+      selected = result;
+      if (selected === undefined) active = active.filter(isActiveOffer);
+    }
+
+    if (selected === undefined && active.length < 2) {
       this.owner = active[0];
       return true;
     }
 
-    const selected = resolve?.(
-      event,
-      active.map(({ claim }) => claim)
-    );
-    const winner = resolve ? active.find(({ claim }) => claim === selected) : this.closestComponentOffer(active);
+    const winner =
+      selected === undefined ? this.closestComponentOffer(active) : active.find(({ claim }) => claim === selected);
     if (winner && isActiveOffer(winner)) {
       this.owner = winner;
       return true;

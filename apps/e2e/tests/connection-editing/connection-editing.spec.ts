@@ -562,10 +562,46 @@ test.describe("ConnectionEditingLayer – the detailed level without HTML (D4)",
   });
 });
 
+test("falls back to ordinary drag for unclaimed Alt+Shift and respects an application veto", async ({ page }) => {
+  await setup(page);
+  await layerPO.addLayer();
+  await graphPO.evaluate((graph) => {
+    graph.addLayer(window.GraphModule.DuplicateBlockLayer, {});
+  });
+  await layerPO.recordEvents();
+
+  const dragWithAltShift = async (x: number, y: number): Promise<void> => {
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("Shift");
+    await graphPO.drag({ x, y }, { x: x + 100, y });
+    await page.keyboard.up("Shift");
+    await page.keyboard.up("Alt");
+  };
+
+  const block = graphPO.block("block-a");
+  const initial = await block.getGeometry();
+  await dragWithAltShift(initial.x + 100, initial.y + 50);
+  const moved = await block.getGeometry();
+  expect(moved).toMatchObject({ x: initial.x + 100, y: initial.y });
+
+  const camera = await graphPO.camera().getState();
+  await dragWithAltShift(380, 190);
+  expect((await graphPO.camera().getState()).x).toBeGreaterThan(camera.x);
+
+  await graphPO.evaluate((graph) => {
+    graph.on("dragstart", (event) => {
+      const { button, altKey, shiftKey } = event.pressEvent;
+      if (button === 0 && altKey && shiftKey) event.preventDefault();
+    });
+  });
+  await dragWithAltShift(moved.x + 100, moved.y + 50);
+  expect(await block.getGeometry()).toEqual(moved);
+  expect(await layerPO.getEventTypes()).toEqual([]);
+  expect(await graphPO.evaluate((graph) => graph.blocks.toJSON().length)).toBe(BLOCKS.length);
+});
+
 for (const duplicateFirst of [false, true]) {
-  test(`unassigned Alt+Shift and conflicting drag claims keep the graph still (duplicate first: ${duplicateFirst})`, async ({
-    page,
-  }) => {
+  test(`conflicting Shift-drag claims keep the graph still (duplicate first: ${duplicateFirst})`, async ({ page }) => {
     await setup(page);
     const addCopy = () =>
       graphPO.evaluate((graph) => {
@@ -581,15 +617,6 @@ for (const duplicateFirst of [false, true]) {
     });
     const camera = await graphPO.camera().getState();
     const block = await graphPO.block("block-a").getGeometry();
-    await page.keyboard.down("Alt");
-    await page.keyboard.down("Shift");
-    await graphPO.drag({ x: 100, y: 50 }, { x: 600, y: 50 });
-    await page.keyboard.up("Shift");
-    await page.keyboard.up("Alt");
-    expect(warnings.filter((line) => line.includes("Conflicting graph drag claims"))).toEqual([]);
-    expect(await layerPO.getEventTypes()).toEqual([]);
-    expect(await graphPO.evaluate((graph) => graph.blocks.toJSON().length)).toBe(BLOCKS.length);
-    expect(await graphPO.block("block-a").getGeometry()).toEqual(block);
     // An application can independently bind the same Shift drag as the connected editing layer.
     const started = await page.evaluateHandle(() => {
       const calls: string[] = [];

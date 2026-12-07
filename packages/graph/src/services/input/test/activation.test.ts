@@ -584,7 +584,10 @@ describe("pointer activation", () => {
     expect(second.start).toHaveBeenCalledTimes(1);
   });
 
-  it("discards a resolver's winner if its claim is withdrawn during resolution", () => {
+  it.each([
+    { decision: "selects the withdrawn claim", select: true },
+    { decision: "defers after withdrawing a claim", select: false },
+  ])("checks the active claims when the resolver $decision", ({ select }) => {
     const start = jest.fn();
     const other = jest.fn();
     let withdraw: (() => void) | undefined;
@@ -595,7 +598,7 @@ describe("pointer activation", () => {
     graph.updateSettings({
       resolveDragClaimConflict(_event, claims) {
         withdraw?.();
-        return claims.find(({ owner }) => owner === "selected");
+        return select ? claims.find(({ owner }) => owner === "selected") : undefined;
       },
     });
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -604,8 +607,9 @@ describe("pointer activation", () => {
       send("pointermove", 65);
       send("pointerup", 65);
       expect(start).not.toHaveBeenCalled();
-      expect(other).not.toHaveBeenCalled();
+      expect(other).toHaveBeenCalledTimes(select ? 0 : 1);
       expect(graph.blocks.getBlockState("a")?.x).toBe(10);
+      expect(warn).toHaveBeenCalledTimes(select ? 1 : 0);
     } finally {
       warn.mockRestore();
     }

@@ -40,11 +40,11 @@ export interface GraphDragClaim {
   readonly phase: "capture" | "normal";
 }
 
-/** Choose one of the active claims, or return undefined to suppress the drag. */
+/** Return an active claim, `null` to suppress the drag, or `undefined` to use the graph's built-in rule. */
 export type ResolveDragClaimConflict = (
   event: GraphDragStartEvent,
   claims: readonly GraphDragClaim[]
-) => GraphDragClaim | undefined;
+) => GraphDragClaim | null | undefined;
 
 export interface GraphDragStartEvent extends GraphInputEvent {
   readonly type: "dragstart";

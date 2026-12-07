@@ -4,7 +4,12 @@ import type { ChildDescriptor } from "../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { Layer } from "../../../../services/Layer";
-import type { GraphDragOperation, GraphPinchEvent, GraphPressEvent } from "../../../../services/input/press";
+import type {
+  GraphDragOperation,
+  GraphPinchEvent,
+  GraphPressEvent,
+  ResolveDragClaimConflict,
+} from "../../../../services/input/press";
 import { hoverEvent, pointer, pointerRoot } from "../../../../test/pointer";
 import type { TGraphComponentProps } from "../../GraphComponent";
 import { Block } from "../../blocks/Block";
@@ -123,23 +128,37 @@ describe("scene input delivery", () => {
     return send("pointerup", point, init);
   };
 
-  it.each([false, true])("gives the closer component precedence unless the resolver overrides it (%s)", (override) => {
+  it.each<{ policy: string; resolve?: ResolveDragClaimConflict; winner?: "button" | "block" }>([
+    { policy: "no resolver", winner: "button" },
+    { policy: "defer to the graph", resolve: () => undefined, winner: "button" },
+    {
+      policy: "select the block",
+      resolve: (_, claims) => claims.find((claim) => claim.recipient === block),
+      winner: "block",
+    },
+    { policy: "cancel the drag", resolve: () => null },
+  ])("arbitrates component claims with policy: $policy", ({ resolve, winner }) => {
     const startChild = jest.fn();
     const startBlock = jest.fn();
+    const defaultDrag = jest.fn();
     button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
     block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
-    if (override) {
-      graph.updateSettings({
-        resolveDragClaimConflict: (_, claims) => claims.find((claim) => claim.recipient === block),
-      });
+    graph.on("block-drag-end", defaultDrag);
+    if (resolve) graph.updateSettings({ resolveDragClaimConflict: resolve });
+
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      send("pointerdown", BUTTON);
+      send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
+      send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
+
+      expect(startChild).toHaveBeenCalledTimes(winner === "button" ? 1 : 0);
+      expect(startBlock).toHaveBeenCalledTimes(winner === "block" ? 1 : 0);
+      expect(defaultDrag).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
-
-    send("pointerdown", BUTTON);
-    send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
-    send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
-
-    expect(startChild).toHaveBeenCalledTimes(override ? 0 : 1);
-    expect(startBlock).toHaveBeenCalledTimes(override ? 1 : 0);
   });
 
   it("cancels a one-time background drag claim when the observing component unmounts", () => {

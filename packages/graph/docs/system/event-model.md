@@ -109,7 +109,7 @@ block.on("dragstart", (gesture) => {
 
 At `dragstart`, the winning claimant receives the press position, the move that reached `dragThreshold`, subsequent moves and either `end` or `cancel`. With no claim, the graph can drag the nearest draggable component or pan the camera. During a captured drag the start target remains hovered. When it ends, hover follows the pointer again.
 
-A drag started with the primary button and both Alt and Shift skips the default component drag and camera pan. The graph still delivers `dragstart`, and a tool can claim the drag.
+Unclaimed combinations such as Alt+Shift follow the default drag rules. An application can reserve a combination by calling `preventDefault()` on `dragstart`. A tool claim can still take ownership of that gesture.
 
 A component can show pressed feedback until the physical press ends. Its `signal` aborts on release, pointer cancellation, Escape, or teardown, including when an in-flight drag is cancelled by detaching the graph.
 
@@ -129,9 +129,9 @@ A claimed drag commits through `end` on normal completion. Cancelling it through
 
 #### Competing drag claims
 
-The graph chooses an operation after `dragstart` delivery. If all active claims came from components on the press route, a single claim from the component closest to the target wins. Other conflicts suppress the drag, including its default action, and produce a warning.
+The graph chooses an operation after `dragstart` delivery. Under the built-in rule, if all active claims came from components on the press route, a single claim from the component closest to the target wins. If the conflict remains unresolved, the graph suppresses the drag, including its default action, and logs a warning.
 
-Set `resolveDragClaimConflict` to decide among competing claims from your application's tools. The resolver runs synchronously when at least two active claims remain and can override the component-route rule. Return one of the supplied claims to start it, or `undefined` to leave the conflict unresolved.
+Set `resolveDragClaimConflict` to decide among competing claims from your application's tools. The resolver runs synchronously when at least two active claims remain. Return one of the supplied claims to start it, `null` to suppress the drag, or `undefined` to apply the built-in rule to the remaining active claims.
 
 ```ts
 graph.updateSettings({

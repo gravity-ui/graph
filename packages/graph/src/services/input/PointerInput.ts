@@ -355,7 +355,6 @@ export class PointerInput {
     if (!session.chooseOwner(result, resolve) || !this.live(session) || !session.allowDefaults) return;
     const { owner } = session;
     const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
-    // Tools can claim Alt+Shift with the primary button. That chord has no default drag.
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,
@@ -366,7 +365,7 @@ export class PointerInput {
         session.dragLifetime.signal,
         ...owner.signals
       );
-    } else if (!result.defaultPrevented && !(down.button === 0 && down.altKey && down.shiftKey)) {
+    } else if (!result.defaultPrevented) {
       session.defaultDrag = this.graph.dragService.startDefaultDrag(
         hit,
         down,
