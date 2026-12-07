@@ -530,7 +530,7 @@ describe("child scene components", () => {
 
     it("finds no target after a root exit when the camera moves, also after a capture's release outside", () => {
       mount([chip("c1", 5)]);
-      graph.updateSettings({ retargetHoverOnCameraChange: true });
+      graph.updateSettings({ input: { retargetHoverOnCameraChange: true } });
       move(15, 15);
       pointer(graph, "pointerleave");
       take();

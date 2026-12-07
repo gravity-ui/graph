@@ -4,7 +4,12 @@ import type { ChildDescriptor } from "../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { Layer } from "../../../../services/Layer";
-import type { GraphDragOperation, GraphPinchEvent, GraphPressEvent } from "../../../../services/input/press";
+import type {
+  GraphDragOperation,
+  GraphPinchEvent,
+  GraphPressEvent,
+  ResolveDragClaimConflict,
+} from "../../../../services/input/press";
 import { hoverEvent, pointer, pointerRoot } from "../../../../test/pointer";
 import type { TGraphComponentProps } from "../../GraphComponent";
 import { Block } from "../../blocks/Block";
@@ -103,7 +108,12 @@ describe("scene input delivery", () => {
     button = undefined;
     root = pointerRoot();
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-    graph = new Graph({ settings: { blockComponents: { ButtonBlock }, dragThreshold: 2 } }, root);
+    graph = new Graph(
+      {
+        settings: { blockComponents: { ButtonBlock }, input: { dragThreshold: 2 } },
+      },
+      root
+    );
     graph.start();
     graph.cameraService.set({ scale: 0.5, x: 0, y: 0 });
     graph.setEntities({ blocks: [blockData], connections: [] });
@@ -122,6 +132,39 @@ describe("scene input delivery", () => {
     send("pointerdown", point, init);
     return send("pointerup", point, init);
   };
+
+  it.each<{ policy: string; resolve?: ResolveDragClaimConflict; winner?: "button" | "block" }>([
+    { policy: "no resolver", winner: "button" },
+    { policy: "defer to the graph", resolve: () => undefined, winner: "button" },
+    {
+      policy: "select the block",
+      resolve: (_, claims) => claims.find((claim) => claim.recipient === block),
+      winner: "block",
+    },
+    { policy: "cancel the drag", resolve: () => null },
+  ])("arbitrates component claims with policy: $policy", ({ resolve, winner }) => {
+    const startChild = jest.fn();
+    const startBlock = jest.fn();
+    const defaultDrag = jest.fn();
+    button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
+    block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
+    graph.on("block-drag-end", defaultDrag);
+    if (resolve) graph.updateSettings({ input: { resolveDragClaimConflict: resolve } });
+
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      send("pointerdown", BUTTON);
+      send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
+      send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
+
+      expect(startChild).toHaveBeenCalledTimes(winner === "button" ? 1 : 0);
+      expect(startBlock).toHaveBeenCalledTimes(winner === "block" ? 1 : 0);
+      expect(defaultDrag).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it("cancels a one-time background drag claim when the observing component unmounts", () => {
     if (!button) throw new Error("The observing button must be mounted");
@@ -158,7 +201,7 @@ describe("scene input delivery", () => {
   });
 
   it("routes a pinch spanning a child and its block from their common ancestor", () => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const first = { pointerType: "touch", pointerId: 5 };
     const second = { pointerType: "touch", pointerId: 8 };
     const record = ({ currentTarget, target, phase }: GraphPinchEvent) =>
@@ -179,7 +222,7 @@ describe("scene input delivery", () => {
     const moved = [BODY[0] + 10, BODY[1]] as const;
 
     beforeEach(() => {
-      graph.updateSettings({ touchPolicy: "editor" });
+      graph.updateSettings({ input: { touchPolicy: "editor" } });
       graph.on("press", ({ signal, event }) =>
         signal.addEventListener("abort", () => log.push(`abort:${event.pointerId}`))
       );

@@ -1,12 +1,15 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { GraphComponent } from "../../components/canvas/GraphComponent";
-import type { TGraphSettingsConfig } from "../../store/settings";
+import type { TInputSettings } from "../../store/settings";
 import type { CameraPoint } from "../camera/CameraPoint";
+import type { DragClaimContext } from "../events/GraphEvent";
 
 import { getCaptureTarget } from "./pointerStream";
-import type { GraphDragOperation } from "./press";
+import type { GraphDragClaim, GraphDragOperation, GraphDragStartEvent, ResolveDragClaimConflict } from "./press";
 
-type Offer = { operation: GraphDragOperation; signals: readonly AbortSignal[] };
+type Offer = { operation: GraphDragOperation; claim: GraphDragClaim; signals: readonly AbortSignal[] };
+
+const isActiveOffer = ({ signals }: Offer): boolean => !signals.some((signal) => signal.aborted);
 
 type PressSnapshot = {
   readonly start: CameraPoint;
@@ -14,7 +17,7 @@ type PressSnapshot = {
   readonly path: readonly EventedComponent[];
   readonly dragThreshold: number;
   readonly clickTolerance: number;
-  readonly touchPolicy: TGraphSettingsConfig["touchPolicy"];
+  readonly touchPolicy: TInputSettings["touchPolicy"];
   /** A delayed click may select the block between this press and its first movement. */
   readonly selectedAtPress?: readonly GraphComponent[];
 };
@@ -119,26 +122,57 @@ export class PressSession {
     );
   }
 
-  public readonly claim = (operation: GraphDragOperation, subscriberSignals: readonly AbortSignal[]): (() => void) => {
+  public readonly claim = (
+    operation: GraphDragOperation,
+    { recipient, phase, signals }: DragClaimContext
+  ): (() => void) => {
     const cancellation = new AbortController();
-    this.offers.push({ operation, signals: [cancellation.signal, ...subscriberSignals] });
+    const claim = { owner: operation.owner, claimant: operation.claimant, recipient, phase };
+    this.offers.push({ operation, claim, signals: [cancellation.signal, ...signals] });
     return () => cancellation.abort();
   };
 
-  /** A conflict suppresses the drag, including its default action. */
-  public chooseOwner(): boolean {
-    const active = this.offers.filter(({ signals }) => !signals.some((signal) => signal.aborted));
-    if (active.length > 1) {
-      console.warn(
-        "Conflicting graph drag claims:",
-        active
-          .map(({ operation }) => operation.owner)
-          .sort()
-          .join(", ")
+  /** An unresolved conflict suppresses the drag, including its default action. */
+  public chooseOwner(event: GraphDragStartEvent, resolve?: ResolveDragClaimConflict): boolean {
+    let active = this.offers.filter(isActiveOffer);
+    let selected: GraphDragClaim | undefined;
+    if (resolve && active.length > 1) {
+      const result = resolve(
+        event,
+        active.map(({ claim }) => claim)
       );
-      return false;
+      if (result === null) return false;
+      selected = result;
+      if (selected === undefined) active = active.filter(isActiveOffer);
     }
-    this.owner = active[0];
-    return true;
+
+    if (selected === undefined && active.length < 2) {
+      this.owner = active[0];
+      return true;
+    }
+
+    const winner =
+      selected === undefined ? this.closestComponentOffer(active) : active.find(({ claim }) => claim === selected);
+    if (winner && isActiveOffer(winner)) {
+      this.owner = winner;
+      return true;
+    }
+    console.warn(
+      "Conflicting graph drag claims:",
+      active
+        .map(({ claim }) => claim.owner)
+        .sort()
+        .join(", ")
+    );
+    return false;
+  }
+
+  private closestComponentOffer(active: readonly Offer[]): Offer | undefined {
+    const { path } = this.snapshot;
+    // A claim on the graph has no position in the component route.
+    if (active.some(({ claim }) => !path.some((node) => node === claim.recipient))) return undefined;
+    const closest = path.find((node) => active.some(({ claim }) => claim.recipient === node));
+    const offers = active.filter(({ claim }) => claim.recipient === closest);
+    return offers.length === 1 ? offers[0] : undefined;
   }
 }

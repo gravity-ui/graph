@@ -39,10 +39,7 @@ async function editor(page: Page, touchPolicy: "editor" | "page" | "default" = "
         anchors: [{ id: "in", blockId: "target", type: "IN" }],
       },
     ],
-    settings: {
-      ...(touchPolicy === "default" ? {} : { touchPolicy }),
-      useBlocksAnchors: true,
-    },
+    settings: { input: touchPolicy === "default" ? undefined : { touchPolicy }, useBlocksAnchors: true },
   });
   await graph.evaluate((g) => g.cameraService.set({ x: 150, y: 280, scale: 0.5 }));
   const layer = new ConnectionEditingPageObject(page, graph);

@@ -160,7 +160,7 @@ test.each(["stop", "detach", "unmount"] as const)("%s cancels a programmatic dra
 
 test("a second pointerdown cancels the active component drag and permits another drag", () => {
   const graph = new Graph({
-    settings: { dragThreshold: 0, canDrag: ECanDrag.ALL },
+    settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
   const block = new Block({ id: "block" }, graph.getGraphLayer());
@@ -183,7 +183,7 @@ test("a second pointerdown cancels the active component drag and permits another
 
 test("a drag state subscriber can cancel an update before moving the block", () => {
   const graph = new Graph({
-    settings: { dragThreshold: 0, canDrag: ECanDrag.ALL },
+    settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
   const block = new Block({ id: "block" }, graph.getGraphLayer());
@@ -205,7 +205,7 @@ test("a drag state subscriber can cancel an update before moving the block", () 
 
 test("deleting a block during drag stops its movement and drop callbacks", () => {
   const graph = new Graph({
-    settings: { dragThreshold: 0, canDrag: ECanDrag.ALL },
+    settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
   const block = new Block({ id: "block" }, graph.getGraphLayer());
@@ -224,7 +224,9 @@ test("deleting a block during drag stops its movement and drop callbacks", () =>
 });
 
 test("custom drag operations accept omitted lifecycle callbacks", () => {
-  const graph = new Graph({ settings: { dragThreshold: 0 } });
+  const graph = new Graph({
+    settings: { input: { dragThreshold: 0 } },
+  });
   graph.dragService.startDrag({}, { document, threshold: 0 });
   expect(() => {
     document.dispatchEvent(pointer("pointermove", { clientX: 10 }));
@@ -257,7 +259,9 @@ test("the handle returned by dragService.startDrag cancels the operation with em
 });
 
 test.each(["touch", "pen"])("a claimed %s drag ignores every event from a second pointer", (pointerType) => {
-  const graph = new Graph({ settings: { dragThreshold: 50 } });
+  const graph = new Graph({
+    settings: { input: { dragThreshold: 50 } },
+  });
   const owner = { pointerType, pointerId: 12 };
   const down = pointer("pointerdown", owner);
   const crossing = pointer("pointermove", { ...owner, clientX: 6 });

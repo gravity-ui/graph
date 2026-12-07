@@ -80,7 +80,9 @@ graph.zoomTo("center");
 function checkResolvedConfigurationTypes() {
   // Strict consumers accept partial input and read complete values without assertions.
   const configuredGraph = new Graph(
-    { settings: { dragThreshold: 0, camera: { wheel: { zoomSpeed: 2 }, autoPan: { threshold: 32 } } } },
+    {
+      settings: { input: { dragThreshold: 0 }, camera: { wheel: { zoomSpeed: 2 }, autoPan: { threshold: 32 } } },
+    },
     undefined,
     { block: { border: "#123456" } },
     { system: { GRID_SIZE: 32 } }
@@ -91,7 +93,7 @@ function checkResolvedConfigurationTypes() {
   const border: string = resolvedColors.block.border;
   const gridSize: number = resolvedConstants.system.GRID_SIZE;
   const panSpeed: number = resolvedSettings.camera.wheel.panSpeed;
-  const dragThreshold: number = resolvedSettings.dragThreshold;
+  const dragThreshold: number = resolvedSettings.input.dragThreshold;
   const navigation: boolean = configuredGraph.rootStore.settings.getConfigFlag("camera").navigation;
   configuredGraph.updateSettings({ camera: { navigation: false, wheel: { zoomStep: 0.02 } } });
   configuredGraph.updateSettings({
@@ -112,12 +114,17 @@ function checkResolvedConfigurationTypes() {
   configuredGraph.setConstants({ camera: { SPEED: 2 } });
   // @ts-expect-error scale limits are settings, not transform state.
   configuredGraph.cameraService.set({ scaleMax: 2 });
-  configuredGraph.updateSettings({ clickPolicy: "exclusive" });
+  configuredGraph.updateSettings({ input: { clickPolicy: "exclusive" } });
   // @ts-expect-error clickPolicy accepts only the graph's two activation policies.
-  configuredGraph.updateSettings({ clickPolicy: "singleOnly" });
-  configuredGraph.updateSettings({ dragThreshold: undefined });
-  configuredGraph.api.setSetting("dragThreshold", 1);
-  configuredGraph.resetSettings(["dragThreshold", "background"]);
+  configuredGraph.updateSettings({ input: { clickPolicy: "singleOnly" } });
+  // @ts-expect-error dragThreshold is configured under input.
+  configuredGraph.updateSettings({ dragThreshold: 8 });
+  configuredGraph.updateSettings({ input: { dragThreshold: undefined } });
+  configuredGraph.api.setSetting("input", { dragThreshold: 1 });
+  configuredGraph.api.setSetting("canDrag", ECanDrag.NONE);
+  // @ts-expect-error canDrag is a graph-level setting.
+  configuredGraph.updateSettings({ input: { canDrag: ECanDrag.NONE } });
+  configuredGraph.resetSettings(["input", "canDrag", "background"]);
   // @ts-expect-error resetSettings must reject unknown keys such as unknownSetting.
   configuredGraph.resetSettings(["unknownSetting"]);
   configuredGraph.resetSettings();
@@ -131,7 +138,7 @@ function checkResolvedConfigurationTypes() {
   const incompleteSettings: TGraphSettingsConfig = missingBackground;
   void [background, incompleteSettings];
   // @ts-expect-error dragThreshold requires a number; setSetting must reject a string.
-  configuredGraph.api.setSetting("dragThreshold", "large");
+  configuredGraph.api.setSetting("input", { dragThreshold: "large" });
   // @ts-expect-error SCALES requires its complete tuple; a one-element replacement must be rejected.
   configuredGraph.setConstants({ block: { SCALES: [0.1] } });
   // @ts-expect-error legacy drag settings are removed in v2

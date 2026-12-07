@@ -6,7 +6,7 @@ import type { Graph } from "../../graph";
 import type { GraphHoverEvents } from "../../graphEvents";
 import type { CoreComponent } from "../../lib/CoreComponent";
 import { ECanDrag } from "../../store/settings";
-import type { TGraphSettingsConfig } from "../../store/settings";
+import type { TInputSettings } from "../../store/settings";
 import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { GraphEventDispatcher } from "../events/GraphEventDispatcher";
@@ -146,7 +146,7 @@ export class PointerInput {
   }
 
   private applyTouchPolicy(root: HTMLElement, signal: AbortSignal): void {
-    const policy = computed(() => this.graph.rootStore.settings.$settings.value.touchPolicy);
+    const policy = computed(() => this.graph.rootStore.settings.$settings.value.input.touchPolicy);
     const stopPolicy = effect(() => {
       if (policy.value === "editor") {
         const previous = root.style.touchAction;
@@ -234,21 +234,21 @@ export class PointerInput {
     }
   };
 
-  private beginPress(event: PointerEvent, touchPolicy?: TGraphSettingsConfig["touchPolicy"]): PressSession {
+  private beginPress(event: PointerEvent, touchPolicy?: TInputSettings["touchPolicy"]): PressSession {
     const { point, target: hit } = this.hover.resolveTarget(event);
     const path: EventedComponent[] = [];
     const camera = this.graph.getGraphLayer().$.camera;
     for (let node: CoreComponent | undefined = hit; node && node !== camera; node = node.getParent()) {
       if (node instanceof EventedComponent) path.push(node);
     }
-    const settings = this.graph.rootStore.settings.$settings.peek();
+    const input = this.graph.rootStore.settings.$settings.peek().input;
     const session = new PressSession(event, {
       start: point,
       hit,
       path,
-      dragThreshold: settings.dragThreshold,
-      clickTolerance: settings.clickTolerance,
-      touchPolicy: touchPolicy ?? settings.touchPolicy,
+      dragThreshold: input.dragThreshold,
+      clickTolerance: input.clickTolerance,
+      touchPolicy: touchPolicy ?? input.touchPolicy,
       selectedAtPress:
         hit && this.graph.rootStore.settings.getCanDrag(event.pointerType) === ECanDrag.ONLY_SELECTED
           ? this.graph.selectionService.$selectedComponents.peek()
@@ -277,7 +277,7 @@ export class PointerInput {
       !session.clickEligible
     )
       return;
-    session.waitForHold(this.graph.rootStore.settings.getConfigFlag("longPressDuration"), () => {
+    session.waitForHold(this.graph.rootStore.settings.getConfigFlag("input").longPressDuration, () => {
       if (!this.live(session)) return;
       this.clicks.breakPairing();
       this.eventDispatcher.dispatchGesture(path, down, start, { type: "longpress" });
@@ -350,10 +350,11 @@ export class PointerInput {
       pressEvent: down,
       claim: session.claim,
     });
-    if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults || !session.chooseOwner()) return;
+    if (!this.live(session) || session.phase !== "dragging" || !session.allowDefaults) return;
+    const { resolveDragClaimConflict } = this.graph.rootStore.settings.getConfigFlag("input");
+    if (!session.chooseOwner(result, resolveDragClaimConflict) || !this.live(session) || !session.allowDefaults) return;
     const { owner } = session;
     const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
-    // Tools can claim Alt+Shift with the primary button. That chord has no default drag.
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,
@@ -364,7 +365,7 @@ export class PointerInput {
         session.dragLifetime.signal,
         ...owner.signals
       );
-    } else if (!result.defaultPrevented && !(down.button === 0 && down.altKey && down.shiftKey)) {
+    } else if (!result.defaultPrevented) {
       session.defaultDrag = this.graph.dragService.startDefaultDrag(
         hit,
         down,
@@ -433,7 +434,7 @@ export class PointerInput {
         y: event.clientY,
         time: event.timeStamp,
       },
-      this.graph.rootStore.settings.$settings.peek(),
+      this.graph.rootStore.settings.$settings.peek().input,
       {
         single: () => {
           if (isLive()) this.deliverClick(session, event, point, isLive);

@@ -44,7 +44,9 @@ test.describe("Drag and Drop", () => {
       connections: [],
       settings: {
         canDrag: "all", // Enable drag for all blocks
-        dragThreshold: 0, // Disable threshold for precise drag testing
+        input: {
+          dragThreshold: 0, // Disable threshold for precise drag testing
+        },
       },
     });
   });

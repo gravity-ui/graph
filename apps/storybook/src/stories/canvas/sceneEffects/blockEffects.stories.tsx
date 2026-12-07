@@ -66,7 +66,7 @@ const BlockEffectsApp = ({
 }: Args & { embedded?: boolean }): React.JSX.Element => {
   const { graph, setEntities, start, zoomTo } = useGraph({
     viewConfiguration,
-    settings: { touchPolicy: embedded ? "page" : "editor" },
+    settings: { input: { touchPolicy: embedded ? "page" : "editor" } },
   });
   const rendererState = useSignal(graph.scene.$renderer);
   const level = useSignal(graph.scene.$level);

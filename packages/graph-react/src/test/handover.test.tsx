@@ -1,7 +1,7 @@
 import React, { Suspense, startTransition } from "react";
 
 import { ECameraScaleLevel, Graph, entityKey } from "@gravity-ui/graph";
-import type { TBlock } from "@gravity-ui/graph";
+import type { TBlock, TGraphSettingsPatch } from "@gravity-ui/graph";
 import { batch } from "@preact/signals-core";
 import { act, render } from "@testing-library/react";
 
@@ -178,7 +178,7 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     props: { autoHideCanvas?: boolean; canvasVisible?: boolean },
     scale: number,
     options: {
-      settings?: { retargetHoverOnCameraChange?: boolean };
+      settings?: TGraphSettingsPatch;
       /** Wraps GraphCanvas in Suspense; while `current` is true, the block views suspend. */
       suspendViews?: { current: boolean };
       /** Blocks besides "a". */
@@ -318,7 +318,9 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     ["", false],
     [" (camera emulation on)", true],
   ])("entering detailed under a still pointer keeps the anchor: no leave and enter on the bus%s", (_name, emulate) => {
-    const mounted = mount({}, 0.5, { settings: { retargetHoverOnCameraChange: emulate } });
+    const mounted = mount({}, 0.5, {
+      settings: { input: { retargetHoverOnCameraChange: emulate } },
+    });
     const { graph, log } = mounted;
     pointAtAnchor(graph);
     expect(log).toEqual(["enter:anchor"]);
@@ -333,7 +335,9 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
 
   it("entering detailed in a batch with a settings write keeps the anchor, with the camera emulation on", () => {
     // The batch notifies the input service's camera effect before BlocksList's level effect takes its hold.
-    const mounted = mount({}, 0.5, { settings: { retargetHoverOnCameraChange: true } });
+    const mounted = mount({}, 0.5, {
+      settings: { input: { retargetHoverOnCameraChange: true } },
+    });
     const { graph, log } = mounted;
     pointAtAnchor(graph);
     log.splice(0);
@@ -355,7 +359,9 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
 
   it("entering detailed in a batch after a strategy-only change away from it keeps the anchor (emulation on)", () => {
     // The level left detailed by the strategy alone, with no camera change.
-    const mounted = mount({}, 1, { settings: { retargetHoverOnCameraChange: true } });
+    const mounted = mount({}, 1, {
+      settings: { input: { retargetHoverOnCameraChange: true } },
+    });
     const { graph, log } = mounted;
     expect(mountedViews()).toBe(1);
     act(() => graph.updateSettings({ getCameraBlockScaleLevel: () => ECameraScaleLevel.Schematic }));
@@ -379,7 +385,9 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
 
   it("emulates a settled pan within detailed after a strategy-only change into detailed (emulation on)", () => {
     // The level entered detailed by the strategy alone.
-    const mounted = mount({}, 0.5, { settings: { retargetHoverOnCameraChange: true } });
+    const mounted = mount({}, 0.5, {
+      settings: { input: { retargetHoverOnCameraChange: true } },
+    });
     const { graph, log } = mounted;
     act(() => graph.updateSettings({ getCameraBlockScaleLevel: () => ECameraScaleLevel.Detailed }));
     mounted.frames(6);

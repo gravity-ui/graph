@@ -7,7 +7,9 @@ for (const deviceScaleFactor of [1, 2]) {
 
     test("preserves all 17 quarter-pixel positions and retraces them without drift", async ({ page }) => {
       const graph = new GraphPageObject(page);
-      await graph.initialize({ settings: { dragThreshold: 5 } });
+      await graph.initialize({
+        settings: { input: { dragThreshold: 5 } },
+      });
       const initialX = await graph.evaluate((g) => g.$camera.peek().x);
       await page.mouse.move(150, 100);
       await page.mouse.down();

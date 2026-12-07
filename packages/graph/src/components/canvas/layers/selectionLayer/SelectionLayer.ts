@@ -131,6 +131,7 @@ export class SelectionLayer extends Layer<
 
   private readonly selectionDrag: GraphDragOperation = {
     owner: "SelectionLayer",
+    claimant: this,
     start: this.startSelectionRender,
     move: this.updateSelectionRender,
     end: this.endSelectionRender,

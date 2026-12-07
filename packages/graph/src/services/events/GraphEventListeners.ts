@@ -8,8 +8,8 @@ import type {
 import { reportListenerError } from "../../utils/eventListener";
 
 import { GraphEvent } from "./GraphEvent";
+import type { EventDeliveryPhase } from "./GraphEvent";
 
-type Phase = "capture" | "normal" | "afterDispatch";
 export type DeliveryOptions = { rethrow?: boolean; isCurrent?: (target: GraphEventTarget) => boolean };
 
 type EventSubscription = {
@@ -22,7 +22,7 @@ type EventSubscription = {
 
 /** Subscriptions owned by one graph or component. */
 export class GraphEventListeners {
-  private readonly phases = new Map<Phase, Map<string, Set<EventSubscription>>>();
+  private readonly phases = new Map<EventDeliveryPhase, Map<string, Set<EventSubscription>>>();
 
   constructor(private readonly target: GraphEventTarget) {}
 
@@ -91,7 +91,7 @@ export class GraphEventListeners {
     this.phases.clear();
   }
 
-  public deliver(event: GraphEventContext<string>, phase: Phase, options?: DeliveryOptions): void {
+  public deliver(event: GraphEventContext<string>, phase: EventDeliveryPhase, options?: DeliveryOptions): void {
     const entries = this.phases.get(phase)?.get(event.type);
     if (!entries?.size) return;
     for (const entry of [...entries]) {
@@ -110,13 +110,13 @@ export class GraphEventListeners {
             reportListenerError(error);
           }
         },
-        phase === "afterDispatch",
+        phase,
         entry.getDragSignals
       );
     }
   }
 
-  private getPhase(options?: GraphEventPhaseOptions | boolean): Phase {
+  private getPhase(options?: GraphEventPhaseOptions | boolean): EventDeliveryPhase {
     if (typeof options === "boolean") return options ? "capture" : "normal";
     if (options?.afterDispatch) {
       if (options.capture) throw new TypeError("capture and afterDispatch cannot be combined");

@@ -262,7 +262,7 @@ export class SceneHover {
 
   public cameraMoved(): void {
     if (!this.lastPointer || this.capturedTargetComponent) return;
-    if (this.graph.rootStore.settings.getConfigFlag("retargetHoverOnCameraChange")) {
+    if (this.graph.rootStore.settings.getConfigFlag("input").retargetHoverOnCameraChange) {
       this.cameraMovedSinceFrame = true;
       this.retargetRequest ??= "camera";
     }
@@ -285,7 +285,9 @@ export class SceneHover {
     this.retargetRequest = "pointer";
     const minimalistic = this.graph.scene.$level.peek() === "minimalistic";
     if (fast || this.settleAt !== undefined || minimalistic) {
-      const delay = minimalistic ? this.graph.rootStore.settings.getConfigFlag("minimalisticHoverDelayMs") : SETTLE_MS;
+      const delay = minimalistic
+        ? this.graph.rootStore.settings.getConfigFlag("input").minimalisticHoverDelayMs
+        : SETTLE_MS;
       this.resetMotion(event);
       this.settleAt = performance.now() + delay;
       this.changeTargetTo(undefined, event);

@@ -1,9 +1,10 @@
 import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
-import type { GraphEventContext } from "../../graphEvents";
+import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragOperationOptions } from "../drag";
 import { GraphEvent } from "../events/GraphEvent";
+import type { DragClaimContext } from "../events/GraphEvent";
 
 interface GraphInputEvent extends GraphEventContext<string> {
   readonly event: PointerEvent;
@@ -24,11 +25,37 @@ export type GraphDragOperation = Pick<
   "cursor" | "autopanning" | "component" | "suppressTextSelection"
 > & {
   owner: string;
+  /** Tool instance used to distinguish operations with the same owner name. */
+  claimant?: object;
   start?: PointerDragCallback;
   move?: (event: PointerEvent, world: [number, number], cause: "pointer" | "scene") => void;
   end?: PointerDragCallback;
   cancel?: PointerDragCallback;
 };
+
+/** An operation offered during `dragstart` and passed to the conflict resolver. */
+export interface GraphDragClaim {
+  /** The operation's diagnostic owner name. */
+  readonly owner: string;
+  /** The tool instance, when supplied with the operation. */
+  readonly claimant?: object;
+  /** The graph or component handling `dragstart` when the claim was made. */
+  readonly recipient: GraphEventTarget;
+  /** The delivery phase in which the operation was offered. */
+  readonly phase: "capture" | "normal";
+}
+
+/**
+ * Synchronously resolves competing drag claims after event delivery.
+ * @param event The delivered `dragstart` event, including the initial press.
+ * @param claims The claims active at the start of resolution.
+ * @returns One of the supplied claims, `null` to cancel the drag,
+ * or `undefined` to let the graph apply its built-in rule.
+ */
+export type ResolveDragClaimConflict = (
+  event: GraphDragStartEvent,
+  claims: readonly GraphDragClaim[]
+) => GraphDragClaim | null | undefined;
 
 export interface GraphDragStartEvent extends GraphInputEvent {
   readonly type: "dragstart";
@@ -70,7 +97,7 @@ type DragStart = {
   type: "dragstart";
   start: CameraPoint;
   pressEvent: PointerEvent;
-  claim(operation: GraphDragOperation, subscriberSignals: readonly AbortSignal[]): () => void;
+  claim(operation: GraphDragOperation, context: DragClaimContext): () => void;
 };
 
 export type RecognizedInput =
@@ -100,8 +127,8 @@ export function createGestureEvent(
   });
   return Object.assign(drag, {
     claim(operation: GraphDragOperation) {
-      const signals = GraphEvent.dragClaimSignals(drag);
-      if (signals) return kind.claim(operation, signals);
+      const context = GraphEvent.dragClaimContext(drag);
+      if (context) return kind.claim(operation, context);
       console.warn("dragstart.claim() must be called during event delivery:", operation.owner);
       return () => {};
     },

@@ -131,7 +131,7 @@ test.describe("MiniMap – throttled picture (D6)", () => {
     await graphPO.initialize({
       blocks: [block("block-1", 0, 0), block("block-2", 600, 400), block("over", 100, 0)],
       connections: [],
-      settings: { canDrag: "all", dragThreshold: 0 },
+      settings: { canDrag: "all", input: { dragThreshold: 0 } },
     });
     await page.evaluate(() => {
       const w = window as unknown as TThrottleWindow;

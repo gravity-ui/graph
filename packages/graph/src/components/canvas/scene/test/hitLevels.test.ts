@@ -813,7 +813,7 @@ describe("hit levels of anchors", () => {
   });
 
   it("keeps the target when a pan at one level creates anchors under a still pointer, until the next move", () => {
-    graph.updateSettings({ retargetHoverOnCameraChange: false });
+    graph.updateSettings({ input: { retargetHoverOnCameraChange: false } });
     graph.setEntities({ blocks: [anchored("plain", 100), anchored("far", 3000)], connections: [] });
     frame();
     const entered: unknown[] = [];

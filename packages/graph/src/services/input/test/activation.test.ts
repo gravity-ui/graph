@@ -12,7 +12,9 @@ describe("pointer activation", () => {
     root = document.body.appendChild(document.createElement("div"));
     Object.defineProperties(root, { clientWidth: { value: 600 }, clientHeight: { value: 400 } });
     graph = new Graph(
-      { settings: { doubleClickInterval: 700, doubleClickDistance: 8, clickTolerance: 3, dragThreshold: 8 } },
+      {
+        settings: { input: { doubleClickInterval: 700, doubleClickDistance: 8, clickTolerance: 3, dragThreshold: 8 } },
+      },
       root
     );
     graph.start();
@@ -147,7 +149,7 @@ describe("pointer activation", () => {
   });
 
   describe("exclusive clicks", () => {
-    beforeEach(() => graph.updateSettings({ clickPolicy: "exclusive" }));
+    beforeEach(() => graph.updateSettings({ input: { clickPolicy: "exclusive" } }));
 
     it("delays the single including its default, using the original route and coordinates", () => {
       const a = graph.blocks.getBlockState("a");
@@ -237,7 +239,7 @@ describe("pointer activation", () => {
     });
 
     it("retains a completed single when a subsequent pair of contacts becomes a pinch", () => {
-      graph.updateSettings({ touchPolicy: "editor" });
+      graph.updateSettings({ input: { touchPolicy: "editor" } });
       const finger = { pointerType: "touch", pointerId: 3 };
       click(50, finger);
       send("pointerdown", 50, finger);
@@ -250,7 +252,7 @@ describe("pointer activation", () => {
 
     it("starts a new sequence after switching click policy", () => {
       click(50);
-      graph.updateSettings({ clickPolicy: "immediate" });
+      graph.updateSettings({ input: { clickPolicy: "immediate" } });
       click(50);
       expect(events).toEqual(["click", "click"]);
       jest.advanceTimersByTime(701);
@@ -278,7 +280,7 @@ describe("pointer activation", () => {
   });
 
   it.each(["longpress", "dragstart"] as const)("skips %s for a rebound press target", (gesture) => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const listener = jest.fn();
     graph.on(gesture, listener);
     const touch = { pointerType: "touch", pointerId: 3 };
@@ -306,7 +308,7 @@ describe("pointer activation", () => {
     click(108);
     click(112);
     expect(events).toEqual(["click", "click"]);
-    graph.updateSettings({ clickTolerance: 4 });
+    graph.updateSettings({ input: { clickTolerance: 4 } });
     send("pointerdown", 108);
     send("pointerup", 112);
     expect(events).toEqual(["click", "click"]);
@@ -329,13 +331,13 @@ describe("pointer activation", () => {
 
   it("borrows the host touch-action only while editor navigation is enabled", () => {
     expect(root.style.touchAction).toBe("none");
-    graph.updateSettings({ touchPolicy: "page" });
+    graph.updateSettings({ input: { touchPolicy: "page" } });
     root.style.touchAction = "pan-y";
-    graph.updateSettings({ clickTolerance: 7 });
+    graph.updateSettings({ input: { clickTolerance: 7 } });
     expect(root.style.touchAction).toBe("pan-y");
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     expect(root.style.touchAction).toBe("none");
-    graph.updateSettings({ touchPolicy: "page" });
+    graph.updateSettings({ input: { touchPolicy: "page" } });
     expect(root.style.touchAction).toBe("pan-y");
     root.style.touchAction = "pan-x";
     graph.stop();
@@ -554,6 +556,118 @@ describe("pointer activation", () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("resolves competing claims in either listener order (%s)", (reverse) => {
+    const first = { owner: "tool", claimant: {}, start: jest.fn() };
+    const second = { owner: "tool", claimant: {}, start: jest.fn() };
+    for (const operation of reverse ? [second, first] : [first, second]) {
+      graph.on("dragstart", (event) => event.claim(operation));
+    }
+    const log: string[] = [];
+    graph.on("dragstart", () => log.push("afterDispatch"), { afterDispatch: true });
+    graph.updateSettings({
+      input: {
+        resolveDragClaimConflict(event, claims) {
+          log.push("resolve");
+          expect(event.currentTarget).toBeNull();
+          expect(event.pressEvent.shiftKey).toBe(true);
+          expect(claims.map(({ recipient, phase }) => [recipient === graph, phase])).toEqual([
+            [true, "normal"],
+            [true, "normal"],
+          ]);
+          return claims.find(({ claimant }) => claimant === second.claimant);
+        },
+      },
+    });
+
+    send("pointerdown", 50, { shiftKey: true });
+    send("pointermove", 65);
+    send("pointerup", 65);
+
+    expect(log).toEqual(["afterDispatch", "resolve"]);
+    expect(first.start).not.toHaveBeenCalled();
+    expect(second.start).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { decision: "selects the withdrawn claim", select: true },
+    { decision: "defers after withdrawing a claim", select: false },
+  ])("checks the active claims when the resolver $decision", ({ select }) => {
+    const start = jest.fn();
+    const other = jest.fn();
+    let withdraw: (() => void) | undefined;
+    graph.on("dragstart", (event) => {
+      withdraw = event.claim({ owner: "selected", start });
+    });
+    graph.on("dragstart", (event) => event.claim({ owner: "other", start: other }));
+    graph.updateSettings({
+      input: {
+        resolveDragClaimConflict(_event, claims) {
+          withdraw?.();
+          return select ? claims.find(({ owner }) => owner === "selected") : undefined;
+        },
+      },
+    });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      send("pointerdown", 50);
+      send("pointermove", 65);
+      send("pointerup", 65);
+      expect(start).not.toHaveBeenCalled();
+      expect(other).toHaveBeenCalledTimes(select ? 0 : 1);
+      expect(graph.blocks.getBlockState("a")?.x).toBe(10);
+      expect(warn).toHaveBeenCalledTimes(select ? 1 : 0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("reports a resolver error and still releases the press", () => {
+    const error = new Error("Drag resolver failed");
+    const resolve = jest.fn(() => {
+      throw error;
+    });
+    const start = jest.fn();
+    const endPress = jest.fn();
+    graph.updateSettings({ canDrag: ECanDrag.ALL, input: { resolveDragClaimConflict: resolve } });
+    graph.on("press", ({ signal }) => signal.addEventListener("abort", endPress));
+    graph.on("release", () => events.push("release"));
+    graph.on("dragstart", (event) => event.claim({ owner: "first", start }));
+    graph.on("dragstart", (event) => event.claim({ owner: "second", start }));
+
+    send("pointerdown", 50);
+    send("pointermove", 65);
+    expect(() => jest.runAllTicks()).toThrow(error);
+    send("pointermove", 80);
+    send("pointerup", 80);
+
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(graph.blocks.getBlockState("a")?.x).toBe(10);
+    expect(endPress).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(["release"]);
+  });
+
+  it("keeps capture and normal claims distinct when the resolver stops the graph", () => {
+    const start = jest.fn();
+    graph.on("dragstart", (event) => event.claim({ owner: "capture", start }), { capture: true });
+    graph.on("dragstart", (event) => event.claim({ owner: "normal", start }));
+    const phases: string[] = [];
+    graph.updateSettings({
+      input: {
+        resolveDragClaimConflict(_event, claims) {
+          phases.push(...claims.map((claim) => claim.phase));
+          graph.stop();
+          return claims[1];
+        },
+      },
+    });
+
+    send("pointerdown", 50);
+    send("pointermove", 65);
+    expect(phases).toEqual(["capture", "normal"]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("cancels the owner's drop if a release handler removes its source", () => {
     const end = jest.fn();
     const cancel = jest.fn();
@@ -671,7 +785,7 @@ describe("pointer activation", () => {
   });
 
   it("keeps the pinch target and veto through a scene level change", () => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const block = graph.blocks.getBlockState("a")!.getViewComponent()!;
     const phases: string[] = [];
     const target = jest.fn();
@@ -715,7 +829,7 @@ describe("pointer activation", () => {
   });
 
   it("lets two fingers navigate after a block declines a drag", () => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const pinch = jest.fn();
     graph.on("pinch", pinch);
     graph.on("dragstart", ({ preventDefault }) => preventDefault());
@@ -728,7 +842,7 @@ describe("pointer activation", () => {
   });
 
   it.each(["scene", "layer"])("keeps a pen ignored by the %s out of hit testing until its own release", (surface) => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const finger = { pointerType: "touch", pointerId: 5 };
     const pen = { pointerType: "pen", pointerId: 8 };
     graph.on("dragstart", ({ claim }) => claim({ owner: "port" }));
@@ -767,7 +881,7 @@ describe("pointer activation", () => {
   });
 
   it("ignores a third finger and pen with no lookup and cancels pinch exactly once", () => {
-    graph.updateSettings({ touchPolicy: "editor" });
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
     const snapshots: { phase: string; onGraph: boolean; ids: number[] }[] = [];
     graph.on("pinch", (event) => {
       snapshots.push({

@@ -91,7 +91,7 @@ test.describe("Wheel navigation", () => {
           },
         },
       });
-      graph.updateSettings({ dragThreshold: 8 });
+      graph.updateSettings({ input: { dragThreshold: 8 } });
       graph.setConstants({ block: { WIDTH: 220 } });
     });
     const root = page.locator("#root");

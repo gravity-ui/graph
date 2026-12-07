@@ -178,9 +178,7 @@ const CollapsibleBlockGroups = BlockGroups.withBlockGrouping<BlockGroupsProps, B
 
 const CollapsibleGroupsApp = () => {
   const { graph, setEntities, start } = useGraph({
-    settings: {
-      clickPolicy: "exclusive",
-    },
+    settings: { input: { clickPolicy: "exclusive" } },
   });
 
   useEffect(() => {

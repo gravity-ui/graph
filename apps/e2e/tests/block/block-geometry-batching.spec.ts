@@ -25,10 +25,7 @@ const TWO_BLOCKS = [
   },
 ];
 
-const DRAG_SETTINGS = {
-  canDrag: "all" as const,
-  dragThreshold: 0,
-};
+const DRAG_SETTINGS = { canDrag: "all" as const, input: { dragThreshold: 0 } };
 
 test.describe("block-change + coalesced blocks-geometry-change", () => {
   test("single-block drag emits both block-change and fewer blocks-geometry-change events", async ({ page }) => {

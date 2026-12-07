@@ -88,7 +88,7 @@ describe("lazily created anchors", () => {
   it("creates the anchors a pan brings under a still pointer without a point query or a target change", () => {
     // With retargetHoverOnCameraChange off, mounting an anchor under the pointer keeps its target until the next move.
     graph = startAnchoredGraph([anchored("near", 100), anchored("far", 5000)], NEAR);
-    graph.updateSettings({ retargetHoverOnCameraChange: false });
+    graph.updateSettings({ input: { retargetHoverOnCameraChange: false } });
     // The body of "near" at world (200, 150), client (100, 75).
     pointer(graph, "pointermove", { clientX: 100, clientY: 75 });
     graph.scheduler.performUpdate();

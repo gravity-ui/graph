@@ -204,7 +204,7 @@ test.describe("child scene components", () => {
 
   for (const veto of [false, true]) {
     test(`delivers a mouse press before camera pan (veto: ${veto})`, async () => {
-      await po.evaluate((graph) => graph.updateSettings({ camera: { navigation: true }, dragThreshold: 0 }));
+      await po.evaluate((graph) => graph.updateSettings({ camera: { navigation: true }, input: { dragThreshold: 0 } }));
       const from = button(100);
       const trace = await po.events.traceChildPress(from);
       if (veto)
@@ -231,7 +231,7 @@ test.describe("child scene components", () => {
       const child = graph.getElementOverPoint(world);
       if (!(child instanceof window.GraphModule.SceneComponent)) throw new Error("Missing button");
       const log: string[] = [];
-      graph.updateSettings({ camera: { navigation: true }, dragThreshold: 5 });
+      graph.updateSettings({ camera: { navigation: true }, input: { dragThreshold: 5 } });
       child.on("dragstart", (gesture) => {
         if (gesture.target !== child || gesture.currentTarget !== child) throw new Error("Wrong drag target");
         log.push("child");
@@ -371,7 +371,7 @@ test.describe("child scene components", () => {
     test("a press-drag from the button drags its block, and the camera stays", async () => {
       // Threshold 0, as in drag-and-drop.spec: the drag starts where the press was, so the block follows the pointer
       // by the whole move.
-      await po.evaluate((graph) => graph.updateSettings({ dragThreshold: 0 }));
+      await po.evaluate((graph) => graph.updateSettings({ input: { dragThreshold: 0 } }));
       const camera = await po.camera().getState();
       const before = await po.block("block-1").getGeometry();
       const other = await po.block("block-2").getGeometry();
