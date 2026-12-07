@@ -24,6 +24,7 @@
 }
 
 .graph-block-wrapper {
+  --graph-block-wrapper-border: 1px;
   flex: 1;
   min-width: 0;
   cursor: pointer;
@@ -31,7 +32,7 @@
   box-sizing: border-box;
 
   background: var(--graph-block-bg);
-  border: 1px solid var(--graph-block-border);
+  border: var(--graph-block-wrapper-border) solid var(--graph-block-border);
 }
 
 .graph-block-wrapper.selected {

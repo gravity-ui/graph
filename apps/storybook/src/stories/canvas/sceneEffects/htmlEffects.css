@@ -12,6 +12,8 @@
 
 .scene-fx-svg {
   position: absolute;
+  top: calc(-1 * var(--graph-block-wrapper-border));
+  left: calc(-1 * var(--graph-block-wrapper-border));
   overflow: visible;
   pointer-events: none;
 }

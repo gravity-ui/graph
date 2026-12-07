@@ -11,9 +11,6 @@ import "./htmlEffects.css";
  * one light element with a CSS animation; most animate `transform` or `opacity`, which the compositor runs.
  */
 
-/** GraphBlock's wrapper has a 1px border: absolute children are placed from inside it. */
-const WRAPPER_BORDER = 1;
-
 /** An inline style with custom properties (`--fx-*`), read by htmlEffects.css. */
 type TFxStyle = CSSProperties & { [variable: `--${string}`]: string | number };
 
@@ -43,7 +40,7 @@ type TRingProps = {
 /** A ring element over the card's border box, with its thickness and cycle. */
 function ringStyle({ radius, thickness, period }: TRingProps, color?: string): CSSProperties {
   return fxStyle({
-    inset: -WRAPPER_BORDER,
+    inset: "calc(-1 * var(--graph-block-wrapper-border))",
     borderRadius: radius,
     animationDuration: `${period}s`,
     "--fx-thickness": `${thickness}px`,
@@ -82,13 +79,7 @@ export const DashedRing = ({
   const ring: TBox = strokeInside({ x: 0, y: 0, width, height, radius }, thickness);
   const [dash, gap] = fitPattern(roundedRectPath(ring).length, on, off);
   return (
-    <svg
-      className={classes("scene-fx-svg", className)}
-      width={width}
-      height={height}
-      style={{ left: -WRAPPER_BORDER, top: -WRAPPER_BORDER }}
-      aria-hidden
-    >
+    <svg className={classes("scene-fx-svg", className)} width={width} height={height} aria-hidden>
       <rect
         className="scene-fx-dash"
         x={ring.x}
@@ -237,13 +228,7 @@ export const Sparkline = ({
 }): React.JSX.Element => {
   const d = cubicsToPath(smoothPolylinePath(points).segments);
   return (
-    <svg
-      className={classes("scene-fx-svg", className)}
-      width={width}
-      height={height}
-      style={{ left: -WRAPPER_BORDER, top: -WRAPPER_BORDER }}
-      aria-hidden
-    >
+    <svg className={classes("scene-fx-svg", className)} width={width} height={height} aria-hidden>
       <path d={d} fill="none" stroke={color} strokeOpacity={0.35} strokeWidth={thickness} strokeLinecap="round" />
       <path
         className="scene-fx-spark"
