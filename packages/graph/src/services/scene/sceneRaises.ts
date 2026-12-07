@@ -5,7 +5,7 @@ import type { Graph } from "../../graph";
 import { isSceneKeyed } from "./sceneKey";
 
 /**
- * Selection raises (spec V3, decision 6): element owners that become selected get new highest `order`s, in their
+ * Newly selected element owners get new highest `order`s, in their
  * current scene order, so a group keeps its relative order. Deselection keeps the order, and a selected child element
  * (an anchor) does not raise its owner. The +1 bucket while selected is the theme's `raise` rule, and the drag raise
  * comes from `Block.handleDragStart` (`GraphScene.requestRaise`).

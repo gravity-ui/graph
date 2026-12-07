@@ -7,7 +7,7 @@ const MAX_PARTS = PART_SLOTS - 1;
 const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
 
 /**
- * Development errors for the scene limits (spec §5.4), once per limit and store, so a limit is named before the WebGL
+ * Development errors for the scene limits, once per limit and store, so a limit is named before the WebGL
  * renderer falls back: distinct parts in the scene (named by primitives or by style rows), zIndex bands with raised
  * buckets, and the shared depth indices: every owner element (root) takes a depth key with
  * 2^subBits sub-orders, where the width fits the root with the most primitives, its child elements' included

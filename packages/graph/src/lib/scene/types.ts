@@ -240,7 +240,7 @@ export type TScenePrimitive<TSpriteImage = HTMLImageElement> = Readonly<
 export type TSceneElement<TSpriteImage = HTMLImageElement> = {
   readonly id: string;
   /**
-   * The owner this element belongs to (a child element, spec §5.2): it draws right above its owner and under the next
+   * The root owner of a child element. The child draws above its owner and under the next
    * owner, hidden while an element it is nested in is hidden, in the owner's raised bucket, with its scene parent's
    * element dim and opacity. Unset for an owner.
    */
@@ -275,7 +275,7 @@ export type TSceneElement<TSpriteImage = HTMLImageElement> = {
 /**
  * A change of the store, as renderers receive it.
  *
- * Child elements (spec §5.2): when only a parent changes, its children get no update. A raise or `raiseMany`, a
+ * When only the owner's order changes, its children get no update. A raise or `raiseMany`, a
  * `zIndex` update, a change of the raise of its style name the owner alone; a change of an element's `hidden` flag
  * names that element alone. A renderer derives each child's depth key from its owner and its hidden state from its
  * nesting (`SceneStore.rootOf`, `childrenOf`, `isDrawnHidden`). A child's own `zIndex` and `order` (always 0) are

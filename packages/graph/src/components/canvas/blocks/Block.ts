@@ -155,7 +155,7 @@ type TExportPort = {
 };
 
 /**
- * The default look's constants and the block bucket, one computed per graph (review I3). It reads the whole constants
+ * The default look's constants and the block bucket, one computed per graph. It reads the whole constants
  * and settings, but keeps its object while the values are equal, so a settings change that does not touch them
  * (`camera.navigation`, `renderer`, an inline settings object from React) keeps the prepared block primitives.
  */
@@ -183,9 +183,8 @@ function blockConstantsOf(graph: Graph): ReadonlySignal<TBlockConstants> {
 }
 
 /**
- * A block drawn by the scene (spec §5.1): a retained scene component whose look the level methods describe and whose
- * element the theme styles (selection, dragging, hover). Its anchors are child elements of its element. GraphLayer
- * stays its parent: it receives events, hit tests and drags there.
+ * A retained block. Level methods describe its look, and the theme styles its element for selection, dragging and
+ * hover. Anchors are child elements of the block. GraphLayer hosts the component for events, hit tests and drags.
  */
 export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlockProps> extends SceneComponent<
   Props,
@@ -278,7 +277,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   /**
-   * The React container's order (decision 9): the dense rank among the blocks shown in HTML, zIndex 0, so graph-react's
+   * The React container's order is the dense rank among the blocks shown in HTML, zIndex 0, so graph-react's
    * `zIndex + order` is the rank. A container that watches it counts the block in, and leaves it out when it stops; the
    * object stays while the rank does, so other containers do not re-run.
    */
@@ -469,8 +468,8 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         anchorsSetting = false;
         return;
       }
-      // Before plan 3a, turning the setting off at runtime hid the connections attached to anchors (their ports went
-      // to `lookup`), and turning it on gave them their positions back. A graph that starts with it off draws them.
+      // Turning this setting off at runtime hides connections attached to anchors by putting their ports in lookup
+      // mode. Turning it on restores their positions. A graph that starts with the setting off draws them.
       // This holds whether or not the anchor components exist: the block does it for the ports it owns, and an anchor
       // that unmounts because of the setting does it for its own port (`Anchor.unmount`).
       this.setAnchorPortsLookup(!enabled);
@@ -738,7 +737,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return this.defaultLook().full;
   }
 
-  /** Today's detailed canvas look: no title (decision 4); the HTML handover is plan 3b. */
+  /** The detailed canvas look leaves the title to the HTML view. */
   protected override detailed(): readonly TScenePrimitive[] {
     return this.defaultLook().detailed;
   }
@@ -761,19 +760,20 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return super.isSceneHidden() || this.blockHidden;
   }
 
-  /** The drag raise (decision 6): requested in the accepted `block-drag-start` action, batched by DragService. */
+  /** The drag raise is requested in the accepted `block-drag-start` action, batched by DragService. */
   protected raiseOnDragStart(): void {
     this.context.graph.scene.requestRaise(this.getSceneElementId());
   }
 
   /**
-   * The handover to HTML (spec §10). An HTML view of this block (graph-react's `GraphBlock`) calls it once its HTML
+   * An HTML view of this block (graph-react's `GraphBlock`) calls this method once its HTML
    * has mounted, and calls the returned function when it unmounts or its request changes. A hold counts at the detailed
    * level only (`isHeldByHtml()`): there the block and its children are hit, drawn in the scene or not, and while
    * a holding view asks for `canvasVisible: false` the scene draws nothing of the block: its body, parts, anchors and
    * children. Its hit box and tags stay current; its connections stay drawn. On the other levels a hold
    * changes nothing: zooming out of the detailed level draws the block in the frame that hides the HTML.
-   * `setRenderDelegated` is the low-level switch without these rules: on every level.
+   * `setRenderDelegated` is the low-level switch on every level.
+   * See [HTML handover](../../../../docs/design/scene-decisions.md#html-handover).
    */
   public delegateRender(request: THtmlViewRequest): () => void {
     const held: THtmlViewRequest = { canvasVisible: request.canvasVisible };
@@ -1022,7 +1022,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   /**
-   * The class of one anchor's component (spec §5.2): `Anchor` by default. Return a subclass for another look: its
+   * The class of one anchor's component: `Anchor` by default. Return a subclass for another look: its
    * level methods describe it from its props and state. Its statics `SIZE`,
    * `LINE_WIDTH`, `LOOK_EXTENT` and `CREATION_LEVELS` give its size, reach and levels. The block creates the component
    * with the anchor's data and port, keyed by the anchor's id.
@@ -1065,7 +1065,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * holds them meanwhile (`createExportAnchors`), without making them lazy anchors.
    */
   protected updateChildren(): ChildDescriptor[] {
-    // An empty list, not undefined: undefined skips the reconcile and would leave anchors mounted (review M12).
+    // An empty list, not undefined: undefined skips the reconcile and would leave anchors mounted.
     if (!this.isAnchorsAllowed()) {
       this.anchorsCreated = false;
       return [];

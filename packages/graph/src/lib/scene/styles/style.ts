@@ -318,9 +318,10 @@ export function inheritsElementStyle(style: TSceneStyle | undefined): boolean {
 }
 
 /**
- * The drawn row of a child element (spec §5.2): its own row, with the parent's element `dim` where it sets none and
+ * The drawn row of a child element: its own row, with the parent's element `dim` where it sets none and
  * its element `opacity` multiplied by the parent's, each clamped to [0, 1] first as the renderers clamp them. `raise`
- * is dropped: a child draws in its parent's bucket.
+ * is dropped because a child draws in its owner's bucket.
+ * See [Child order](../../../../docs/design/scene-decisions.md#child-order).
  */
 export function composeChildStyle(own: TSceneStyle | undefined, parent: TSceneStyle | undefined): TSceneStyle {
   const opacity = clampOpacity(own?.opacity) * clampOpacity(parent?.opacity);

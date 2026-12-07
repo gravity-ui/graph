@@ -13,7 +13,7 @@ const REMOVED_ANCHOR_MEMBER = "renderAnchor";
 const checkedClasses = new WeakSet<object>();
 
 /**
- * Development check, once per class (decision 1, review I10): a `Block` subclass that defines an imperative render
+ * Development check, once per class: a `Block` subclass that defines an imperative render
  * member draws nothing with it, unless it extends `LegacyCanvasBlock` (`static legacyCanvas`). A subclass that still
  * defines `renderAnchor`, legacy or not, is told that blocks never call it: `getAnchorClass` replaces it.
  */

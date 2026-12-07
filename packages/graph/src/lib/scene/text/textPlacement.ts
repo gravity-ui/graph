@@ -100,7 +100,7 @@ export function largestTextSize(primitive: TTextPrimitive, lowestScale: number):
 }
 
 /**
- * The culling bounds of a text relative to its element's origin (spec §3.2). Its lines never leave its box (a text
+ * The culling bounds of a text relative to its element's origin. Its lines never leave its box (a text
  * whose layout overflows is clipped to it; glyph ink may overhang by its side bearings, as in v1), so a text with a
  * height contributes the box. A heightless text is unbounded vertically: it contributes its width and the block of
  * the lines it can have at any size up to its largest (`largestSize`, `boundingLineCount`), placed by its alignment,

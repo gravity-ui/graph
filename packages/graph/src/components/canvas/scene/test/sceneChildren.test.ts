@@ -203,7 +203,7 @@ class SelfHoverBlock extends Block {
 }
 
 /**
- * A block that keeps its own events to itself, as a consumer's `dispatchEvent` override does (facts §9): while
+ * A block that keeps its own events to itself, as a consumer's `dispatchEvent` override does: while
  * interactive it fires its own listeners and lets nothing walk on, so its own events skip the parent walk.
  */
 class KeepingBlock extends Block {

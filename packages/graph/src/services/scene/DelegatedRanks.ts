@@ -5,9 +5,9 @@ import type { SceneStore } from "../../lib/scene/store/SceneStore";
 import type { TSceneChange, TSceneElement } from "../../lib/scene/types";
 
 /**
- * Dense ranks of the blocks shown in HTML (spec §10, T4; decision 9): 1 for the lowest of them in scene order. React
+ * Dense ranks of the blocks shown in HTML: 1 for the lowest of them in scene order. React
  * containers take their CSS z-index from the rank; the scene's `order` counter grows without bound, the rank does not.
- * A block counts while a container watches its `$viewState` (`track(id, true)`), delegated or not (review I11).
+ * A block counts while a container watches its `$viewState` (`track(id, true)`), including views that keep the canvas visible.
  * Changes of the set, of a tracked element's order or bucket, deletions and additions are ranked once per frame
  * (`flush`), so D containers mounting together cost one ranking.
  *

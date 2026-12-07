@@ -44,7 +44,7 @@ type TAnchorState = {
 };
 
 /**
- * An anchor class `Block.getAnchorClass` returns (spec §5.2): `Anchor` or a subclass whose props are `TAnchorProps`.
+ * An anchor class `Block.getAnchorClass` returns: `Anchor` or a subclass whose props are `TAnchorProps`.
  * The block creates the component with the anchor's data, its port and the class's `SIZE` and `LINE_WIDTH`; a class
  * reads its anchor from `this.props` and can use its parent block in a level method.
  */
@@ -54,7 +54,7 @@ export type TAnchorClass = (new (props: TAnchorProps, parent: Component) => Anch
 const NO_PRIMITIVES: readonly TScenePrimitive[] = Object.freeze([]);
 
 /**
- * An anchor of a block (decision 2): a retained scene component that owns a child element of its block's element, so
+ * An anchor is a retained scene component with a child element in its block, so
  * it draws right above its block, hides and raises with it, and is hit in its block's scene order. The theme's anchor
  * rules colour it, show its ring while it is selected and scale it while it is hovered.
  *

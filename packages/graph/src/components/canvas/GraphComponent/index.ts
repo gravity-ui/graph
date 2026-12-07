@@ -36,11 +36,12 @@ export class GraphComponent<
   public hitBox: HitBox;
 
   /**
-   * Whether pointer events pass through components of this class (spec §5.1): the pointer's target and its hover
+   * Whether pointer events pass through components of this class: the pointer's target and its hover
    * skip them for the component under them, as does `graph.getElementOverPoint()`; the cursor follows the target, so
    * it skips them too. `graph.input.hover.captureEvents()` does not capture them. Their hit box stays: it counts
    * in the usable rect, and `getElementsOverPoint()` and `getElementsOverRect()` return them. `onHitBox() => false`
    * instead keeps a component out of every hit query.
+   * See [Pointer events and hover](../../../../docs/design/scene-decisions.md#pointer-events-and-hover).
    */
   public static transparentToEvents = false;
 

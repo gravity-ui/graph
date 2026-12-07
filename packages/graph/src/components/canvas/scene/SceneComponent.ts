@@ -31,7 +31,7 @@ import {
 import { declaredHitMask, encodeLevels } from "./utils/encodeLevels";
 import { samePrimitives } from "./utils/sceneEquality";
 
-/** The parent element of a child element and the child's place among its siblings (spec §5.2). */
+/** The parent element of a child element and the child's place among its siblings. */
 export type TSceneParent = { readonly elementId: string; readonly order: number };
 
 type TLevelOutput = { readonly primitives: readonly TScenePrimitive[]; readonly bounds: TTileRect };
@@ -62,7 +62,7 @@ function reportHookError(owner: string, hook: string, outcome: string, error: un
 }
 
 /**
- * @internal Bench counters (review I2): the time scene components spend running level methods (merge and bounds
+ * @internal Bench counters: the time scene components spend running level methods (merge and bounds
  * included) and writing elements (`store.add`, `bindStyle`, `store.update`). Off by default.
  */
 export const sceneComponentStats = {
@@ -83,10 +83,9 @@ export const sceneComponentStats = {
 };
 
 /**
- * A component drawn by the scene (spec §5.1). It owns one scene element, or one child element of its parent's (spec
- * §5.2): level methods describe its look as primitives from the applied component data, and a style row from its
- * entity's tags paints its parts. It is retained: the frame walk never visits it, and its element changes in its queued
- * update when an input changes.
+ * A component drawn by the scene. Its element can be an owner or a child. Level methods describe its look as
+ * primitives from the applied component data. A style row from the entity's tags paints its parts. A retained
+ * component updates its element when an input changes, outside the per-frame walk.
  *
  * A scene component returned from another one's `updateChildren()` is a sub-component: by default it is nested in its
  * parent's element, at its parent's origin, and is hit where it draws.
@@ -119,6 +118,7 @@ export abstract class SceneComponent<
    * on every level while it or a scene component above it is shown outside the scene; a look-less sub-component on
    * none (declare where the look it stands for is shown). A sub-component of a hidden one takes no hits at all,
    * declared or not, as in the DOM (`isHitBarrier`).
+   * See [Hit levels](../../../../docs/design/scene-decisions.md#hit-levels).
    */
   public static hitLevels?: readonly TSceneLevel[];
 
@@ -191,7 +191,7 @@ export abstract class SceneComponent<
   }
 
   /**
-   * The width of a text in a CSS font, for layout inside level methods (spec §4). The component is registered with the
+   * The width of a text in a CSS font, for layout inside level methods. The component is registered with the
    * scene: when late web fonts load, the measures are cleared and its level methods run again.
    */
   protected measureText(text: string, font: string): number {
@@ -368,6 +368,7 @@ export abstract class SceneComponent<
    * as it keeps its hit box: hiding it with `setVisibility(false, { removeHitbox: true })` or a collapsed group removes
    * the box, `removeHitbox: false` keeps it. By default a barrier while it is hidden for a reason other than delegation
    * (`isHiddenForOtherReason`), whether or not it is shown outside the scene; delegation alone is no barrier.
+   * See [Hidden subtrees](../../../../docs/design/scene-decisions.md#hidden-subtrees).
    */
   protected isHitBarrier(): boolean {
     return this.isHiddenForOtherReason();

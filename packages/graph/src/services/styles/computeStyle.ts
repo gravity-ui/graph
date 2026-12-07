@@ -76,7 +76,7 @@ export function computeStyle(input: {
     if (style.dim !== undefined) element.dim = style.dim;
     if (style.opacity !== undefined) element.opacity = style.opacity;
   }
-  // Computed styles are frozen (spec §7.5): renderers and React may keep references to them.
+  // Freeze the computed style because renderers and React may keep references to it.
   const style: TSceneStyle = Object.freeze({ base: freezeParts(base), parts: freezeParts(parts), ...element });
   return { style, matched };
 }
