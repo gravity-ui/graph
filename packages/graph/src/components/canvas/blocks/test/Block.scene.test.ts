@@ -279,6 +279,39 @@ describe("Block in the scene", () => {
     expect(iterate).not.toHaveBeenCalled();
   });
 
+  it("reuses level output for style-only selection and still applies a simultaneous edit", () => {
+    class Card extends Block {
+      public builds = 0;
+
+      protected override schematic(): readonly TScenePrimitive[] {
+        this.builds++;
+        return super.schematic();
+      }
+    }
+    class StyledCard extends Card {
+      public static override readonly selectionAffectsPrimitives = false;
+    }
+    graph.updateSettings({ blockComponents: { Card, StyledCard } });
+    graph.setEntities({ blocks: [block("a", 0, { is: "Card" }), block("s", 100, { is: "StyledCard" })] });
+    frames();
+    const card = view("a") as Card;
+    const styled = view("s") as StyledCard;
+    const cardBuilds = card.builds;
+    const styledBuilds = styled.builds;
+
+    graph.api.selectBlocks(["a", "s"], true);
+    frames();
+    expect(card.builds).toBe(cardBuilds + 1);
+    expect(styled.state.selected).toBe(true);
+    expect(styled.builds).toBe(styledBuilds);
+
+    graph.api.selectBlocks(["s"], false);
+    graph.api.updateBlock({ id: "s", name: "renamed" });
+    frames();
+    expect(styled.state.selected).toBe(false);
+    expect(element("s")?.primitives.some((p) => p.kind === "text" && p.text === "renamed")).toBe(true);
+  });
+
   it("honors object identity for a custom prop read directly in a level method", () => {
     const widths = new WeakMap<object, number>();
     class Swatch extends Block<TBlock, TBlockProps & { palette?: object }> {

@@ -142,7 +142,8 @@ A `SceneComponent` draws one element in [the scene](scene.md). Its level methods
 The component lifecycle applies pending props and state together before the level methods run. A call to
 `setContext()` propagates its context immediately and schedules the component's update with the tree.
 
-- **Choosing when to rebuild.** A plain scene component rebuilds its primitives on component data changes.
+- **Choosing when to rebuild.** A plain scene component rebuilds when an own enumerable field of its props, state or context changes.
+  Fields are compared with `Object.is`, so a new object reference counts as a change.
   Override `shouldUpdateScene(nextProps, nextState, nextContext)` to compare the upcoming inputs with the current
   values on `this`. A context change uses the currently applied props and state. Keep the comparison free of side
   effects. Returning `false` reuses the primitives for this data change. The component still receives its new data,

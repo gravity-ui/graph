@@ -40,6 +40,8 @@ export class Component<
     nextState: State | undefined;
     removedStateKeys?: Set<string>;
     stateComparedWithProps?: boolean;
+    /** A joint comparison found equal state before stateChanged had a chance to edit it. */
+    sameStateAfterHook?: (current: object, next: object) => boolean;
   } = {
     nextProps: undefined,
     nextState: undefined,
@@ -148,7 +150,9 @@ export class Component<
     if (data.nextState !== undefined) {
       if (updated && this.willApplyData) data.stateComparedWithProps = true;
       this.stateChanged(data.nextState);
-      if (!updated || data.stateComparedWithProps === false) {
+      const sameState = data.sameStateAfterHook;
+      if (sameState) data.sameStateAfterHook = undefined;
+      if (!updated || data.stateComparedWithProps === false || (sameState && !sameState(this.state, data.nextState))) {
         this.willApplyData?.(this.props, data.nextState, this.context, updated);
       }
       data.stateComparedWithProps = undefined;
