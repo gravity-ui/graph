@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.2](https://github.com/gravity-ui/graph/compare/v1.13.1...v1.13.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* configure trusted publishing ([#470](https://github.com/gravity-ui/graph/issues/470)) ([567afec](https://github.com/gravity-ui/graph/commit/567afec23c51f10761f6af6e82106144dbbac6f7))
+* **graph:** cancel port connection drags when the layer is removed ([#452](https://github.com/gravity-ui/graph/issues/452)) ([d0f6062](https://github.com/gravity-ui/graph/commit/d0f6062557d7d2c9cbe6d1528b4cc98adb0adc05))
+
 ## [1.13.1](https://github.com/gravity-ui/graph/compare/v1.13.0...v1.13.1) (2026-11-06)
 
 
