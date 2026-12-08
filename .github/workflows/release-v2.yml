@@ -19,6 +19,9 @@ jobs:
     # workflow_dispatch can be started from any ref; only v2 may mint a token.
     if: github.ref == 'refs/heads/v2'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Generate token
         id: generate-token
@@ -27,10 +30,9 @@ jobs:
           app-id: ${{ secrets.GRAVITY_UI_APP_ID }}
           private-key: ${{ secrets.GRAVITY_UI_APP_PRIVATE_KEY }}
       - name: Release v2 prerelease
-        uses: gravity-ui/release-action@v1
+        uses: gravity-ui/release-action@v2
         with:
           github-token: ${{ steps.generate-token.outputs.token }}
-          npm-token: ${{ secrets.GRAVITY_UI_BOT_NPM_TOKEN }}
           # CI, E2E, and previews test the project on Node 20. The release action
           # intentionally uses Node 24 to match the existing v1 release workflow.
           node-version: 24
