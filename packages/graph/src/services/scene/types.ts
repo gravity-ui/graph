@@ -51,6 +51,18 @@ export type TSceneElementView<TSpriteImage = HTMLImageElement | HTMLCanvasElemen
   }
 >;
 
+/** A frame callback receives seconds since its previous active frame. */
+export type TSceneAnimation =
+  | ((deltaSeconds: number) => void)
+  | { onPlaybackChange(state: "playing" | "paused" | "below-min-scale"): void };
+
+export type TSceneAnimationOptions = {
+  /** Run only while this world-space rectangle intersects the camera. */
+  bounds?: Readonly<TRect>;
+  /** Pause when the camera scale drops below this value. */
+  minScale?: number;
+};
+
 /** Options of `graph.scene.query()`. */
 export type TSceneQueryOptions = {
   /** Only elements with a primitive on this level; an owner left out still places its children that have one. */
@@ -133,6 +145,15 @@ export interface IGraphScene {
   readonly $cameraAwareText: ReadonlySignal<boolean>;
   /** Scene time. `now()` returns seconds; the clock stops on `graph.stop()` and while the document is hidden. */
   readonly clock: { now(): number };
+  /**
+   * Plays while the scene clock is active, motion is allowed and the camera meets the options.
+   * @param animation A frame callback receiving elapsed seconds since the last active frame,
+   * or a shader observer whose `onPlaybackChange` immediately reports the current state, then each
+   * change. The observer runs without requesting frames.
+   * @param options Optional world-space bounds and minimum camera scale for playback.
+   * @returns A function that stops playback. Unmounting the graph also releases the animation.
+   */
+  animate(animation: TSceneAnimation, options?: TSceneAnimationOptions): () => void;
   /** Writes the `renderer` setting. */
   setRenderer(renderer: TSceneRenderer): void;
   /**

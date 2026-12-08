@@ -94,6 +94,8 @@ export { Point, Rect, type TPoint, type TRect } from "./utils/types/shapes";
 export { ESelectionStrategy } from "./services/selection/types";
 export type {
   IGraphScene,
+  TSceneAnimation,
+  TSceneAnimationOptions,
   ITextMeasurer,
   TSceneImageOptions,
   TSceneElementView,

@@ -2,7 +2,7 @@ import { Layer, SceneComponent } from "@gravity-ui/graph";
 import type { ChildDescriptor, Graph, LayerProps, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
 import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
-import { orbitBounds } from "./orbitMascot";
+import { orbitBounds, orbitMotion } from "./orbitMascot";
 
 // Frames 0–31 hold one stride; frames 32–63 hold the greeting. UV starts at the top left.
 const fragment = /* glsl */ `
@@ -71,25 +71,18 @@ export class TexturedOrbitLayer extends Layer<LayerProps & SpriteProps> {
 
 /** Change shader inputs only when a control or the visibility boundary changes. */
 export function syncOrbitPlayback(graph: Graph, playback: Signal<SpriteParams>, animate: boolean, shimmer: boolean) {
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-  function sync(): void {
-    const camera = graph.cameraService;
-    const overview = Number(camera.getCameraScale() * 12 < 1);
-    const visible = camera.isRectVisible(orbitBounds.x, orbitBounds.y, orbitBounds.width, orbitBounds.height);
-    const playing = Number(animate && visible && !overview && !document.hidden && !reducedMotion.matches);
-    const [offset, wasPlaying, oldShimmer, wasOverview] = playback.peek();
-    if (playing === wasPlaying && Number(shimmer) === oldShimmer && overview === wasOverview) return;
-    // Preserve the phase across a change between running clock time and a frozen offset.
-    playback.value = [offset + (wasPlaying - playing) * graph.scene.clock.now(), playing, Number(shimmer), overview];
-  }
-
-  const offCamera = graph.$camera.subscribe(sync);
-  reducedMotion.addEventListener("change", sync);
-  document.addEventListener("visibilitychange", sync);
-  return () => {
-    offCamera();
-    reducedMotion.removeEventListener("change", sync);
-    document.removeEventListener("visibilitychange", sync);
-  };
+  return graph.scene.animate(
+    {
+      onPlaybackChange(state) {
+        const playing = Number(animate && state === "playing");
+        const overview = Number(state === "below-min-scale");
+        const [offset, wasPlaying, oldShimmer, wasOverview] = playback.peek();
+        if (playing === wasPlaying && Number(shimmer) === oldShimmer && overview === wasOverview) return;
+        // Preserve the phase when switching between shader time and a frozen offset.
+        const phase = offset + (wasPlaying - playing) * graph.scene.clock.now();
+        playback.value = [phase, playing, Number(shimmer), overview];
+      },
+    },
+    orbitMotion
+  );
 }

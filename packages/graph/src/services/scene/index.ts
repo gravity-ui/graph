@@ -3,6 +3,8 @@ export { SceneClock } from "./SceneClock";
 export { createSceneLevel, toSceneLevel } from "./sceneLevel";
 export type {
   IGraphScene,
+  TSceneAnimation,
+  TSceneAnimationOptions,
   TSceneElementView,
   TSceneLevel,
   TSceneLevelRenderHandoverListener,
