@@ -4,7 +4,10 @@ import type { TRect } from "../../../../utils/types/shapes";
 export type TRoundedRect = TRect & { radius: number };
 
 /** Cubic segments in drawing order (start, two controls, end) and the path length in world units. */
-export type TOutlinePath = { segments: Float32Array; length: number };
+export interface TOutlinePath {
+  segments: Float32Array;
+  length: number;
+}
 
 /** Distance of the cubic control points along the tangents, as a fraction of the radius. */
 const KAPPA = 0.5522847498;
@@ -16,15 +19,21 @@ function pushStraight(out: number[], x0: number, y0: number, x1: number, y1: num
 }
 
 /**
- * The outline of a rounded box, clockwise from the end of the top-left corner: four straight sides and four quarter
- * arcs. The arcs keep the tangent continuous, so a stroke has no notch at the corners (WebGL draws each segment as its
- * own ribbon, with no join between them).
+ * Builds a closed rounded rectangle clockwise from the start of its top edge. Each cubic corner
+ * meets its neighbors tangentially so the separate WebGL stroke ribbons join without a notch.
+ * @param box - Rectangle in world units. Signed dimensions extend from (x, y) to the opposite
+ *   corner. The corner radius is clamped between zero and half the shorter side.
+ * @returns Four straight sides and four cubic corners in drawing order, with the rounded perimeter.
  */
-export function roundedRectPath({ x, y, width, height, radius }: TRoundedRect): TOutlinePath {
-  const r = Math.min(radius, width / 2, height / 2);
+export function roundedRectPath(box: TRoundedRect): TOutlinePath {
+  const width = Math.abs(box.width);
+  const height = Math.abs(box.height);
+  const r = Math.max(0, Math.min(box.radius, width / 2, height / 2));
   const k = r * KAPPA;
-  const right = x + width;
-  const bottom = y + height;
+  const x = Math.min(box.x, box.x + box.width);
+  const y = Math.min(box.y, box.y + box.height);
+  const right = Math.max(box.x, box.x + box.width);
+  const bottom = Math.max(box.y, box.y + box.height);
   const out: number[] = [];
   pushStraight(out, x + r, y, right - r, y);
   out.push(right - r, y, right - r + k, y, right, y + r - k, right, y + r);
@@ -37,8 +46,15 @@ export function roundedRectPath({ x, y, width, height, radius }: TRoundedRect): 
   return { segments: new Float32Array(out), length: 2 * (width + height) - 8 * r + 2 * Math.PI * r };
 }
 
-/** A circle as four cubics, clockwise on screen from its rightmost point. */
-export function circlePath(cx: number, cy: number, r: number): TOutlinePath {
+/**
+ * Builds a closed circle clockwise on screen from its rightmost point.
+ * @param cx - Center x-coordinate in world units.
+ * @param cy - Center y-coordinate in world units.
+ * @param radius - Radius in world units. Negative values collapse the circle to its center.
+ * @returns Four cubic arcs in drawing order, with the circle's circumference.
+ */
+export function circlePath(cx: number, cy: number, radius: number): TOutlinePath {
+  const r = Math.max(0, radius);
   const k = r * KAPPA;
   // One quarter per row: p0, c1, c2, p3.
   // prettier-ignore

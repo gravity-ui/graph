@@ -27,4 +27,28 @@ describe("closed cubic outlines", () => {
     expect(length).toBeCloseTo(24 + 8 * Math.PI);
     expect(roundedRectPath({ ...box, radius: 0 }).length).toBe(56);
   });
+
+  it("collapses a circle with a negative radius to its center", () => {
+    const { segments, length } = circlePath(3, -5, -2);
+    expect(length).toBe(0);
+    expect(Array.from(segments)).toEqual(Array.from({ length: 16 }, () => [3, -5]).flat());
+  });
+
+  it("treats a negative corner radius as a square corner", () => {
+    const box = { x: 2, y: 3, width: 20, height: 8 };
+    expect(roundedRectPath({ ...box, radius: -3 })).toEqual(roundedRectPath({ ...box, radius: 0 }));
+  });
+
+  it.each([
+    { x: 22, y: 3, width: -20, height: 8 },
+    { x: 2, y: 11, width: 20, height: -8 },
+    { x: 22, y: 11, width: -20, height: -8 },
+  ])("traces the same clockwise outline for signed dimensions $width × $height", (box) => {
+    const path = roundedRectPath({ ...box, radius: 3 });
+    const upright = roundedRectPath({ x: 2, y: 3, width: 20, height: 8, radius: 3 });
+    expect(path).toEqual(upright);
+    expect(Array.from(path.segments.slice(0, 2))).toEqual([5, 3]);
+    expect(Array.from(path.segments.slice(6, 8))).toEqual([19, 3]);
+    expect(path.length).toBeCloseTo(32 + 6 * Math.PI);
+  });
 });

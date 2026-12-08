@@ -1,7 +1,7 @@
 import { circlePath, dashFlow, defineSceneEffect, lineSegment, roundedRectPath } from "@gravity-ui/graph";
 import type {
-  TOutlinePath,
   TRoundedRect as TBox,
+  TOutlinePath,
   TSceneEffectScaleRange,
   TScenePartStyle,
   TScenePrimitive,
