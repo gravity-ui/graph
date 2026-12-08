@@ -8,6 +8,7 @@ import { isOnLevel, levelMaskOfPrimitives } from "../../../lib/scene/levels";
 import type { TSceneElement, TScenePrimitive, TSceneStyle } from "../../../lib/scene/types";
 import { EMPTY_BOUNDS, elementBounds } from "../../../lib/scene/utils/elementBounds";
 import type { HitBoxData } from "../../../services/HitTest";
+import type { GraphClickEvent } from "../../../services/input/press";
 import type { ISceneKeyed, TSceneKey } from "../../../services/scene/sceneKey";
 import type { ITextMeasurer, TSceneElementView, TSceneLevel } from "../../../services/scene/types";
 import type { TSceneStyles, TStyleTarget } from "../../../services/styles/types";
@@ -200,6 +201,24 @@ export abstract class SceneComponent<
       this.context.graph.scene.trackTextMeasure(this);
     }
     return measureText(text, font);
+  }
+
+  /** Handle a bubbling click here until unmount. The listener can cancel the default action. */
+  protected onClick(listener: (this: this, event: GraphClickEvent) => void): void {
+    this.on("click", (event) => {
+      event.stopPropagation();
+      listener.call(this, event);
+    });
+  }
+
+  /** Set `hoveredTag` on direct pointer entry and clear it on exit. The listener is optional. */
+  protected onHover(listener?: (this: this, hovered: boolean) => void): void {
+    this.listenEvents(["pointerenter", "pointerleave"], (event) => {
+      if (event.target !== this) return;
+      const hovered = event.type === "pointerenter";
+      this.setHoveredTag(hovered);
+      listener?.call(this, hovered);
+    });
   }
 
   /** @internal Called by the scene after late web fonts. */

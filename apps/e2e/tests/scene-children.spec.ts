@@ -12,7 +12,7 @@ class SceneChildrenPageObject extends GraphPageObject {
     await this.page.evaluate((cfg) => {
       const rootEl = document.getElementById("root");
       if (!(rootEl instanceof HTMLDivElement)) throw new Error("Root element not found");
-      const { CanvasBlock, Graph, SceneComponent, pointerTargetAfter } = window.GraphModule;
+      const { CanvasBlock, Graph, SceneComponent } = window.GraphModule;
       const w = window as unknown as TChildWindow;
       w.__childLog = [];
       w.__nativeLog = [];
@@ -37,17 +37,13 @@ class SceneChildrenPageObject extends GraphPageObject {
 
         protected override willMount(): void {
           super.willMount();
-          for (const type of gestures) {
-            this.on(type, (gesture) => {
-              w.__childLog.push(`button:${type}:${this.props.id}:${kindOf(gesture.target)}`);
-              if (type === "click" && this.props.stop) gesture.stopPropagation();
-            });
-          }
-          for (const type of hoverEvents) {
-            this.addEventListener(type, (event) => {
-              w.__childLog.push(`button:${type}:${this.props.id}:${kindOf(event.target)}`);
-              this.setHoveredTag(pointerTargetAfter(event) === this);
-            });
+          this.onHover();
+          for (const type of [...gestures, ...hoverEvents]) {
+            const log = ({ target }: { target: unknown }): void => {
+              w.__childLog.push(`button:${type}:${this.props.id}:${kindOf(target)}`);
+            };
+            if (type === "click" && this.props.stop) this.onClick(log);
+            else this.on(type, log);
           }
         }
 
