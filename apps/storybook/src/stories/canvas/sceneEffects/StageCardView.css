@@ -42,7 +42,9 @@
   flex-direction: column;
   box-sizing: border-box;
   height: 100%;
-  padding: 12px 14px 12px 24px;
+  /* Keep the content at the outer card coordinates of the default 1px border. */
+  padding: calc(13px - var(--graph-block-wrapper-border)) calc(15px - var(--graph-block-wrapper-border))
+    calc(13px - var(--graph-block-wrapper-border)) calc(25px - var(--graph-block-wrapper-border));
   overflow: hidden;
   border-radius: calc(12px - var(--graph-block-wrapper-border));
 }
@@ -53,7 +55,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  width: 8px;
+  width: calc(9px - var(--graph-block-wrapper-border));
   background: var(--graph-block-stripe-color, #c4c6cc);
 }
 

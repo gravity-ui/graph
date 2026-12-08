@@ -23,6 +23,13 @@
   pointer-events: none;
 }
 
+/* Descendants use the border in length calculations, including when a theme sets it to 0. */
+@property --graph-block-wrapper-border {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 1px;
+}
+
 .graph-block-wrapper {
   --graph-block-wrapper-border: 1px;
   flex: 1;
