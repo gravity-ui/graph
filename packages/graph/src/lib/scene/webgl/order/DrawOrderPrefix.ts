@@ -10,7 +10,7 @@ export class DrawOrderPrefix {
     members.forEach((id, rank) => this.ranks.set(id, rank));
   }
 
-  /** Capture membership when choosing the pass. Callers discard the snapshot on any membership change. */
+  /** Capture the visible roots when choosing the pass. Changes to its participants require a new snapshot. */
   public static capture(
     roots: Iterable<string>,
     participates: (id: string) => boolean,
@@ -34,8 +34,9 @@ export class DrawOrderPrefix {
           firstOtherKey = key;
         }
       }
+      if (lastMemberKey >= firstOtherKey) return undefined;
     }
-    if (!members.length || lastMemberKey >= firstOtherKey) return undefined;
+    if (!members.length) return undefined;
     members.sort((a, b) => keyOf(a) - keyOf(b));
     return new DrawOrderPrefix(members, others, firstOther);
   }
@@ -47,7 +48,19 @@ export class DrawOrderPrefix {
     return undefined;
   }
 
-  /** Only explicitly moved roots can invert a pair. Numeric depth keys can change for every root in the frame. */
+  /** A newly visible outside root must join the next update so its final depth is checked. */
+  public setOtherVisible(id: string, visible: boolean): boolean {
+    if (!visible) {
+      this.others.delete(id);
+      if (this.firstOther === id) this.firstOther = undefined;
+      return false;
+    }
+    if (this.others.has(id)) return false;
+    this.others.add(id);
+    return true;
+  }
+
+  /** Check moved roots and newly visible outside roots. Other numeric keys can change without altering their order. */
   public update(moved: readonly string[], keyOf: (id: string) => number): "unchanged" | "reordered" | "interleaved" {
     const last = this.members.length - 1;
     const previousLast = this.members[last];

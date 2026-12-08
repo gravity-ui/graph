@@ -620,9 +620,10 @@ class WebGLSceneBackend implements ISceneBackend {
     for (const change of changes) {
       if (change.type === "delete" || movesInDepth(change)) this.depth.release(change.element.id);
     }
-    for (const change of changes) this.applyChange(change);
+    const shownOutside: string[] = [];
+    for (const change of changes) this.applyChange(change, shownOutside);
     this.rebaseChildren();
-    this.flushDepth();
+    this.flushDepth(shownOutside);
     this.releaseUnusedPathGroups();
     if (this.spriteGroupsRemoved) this.releaseUnusedSprites();
     this.stats.lastApplyMs = performance.now() - start;
@@ -939,14 +940,24 @@ class WebGLSceneBackend implements ISceneBackend {
     this.canvas.remove();
   }
 
-  private applyChange(change: TSceneChange): void {
+  private applyChange(change: TSceneChange, shownOutside?: string[]): void {
     const { element, fields } = change;
     const ownershipChanged = change.type !== "update" || !fields || fields.has("parent") || fields.has("entityType");
-    if (ownershipChanged) this.mixedOwnershipRevision++;
-    if (ownershipChanged || fields?.has("hidden")) {
+    if (ownershipChanged) {
+      this.mixedOwnershipRevision++;
       this.mixedOrder = undefined;
       this.invalidatePathPlans();
     } else if (fields) {
+      if (fields.has("hidden")) {
+        const order = this.mixedOrder;
+        const outside = order && !this.mixedParticipant(this.rootIdOf(element));
+        // A child only changes paint. A newly visible outside root must also pass the final depth check.
+        if (element.parent === undefined) {
+          if (!outside) this.mixedOrder = undefined;
+          else if (order.setOtherVisible(element.id, !element.hidden)) shownOutside?.push(element.id);
+        }
+        this.invalidatePathPlans(!outside || !this.mixedPlan?.plan);
+      }
       // The mixed pass checks the final order of the whole batch in flushDepth.
       if (movesInDepth(change)) this.stockOrder = undefined;
       for (const field of fields) {
@@ -956,6 +967,7 @@ class WebGLSceneBackend implements ISceneBackend {
           field === "bounds" ||
           field === "primitives" ||
           field === "styleId" ||
+          field === "hidden" ||
           field === "zIndex" ||
           field === "order"
         )
@@ -1058,7 +1070,7 @@ class WebGLSceneBackend implements ISceneBackend {
    * Writes the element texels of every element whose depth key changed, and of their children, which draw with their
    * parent's key; the store sends them no update when only their parent moves in depth.
    */
-  private flushDepth(): void {
+  private flushDepth(shownOutside?: readonly string[]): void {
     for (const id of this.depth.takeChanged()) {
       const element = this.elements.get(id);
       if (element) this.writeElement(element);
@@ -1067,10 +1079,11 @@ class WebGLSceneBackend implements ISceneBackend {
     this.stats.subBits = this.depth.subBits;
     // Reassigning keys preserves relative order. Only explicitly reordered roots and their children can change levels.
     const moved = this.depth.takeSet();
-    if (moved.length) {
+    if (moved.length || shownOutside?.length) {
       if (this.mixedOrder === null) this.mixedOrder = undefined;
       else if (this.mixedOrder) {
-        const order = this.mixedOrder.update(moved, this.depthKey);
+        const roots = shownOutside?.length ? [...moved, ...shownOutside] : moved;
+        const order = this.mixedOrder.update(roots, this.depthKey);
         if (order === "interleaved") this.mixedOrder = null;
         if (order !== "unchanged") this.invalidatePathPlans();
       }

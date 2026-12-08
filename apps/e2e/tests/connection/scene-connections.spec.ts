@@ -450,6 +450,7 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       prepareMixedPlane(...args: unknown[]): unknown;
       stockOrder?: { ordered: object };
       mixedPlan?: { plan?: object };
+      mixedOrder?: object | null;
       pathGroupsOf: Map<string, Set<{ lines: { ranges: { revision: number } } }>>;
     };
     const currentMixedPlan = () => probe.mixedPlan?.plan;
@@ -524,6 +525,34 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
     render();
     const retainedAfterRaise = Boolean(upperPlan) && upperPlan === currentMixedPlan();
 
+    scene.store.add({
+      id: "lower-child",
+      parent: "opaque-stroke",
+      x: 0,
+      y: 0,
+      zIndex: 0,
+      bounds: { minX: 95, minY: 250, maxX: 405, maxY: 270 },
+      primitives: [stroke(0.125)],
+    });
+    render();
+    const rootOrder = probe.mixedOrder;
+    scene.store.update("cover", { hidden: true, zIndex: -1000000 });
+    const hidUpper = render() && rootOrder === probe.mixedOrder;
+    scene.store.update("cover", { hidden: false, zIndex: 1000000 });
+    scene.store.update("opaque-stroke", { zIndex: 3 });
+    const showedUpper = render() && rootOrder === probe.mixedOrder;
+    const childPlan = currentMixedPlan();
+    scene.store.update("lower-child", { hidden: true });
+    const hidLowerChild = render() && rootOrder === probe.mixedOrder && childPlan !== currentMixedPlan();
+    scene.store.update("cover", { hidden: true });
+    render();
+    scene.store.update("cover", { hidden: false, zIndex: -1000000 });
+    const showedBelow = render();
+    scene.store.update("cover", { hidden: true });
+    const recovered = render();
+    scene.store.update("cover", { hidden: false, zIndex: 1000000 });
+    render();
+
     scene.store.setStyle(state.getViewComponent()!.getSceneElementId(), raised);
     render();
     const sharedPlan = currentMixedPlan();
@@ -543,6 +572,11 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       interleaved,
       separated,
       retainedAfterRaise,
+      hidUpper,
+      showedUpper,
+      hidLowerChild,
+      showedBelow,
+      recovered,
       invalidatedSharedPlan: Boolean(sharedPlan) && sharedPlan !== currentMixedPlan(),
       sharedStyleHidLine: shown.some((value, i) => value !== hidden[i]),
       changedStroke: actual.some((value, i) => original[i] !== value),
@@ -561,6 +595,11 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
     interleaved: false,
     separated: true,
     retainedAfterRaise: true,
+    hidUpper: true,
+    showedUpper: true,
+    hidLowerChild: true,
+    showedBelow: false,
+    recovered: true,
     invalidatedSharedPlan: true,
     sharedStyleHidLine: true,
     changedStroke: true,
