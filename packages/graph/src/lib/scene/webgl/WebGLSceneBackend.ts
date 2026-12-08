@@ -124,6 +124,7 @@ import {
 import type { TSprite } from "./instances/sprites";
 import { ElementTable, STYLE_ROW_TEXELS, StyleTable, TABLE_WIDTH } from "./instances/tables";
 import { createMultisampleTarget } from "./multisampleTarget";
+import { DrawOrderPrefix } from "./order/DrawOrderPrefix";
 import { TranslucentLevels } from "./order/TranslucentLevels";
 import { TranslucentRefinement, coalesceTranslucentRuns, translucentRunOwners } from "./order/coalesceTranslucent";
 import { SCENE_DEPTH, SceneDepth, movesInDepth } from "./order/depth";
@@ -145,7 +146,6 @@ import {
   isSplitPathSource,
   mixedPathSchedule,
   mixedSourceCounts,
-  separatedConnectionDepths,
 } from "./paths/mixedPathPlan";
 import type { TMixedPathRange, TNativePathRange, TSubpixelPathWidth } from "./paths/mixedPathPlan";
 import { resizeMixedPlan } from "./paths/mixedPlanResize";
@@ -310,9 +310,8 @@ class WebGLSceneBackend implements ISceneBackend {
   private visibilityStateRevision = 0;
   private opaqueOwnerRevision = 0;
   private readonly visibilityOwners = new Set<string>();
-  private mixedRootsSeparated?: boolean;
-  /** Logical upper bound of all visible roots painted by the separated lower pass. */
-  private maxLowerZIndex = -Infinity;
+  /** Undefined until checked; null when the pass cannot be separated from the rest of the scene. */
+  private mixedOrder?: DrawOrderPrefix | null;
   private readonly mixedResizes: TMixedResize<TBatch>[] = [];
   private mixedOwnershipRevision = 0;
   private readonly mixedBands = new MixedStockDepthBands<TBatch>();
@@ -944,26 +943,22 @@ class WebGLSceneBackend implements ISceneBackend {
     const { element, fields } = change;
     const ownershipChanged = change.type !== "update" || !fields || fields.has("parent") || fields.has("entityType");
     if (ownershipChanged) this.mixedOwnershipRevision++;
-    if (ownershipChanged || fields?.has("hidden") || movesInDepth(change)) {
-      // Moving an upper root strictly above the entire lower pass preserves its membership and painter order.
-      // cachedMixedPlane still compares upper draws and layouts. Other simultaneous changes take the usual path.
-      const upperOrderOnly =
-        !ownershipChanged &&
-        this.mixedRootsSeparated === true &&
-        element.parent === undefined &&
-        element.entityType !== "connection" &&
-        fields !== undefined &&
-        [...fields].every((field) => field === "zIndex" || field === "order" || field === "styleId") &&
-        this.zIndexOf(element) > this.maxLowerZIndex;
-      if (upperOrderOnly) {
-        this.stockOrder = undefined;
-      } else {
-        this.mixedRootsSeparated = undefined;
-        this.invalidatePathPlans();
-      }
+    if (ownershipChanged || fields?.has("hidden")) {
+      this.mixedOrder = undefined;
+      this.invalidatePathPlans();
     } else if (fields) {
+      // The mixed pass checks the final order of the whole batch in flushDepth.
+      if (movesInDepth(change)) this.stockOrder = undefined;
       for (const field of fields) {
-        if (field === "x" || field === "y" || field === "bounds" || field === "primitives" || field === "styleId")
+        if (
+          field === "x" ||
+          field === "y" ||
+          field === "bounds" ||
+          field === "primitives" ||
+          field === "styleId" ||
+          field === "zIndex" ||
+          field === "order"
+        )
           continue;
         this.invalidatePathPlans();
         break;
@@ -1071,7 +1066,16 @@ class WebGLSceneBackend implements ISceneBackend {
     }
     this.stats.subBits = this.depth.subBits;
     // Reassigning keys preserves relative order. Only explicitly reordered roots and their children can change levels.
-    for (const id of this.depth.takeSet()) {
+    const moved = this.depth.takeSet();
+    if (moved.length) {
+      if (this.mixedOrder === null) this.mixedOrder = undefined;
+      else if (this.mixedOrder) {
+        const order = this.mixedOrder.update(moved, this.depthKey);
+        if (order === "interleaved") this.mixedOrder = null;
+        if (order !== "unchanged") this.invalidatePathPlans();
+      }
+    }
+    for (const id of moved) {
       this.levels.reordered(id);
       for (const child of this.store?.childrenOf(id) ?? []) this.levels.reordered(child.id);
     }
@@ -1207,10 +1211,19 @@ class WebGLSceneBackend implements ISceneBackend {
     this.clearTranslucentCommands();
   }
 
-  private readonly mayPaintLowerPlane = (element: TSceneElement): boolean => {
-    const root = this.elements.get(this.rootIdOf(element));
-    return !root || root.entityType === "connection";
-  };
+  private readonly depthKey = (id: string): number => this.depth.peekKey(id);
+
+  /** The current mixed shader flattens connection-owned paths, including paths contributed by their children. */
+  private readonly mixedParticipant = (id: string): boolean => this.elements.get(id)?.entityType === "connection";
+
+  private *visibleRootIds(): IterableIterator<string> {
+    for (const element of this.elements.values()) {
+      if (element.parent === undefined && !element.hidden) yield element.id;
+    }
+  }
+
+  private readonly mayPaintLowerPlane = (element: TSceneElement): boolean =>
+    this.mixedOrder?.participates(this.rootIdOf(element)) !== false;
 
   private invalidatePathPlans(invalidateMixed = true): void {
     if (invalidateMixed) {
@@ -1246,7 +1259,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.mixedBands.clear();
     this.overviewFrame = false;
     this.invalidatePathPlans();
-    this.mixedRootsSeparated = undefined;
+    this.mixedOrder = undefined;
     this.gatheredDraws.clear();
     this.stockPlan = undefined;
     this.stockPhysicalDraws.length = 0;
@@ -1464,8 +1477,7 @@ class WebGLSceneBackend implements ISceneBackend {
       let connectionId: string | undefined;
       if (before.length !== next.length) {
         this.stockOrder = undefined;
-        if (this.mixedPlan?.plan && this.elements.get(this.rootIdOf(element))?.entityType === "connection")
-          connectionId = id;
+        if (this.mixedPlan?.plan && this.mixedOrder?.participates(this.rootIdOf(element))) connectionId = id;
       }
       const edits = pathPlanResizes(before, next, connectionId);
       if (!edits || edits.some((edit) => this.mixedResizes.some((previous) => previous.batch === edit.batch))) {
@@ -2497,8 +2509,7 @@ class WebGLSceneBackend implements ISceneBackend {
       return cached;
     const updated = updateMixedOwnerRanges(batch.ranges, this.mixedOwnershipRevision, cached, (id) => {
       const element = this.elements.get(id);
-      const root = element && this.elements.get(this.rootIdOf(element));
-      return (root ?? element)?.entityType === "connection";
+      return element !== undefined && this.mixedParticipant(this.rootIdOf(element));
     });
     this.mixedOwnedRanges.set(batch, updated);
     return updated;
@@ -2835,11 +2846,7 @@ class WebGLSceneBackend implements ISceneBackend {
     stockPhysical: boolean
   ): TPreparedMixed | undefined {
     // Reject light workloads before inspecting ownership or allocating the target.
-    if (
-      this.mixedRootsSeparated === false ||
-      !this.pathGroupsOf.size ||
-      !this.hasMixedVertexWork(opaque, translucent, false)
-    )
+    if (this.mixedOrder === null || !this.pathGroupsOf.size || !this.hasMixedVertexWork(opaque, translucent, false))
       return undefined;
     this.mixedTextureUnits ??= this.defaultMultisampled
       ? (this.gl.getParameter(this.gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number)
@@ -2849,23 +2856,10 @@ class WebGLSceneBackend implements ISceneBackend {
     const width = Math.max(1, Math.round(frame.width * frame.dpr));
     const height = Math.max(1, Math.round(frame.height * frame.dpr));
     if (!(Math.max(width, height) <= this.mixedTextureLimit)) return undefined;
-    if (this.mixedRootsSeparated === undefined) {
-      const roots = [];
-      let highestConnection: TSceneElement | undefined;
-      let highestKey = -Infinity;
-      for (const element of this.elements.values()) {
-        if (element.parent !== undefined || element.hidden) continue;
-        const key = this.depth.peekKey(element.id);
-        roots.push({ entityType: element.entityType, key });
-        if (element.entityType === "connection" && key > highestKey) {
-          highestKey = key;
-          highestConnection = element;
-        }
-      }
-      this.mixedRootsSeparated = separatedConnectionDepths(roots);
-      this.maxLowerZIndex = highestConnection ? this.zIndexOf(highestConnection) : -Infinity;
+    if (this.mixedOrder === undefined) {
+      this.mixedOrder = DrawOrderPrefix.capture(this.visibleRootIds(), this.mixedParticipant, this.depthKey) ?? null;
     }
-    if (!this.mixedRootsSeparated || !this.hasMixedVertexWork(opaque, translucent, true)) return undefined;
+    if (!this.mixedOrder || !this.hasMixedVertexWork(opaque, translucent, true)) return undefined;
     const plan = this.cachedMixedPlane(opaque, translucent, stockPhysical);
     if (
       !plan ||

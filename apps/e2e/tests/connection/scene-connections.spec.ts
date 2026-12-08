@@ -569,6 +569,96 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
   });
 });
 
+test("clicks follow the painted block as selection crosses the lower connection plane and returns", async ({
+  page,
+}) => {
+  const graph = new GraphPageObject(page);
+  await graph.initialize({
+    blocks: [
+      { id: "red", is: "Block", name: "R", x: 100, y: 100, width: 200, height: 100 },
+      { id: "blue", is: "Block", name: "B", x: 220, y: 140, width: 200, height: 100 },
+    ],
+    connections: [
+      { id: "edge", sourcePortId: "from", targetPortId: "to", styles: { background: "rgba(0,255,0,0.98)" } },
+    ],
+    settings: {
+      renderer: "webgl",
+      useBezierConnections: false,
+      showConnectionArrows: false,
+      showConnectionLabels: false,
+    },
+  });
+  test.skip(!(await hasWebGL2(page)), "WebGL2 unavailable");
+  await expectRenderer(page, "webgl");
+  const usesLowerPlane = await page.evaluateHandle(() => {
+    const { graph, GraphModule } = window;
+    const { CanvasBlock, defineTag, selectedTag } = GraphModule;
+    const red = defineTag("red");
+    const blue = defineTag("blue");
+    graph.scene.styles.add([
+      { target: CanvasBlock, tags: [red], style: { parts: { body: { color: "#cc2020" } } } },
+      { target: CanvasBlock, tags: [blue], style: { raise: 10, parts: { body: { color: "#2050d0" } } } },
+      { target: CanvasBlock, tags: [blue, selectedTag], style: { raise: -1000 } },
+    ]);
+    graph.scene.tags.add(red, { block: ["red"] });
+    graph.scene.tags.add(blue, { block: ["blue"] });
+    const edge = graph.connections.getConnectionState("edge")!;
+    edge.$sourcePortState.value.updatePort({ x: 330, y: 180, lookup: false });
+    edge.$targetPortState.value.updatePort({ x: 450, y: 180, lookup: false });
+    graph.cameraService.set({ x: 0, y: 0, scale: 0.5 });
+
+    // Exercise the large-graph pass on two blocks while keeping the real ordering and eligibility checks.
+    const backend = graph.scene.layer.getBackend()! as unknown as {
+      hasMixedVertexWork(): boolean;
+      prepareMixedPlane(...args: unknown[]): unknown;
+    };
+    backend.hasMixedVertexWork = () => true;
+    const prepare = backend.prepareMixedPlane;
+    let used = false;
+    backend.prepareMixedPlane = function (...args) {
+      const mixed = prepare.apply(this, args);
+      used = Boolean(mixed);
+      return mixed;
+    };
+    return () => used;
+  });
+  const clickTargets = await graph.events.collect("click", (events) =>
+    events.map(({ target }) => window.GraphModule.getEntityAddress(target)?.id)
+  );
+  const overlap = { x: 250, y: 180 };
+  await graph.hoverAt(overlap);
+  const colors: Record<"red" | "blue" | "line", TSample["rgb"]> = {
+    blue: [32, 80, 208],
+    red: [204, 32, 32],
+    line: [0, 255, 0],
+  };
+  const checkFrame = async (top: "blue" | "red", lowerPlane: boolean) => {
+    await graph.waitForFrames(3);
+    const [blockPixels, edgePixels] = await sampleScene(page, [
+      { x: 125, y: 90, width: 2, height: 1, rgb: colors[top] },
+      { x: 185, y: 89.5, width: 2, height: 1, rgb: lowerPlane ? colors.blue : colors.line },
+    ]);
+    expect(blockPixels, "block at the click point").toBe(8);
+    expect(edgePixels, "line across the exposed part of the blue block").toBeGreaterThan(0);
+    expect(await usesLowerPlane.evaluate((read) => read())).toBe(lowerPlane);
+    const hit = await graph.evaluate((graph, point) => {
+      const component = graph.getElementOverPoint(point);
+      return component && window.GraphModule.getEntityAddress(component)?.id;
+    }, overlap);
+    expect(hit).toBe(top);
+    expect(await graph.getSceneRenderer()).toBe("webgl");
+  };
+  await checkFrame("blue", true);
+  await graph.clickAt(overlap);
+  expect(await clickTargets()).toEqual(["blue"]);
+  await checkFrame("red", false);
+  await graph.clickAt(overlap);
+  expect(await clickTargets()).toEqual(["blue", "red"]);
+  await checkFrame("blue", true);
+  await graph.clickAt(overlap);
+  expect(await clickTargets()).toEqual(["blue", "red", "blue"]);
+});
+
 test("the mixed connection plane recreates its framebuffer and fixed-time image after context restoration", async ({
   page,
 }) => {
