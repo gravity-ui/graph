@@ -106,6 +106,7 @@ describe("GraphScene.animate", () => {
     const onPlaybackChange = jest.fn();
     const registrations = jest.spyOn(graph.scene, "onFrameEnd");
     const stop = graph.scene.animate({ onPlaybackChange }, { bounds, minScale: 0.1 });
+    expect(onPlaybackChange.mock.calls).toEqual([["playing"]]);
     frame(10);
     frame(10);
     graph.cameraService.set({ x: 1 });
