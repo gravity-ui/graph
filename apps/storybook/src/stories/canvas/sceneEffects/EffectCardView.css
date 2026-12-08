@@ -13,9 +13,9 @@
   gap: 6px;
   box-sizing: border-box;
   height: 100%;
-  padding: 15px 19px;
+  padding: calc(16px - var(--graph-block-wrapper-border)) calc(20px - var(--graph-block-wrapper-border));
   overflow: hidden;
-  border-radius: 13px;
+  border-radius: calc(14px - var(--graph-block-wrapper-border));
 }
 
 .scene-fx-card__header {
@@ -73,6 +73,11 @@
   font-size: 16px;
   font-weight: 700;
   line-height: 20px;
+}
+
+.scene-fx-card > :is(.scene-fx-particles, .scene-fx-spinner) {
+  margin-top: calc(-1 * var(--graph-block-wrapper-border));
+  margin-left: calc(-1 * var(--graph-block-wrapper-border));
 }
 
 /*

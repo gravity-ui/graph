@@ -53,7 +53,7 @@ const HtmlEffect = ({ card }: { card: TEffectCard }): React.JSX.Element | null =
     case "pulse":
       return <PulseRing className={EFFECT_CLASS} radius={radius} thickness={strokes.pulse} period={1.2} color={red} />;
     case "particles":
-      // The scene's line runs from x 24 to width - 24 at y height - 32, 12 wide; the wrapper's border is 1px.
+      // The scene's line runs from x 24 to width - 24 at y height - 32, 12 wide.
       return (
         <Particles
           className={EFFECT_CLASS}
@@ -61,7 +61,7 @@ const HtmlEffect = ({ card }: { card: TEffectCard }): React.JSX.Element | null =
           spacing={36}
           speed={particleSpeed(card.rowsPerSecond ?? 0)}
           color={blue}
-          style={{ left: 23, width: width - 48, top: height - 32 - 6 - 1 }}
+          style={{ left: 24, width: width - 48, top: height - 32 - 6 }}
         />
       );
     case "spinner":
@@ -74,7 +74,7 @@ const HtmlEffect = ({ card }: { card: TEffectCard }): React.JSX.Element | null =
           color={purple}
           track="rgba(122, 90, 248, 0.15)"
           period={1}
-          style={{ position: "absolute", left: width - 52 - 25 - 1, top: height - 44 - 25 - 1 }}
+          style={{ position: "absolute", left: width - 52 - 25, top: height - 44 - 25 }}
         />
       );
     case "glow":

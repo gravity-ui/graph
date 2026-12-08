@@ -63,8 +63,7 @@ const BUTTON_GLYPH = {
   fill: "#1a73e8",
 } as const;
 
-/** The 1px border of GraphBlock's wrapper (`.graph-block-wrapper`): the HTML's offsets start inside it. */
-const WRAPPER_BORDER = 1;
+const HTML_BUTTON_INSET = `calc(${BUTTON_INSET}px - var(--graph-block-wrapper-border))`;
 
 type TRunButtonProps = TGraphComponentProps & { blockId: string; width: number };
 
@@ -195,9 +194,8 @@ function StageHtml({ graph, block }: { graph: Graph; block: TBlock }): React.JSX
           onClick={() => toggleRunning(graph, String(block.id))}
           style={{
             position: "absolute",
-            // Offsets start inside the wrapper's border: this rectangle is the scene button's, block-local.
-            top: BUTTON_INSET - WRAPPER_BORDER,
-            right: BUTTON_INSET - WRAPPER_BORDER,
+            top: HTML_BUTTON_INSET,
+            right: HTML_BUTTON_INSET,
             width: BUTTON_SIZE,
             height: BUTTON_SIZE,
             borderRadius: BUTTON_FACE.radius,
