@@ -312,6 +312,29 @@ describe("Block in the scene", () => {
     expect(element("s")?.primitives.some((p) => p.kind === "text" && p.text === "renamed")).toBe(true);
   });
 
+  it("updates a symbol-keyed input alongside style-only selection", () => {
+    const size = Symbol("size");
+    type SwatchData = TBlock & { [size]?: number };
+    class Swatch extends Block<SwatchData> {
+      public static override readonly selectionAffectsPrimitives = false;
+
+      protected override schematic(): readonly TScenePrimitive[] {
+        return [{ kind: "rect", x: 0, y: 0, width: this.state[size] ?? 10, height: 10 }];
+      }
+    }
+    graph.updateSettings({ blockComponents: { Swatch } });
+    graph.setEntities({ blocks: [block("s", 0, { is: "Swatch" })] });
+    frames();
+    expect(element("s")?.primitives).toContainEqual(expect.objectContaining({ kind: "rect", width: 10 }));
+
+    graph.api.selectBlocks(["s"], true);
+    const update = { id: "s", [size]: 20 };
+    graph.api.updateBlock(update);
+    frames();
+    expect(view("s").state.selected).toBe(true);
+    expect(element("s")?.primitives).toContainEqual(expect.objectContaining({ kind: "rect", width: 20 }));
+  });
+
   it("honors object identity for a custom prop read directly in a level method", () => {
     const widths = new WeakMap<object, number>();
     class Swatch extends Block<TBlock, TBlockProps & { palette?: object }> {

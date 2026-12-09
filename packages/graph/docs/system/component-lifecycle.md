@@ -143,7 +143,9 @@ The component lifecycle applies pending props and state together before the leve
 `setContext()` propagates its context immediately and schedules the component's update with the tree.
 
 - **Choosing when to rebuild.** A plain scene component rebuilds when an own enumerable field of its props, state or context changes.
-  Fields are compared with `Object.is`, so a new object reference counts as a change.
+  Fields are compared with `Object.is`, so a new object reference counts as a change. If a subclass overrides
+  `propsChanged()`, `stateChanged()` or `contextChanged()`, the default also rebuilds when the corresponding data
+  is applied. These hooks can change a nested object in place while its reference stays the same.
   Override `shouldUpdateScene(nextProps, nextState, nextContext)` to compare the upcoming inputs with the current
   values on `this`. A context change uses the currently applied props and state. Keep the comparison free of side
   effects. Returning `false` reuses the primitives for this data change. The component still receives its new data,

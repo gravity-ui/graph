@@ -148,6 +148,57 @@ describe("SceneComponent", () => {
       expect(shape()).toMatchObject({ height: 12 });
     });
 
+    describe("nested state derived in lifecycle hooks", () => {
+      let measuredHeight: number;
+
+      beforeEach(() => {
+        measuredHeight = 3;
+      });
+
+      class LayoutMarker extends Marker {
+        public override state = { x: 0, height: 3, layout: { height: 3 } };
+
+        protected override schematic(): TScenePrimitive[] {
+          return [{ kind: "rect", x: 0, y: 0, width: this.props.width, height: this.state.layout.height }];
+        }
+      }
+      class FromState extends LayoutMarker {
+        protected override stateChanged(next: typeof this.state): void {
+          super.stateChanged(next);
+          next.layout.height = measuredHeight;
+        }
+      }
+      class FromProps extends LayoutMarker {
+        protected override propsChanged(next: Props): void {
+          super.propsChanged(next);
+          this.state.layout.height = measuredHeight;
+        }
+      }
+      class FromContext extends LayoutMarker {
+        protected override contextChanged(next: Context): void {
+          super.contextChanged(next);
+          if (!this.firstIterate) this.state.layout.height = measuredHeight;
+        }
+      }
+
+      it.each([
+        ["state", FromState],
+        ["props and state", FromState],
+        ["props", FromProps],
+        ["context", FromContext],
+      ] as const)("draws the new value after applying equal %s fields", (update, Kind) => {
+        const marker = mountMarker(Kind);
+        const shape = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
+        expect(shape()).toMatchObject({ height: 3 });
+        measuredHeight = 12;
+        if (update === "props" || update === "props and state") marker.setProps({ width: 8 });
+        if (update === "state" || update === "props and state") marker.change({ height: 3 });
+        if (update === "context") marker.setContext({});
+        frames(1);
+        expect(shape()).toMatchObject({ height: 12 });
+      });
+    });
+
     class ScaledMarker extends Marker {
       protected override schematic(): TScenePrimitive[] {
         this.runs++;

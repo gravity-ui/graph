@@ -30,24 +30,7 @@ import {
   reportMissingSuper,
 } from "./utils/diagnostics";
 import { declaredHitMask, encodeLevels } from "./utils/encodeLevels";
-import { sameInputs, samePrimitives } from "./utils/sceneEquality";
-
-/** Component patches use Object.assign, which also copies symbol-keyed fields. */
-function sameComponentInputs(current: object, next: object): boolean {
-  if (current === next) return true;
-  if (!sameInputs(current, next)) return false;
-  const keys = Object.getOwnPropertySymbols(next);
-  if (keys.length !== Object.getOwnPropertySymbols(current).length) return false;
-  for (const key of keys) {
-    if (
-      !Object.prototype.hasOwnProperty.call(current, key) ||
-      !Object.is(Reflect.get(current, key), Reflect.get(next, key))
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
+import { sameComponentInputs, samePrimitives } from "./utils/sceneEquality";
 
 /** The parent element of a child element and the child's place among its siblings. */
 export type TSceneParent = { readonly elementId: string; readonly order: number };
@@ -192,22 +175,16 @@ export abstract class SceneComponent<
 
   /** Called with the upcoming data while this.props/state/context still hold the current values. */
   protected shouldUpdateScene(nextProps: Props, nextState: State, nextContext: Context): boolean {
-    if (
+    // A data hook can change shared nested state while all top-level fields keep the same values.
+    const base = SceneComponent.prototype;
+    return (
+      (this.props !== nextProps && this.propsChanged !== base.propsChanged) ||
+      (this.state !== nextState && this.stateChanged !== base.stateChanged) ||
+      (this.context !== nextContext && this.contextChanged !== base.contextChanged) ||
       !sameComponentInputs(this.props, nextProps) ||
       !sameComponentInputs(this.state, nextState) ||
       !sameComponentInputs(this.context, nextContext)
-    ) {
-      return true;
-    }
-    // On a joint update, stateChanged runs after this comparison and can edit nextState directly.
-    if (
-      this.__data.nextProps === nextProps &&
-      this.__data.nextState === nextState &&
-      this.stateChanged !== SceneComponent.prototype.stateChanged
-    ) {
-      this.__data.sameStateAfterHook = sameComponentInputs;
-    }
-    return false;
+    );
   }
 
   protected minimalistic?(): readonly TScenePrimitive[];

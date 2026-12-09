@@ -32,7 +32,7 @@ import { STOCK_ANCHORS, anchorLimitsOf, describeAnchorClasses } from "../anchors
 import type { TAnchorLook, TResolvedAnchorClasses } from "../anchors/utils/anchorLayout";
 import { TGraphLayerContext } from "../layers/graphLayer/GraphLayer";
 import { SceneComponent } from "../scene/SceneComponent";
-import { sameInputs } from "../scene/utils/sceneEquality";
+import { sameComponentInputs, sameInputs, sameSymbolInputs } from "../scene/utils/sceneEquality";
 
 import { warnLegacyMembers } from "./utils/blockWarnings";
 
@@ -148,7 +148,7 @@ function sameBlockInputs(state: object, next: object, selectionAffectsPrimitives
       return false;
     }
   }
-  return true;
+  return sameSymbolInputs(state, next);
 }
 
 type TExportPort = {
@@ -725,8 +725,8 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     }
     return (
       !sameBlockInputs(this.state, nextState, (this.constructor as typeof Block).selectionAffectsPrimitives) ||
-      !sameInputs(this.props, nextProps) ||
-      !sameInputs(this.context, nextContext)
+      !sameComponentInputs(this.props, nextProps) ||
+      !sameComponentInputs(this.context, nextContext)
     );
   }
 
