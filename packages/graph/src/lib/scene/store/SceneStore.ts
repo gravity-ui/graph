@@ -189,7 +189,11 @@ export class SceneStore {
    * `order` of its own (0), and its drawn row starts composed with its scene parent's drawn row. The element keeps the
    * input's `entityType`. A `childOrder` that is not an integer of at least 0 is a development error.
    */
-  public add(input: TSceneElementInput, writer?: object): TSceneElement {
+  public add(
+    input: TSceneElementInput,
+    writer?: object,
+    beforeNotify?: (element: TSceneElement) => void
+  ): TSceneElement {
     if (this.nodes.has(input.id)) {
       throw new Error(`Scene element ${input.id} already exists`);
     }
@@ -232,11 +236,10 @@ export class SceneStore {
     };
     this.nodes.set(element.id, node);
     this.place(node);
-    if (upNode) {
-      this.insertKid(node);
-      // No update: the add carries the element with its drawn row.
-      this.applyChildStyle(element, false);
-    }
+    if (upNode) this.insertKid(node);
+    beforeNotify?.(element);
+    // No update: the add carries the element with its drawn row.
+    if (upNode) this.applyChildStyle(element, false);
     this.emit({ type: "add", element });
     return element;
   }
@@ -308,6 +311,7 @@ export class SceneStore {
    * Registers a style row and returns its id: a freed row when there is one, else a new one. Replaces the style list,
    * so a consumer sees the change by identity. Development builds warn once per store about a width unbounded in world
    * units (`warnUnboundedWidth`).
+   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a SceneComponent.
    */
   public defineStyle(style: TSceneStyle): number {
     validateStyleEffects(style);
@@ -500,6 +504,7 @@ export class SceneStore {
    * Sets the element's row. An owner draws with it, and its children get their drawn rows again. A child keeps it as
    * its own row (`ownStyleOf`) and draws with it composed with its scene parent's element values (`composeChildStyle`);
    * what is nested in it gets its drawn rows again.
+   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a SceneComponent.
    */
   public setStyle(id: string, styleId: number): void {
     const node = this.requireNode(id);

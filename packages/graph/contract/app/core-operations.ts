@@ -24,6 +24,14 @@ export function coreOperations(graph: Graph, connection: ConnectionState, anchor
   const endpoints: [TPoint, TPoint] | undefined = connection.$geometry.value;
   const view: GraphComponent | undefined = connection.getViewComponent();
   const anchorView: GraphComponent | undefined = anchor.getViewComponent();
+  const tile = { id: "custom", x: 0, y: 0, zIndex: 1, primitives: [] };
+  graph.scene.entities.add({ ...tile, entityType: CanvasBlock });
+  graph.scene.entities.update({ id: tile.id, x: 1 });
+  graph.scene.entities.delete({ id: tile.id });
+  // @ts-expect-error The style class declares the string address used in tags and queries.
+  graph.scene.entities.add({ ...tile, entityType: "block" });
+  // @ts-expect-error Data writes do not expose scene store style rows.
+  graph.scene.entities.update({ id: tile.id, styleId: 1 });
   graph.api.updateBlock({ id: "gone", x: 0 });
   graph.api.updateConnection("gone", { sourceBlockId: 0 });
   graph.api.setAnchorSelection("gone", "gone", true);

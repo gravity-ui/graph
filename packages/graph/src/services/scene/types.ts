@@ -28,8 +28,8 @@ export type TSceneLevel = "minimalistic" | "schematic" | "detailed";
  * it is `true` for a hidden element and for what is nested in one. A child element names its owner as `parent`, the
  * child element it is nested in as `nestedIn`, and comes after its scene parent, by `childOrder`; its `styleId` is its
  * drawn row. A child's `zIndex` and `order` are its own ignored values (`order` is 0), not its draw position: it draws
- * in its owner's raised bucket at its owner's order. `entityType` is the `static entityType` of the component that
- * wrote the element.
+ * in its owner's raised bucket at its owner's order.
+ * `entityType` is the string address declared by the component or the data entity's style class.
  */
 export type TSceneElementView<TSpriteImage = HTMLImageElement | HTMLCanvasElement> = Readonly<
   Pick<
@@ -72,7 +72,7 @@ export type TSceneQueryOptions = {
    * `hidden: true` (a child of a hidden owner included).
    */
   readonly includeHidden?: boolean;
-  /** Only elements of these entity types: the `static entityType` of the component that wrote the element. */
+  /** Only elements with one of these string entity types. */
   readonly entityTypes?: readonly string[];
 };
 
@@ -109,7 +109,40 @@ export type TSceneLevelRenderHandoverListener = (
   begin: (onTimeout?: () => void) => () => void
 ) => void;
 
+/** Primitives positioned in scene space. Explicit local bounds override their extent. */
+type TSceneData = Pick<TSceneElement, "id" | "x" | "y" | "zIndex" | "primitives"> & {
+  bounds?: TSceneElement["bounds"];
+  parent?: string;
+  childOrder?: number;
+  /** Rules use the class and its bases. Tags and queries use its static entityType. */
+  entityType?: TStyleTarget & { readonly entityType: string };
+};
+
+type TMutableSceneData = Omit<TSceneData, "id" | "parent" | "entityType">;
+
 export interface IGraphScene {
+  /** Write scene data directly. Use SceneComponent for behavior and query() for snapshots. */
+  readonly entities: {
+    /**
+     * Adds a record and binds its style. The ID must be free and the optional parent must exist.
+     * @param input Primitives, position and optional style class, local bounds and placement.
+     * @returns Nothing. Read the resulting snapshot with query().
+     */
+    add(input: TSceneData): void;
+    /**
+     * Updates an existing data record. New primitives determine the bounds unless supplied.
+     * @param input ID and fields to change. The parent and entity type are fixed at creation.
+     * @returns Nothing.
+     */
+    update(input: Pick<TSceneData, "id"> & Partial<TMutableSceneData>): void;
+    /**
+     * Removes a data record and its data descendants. A component-owned record prevents deletion.
+     * Tags belong to their writer and apply again when the same type and ID are reused.
+     * @param input ID to remove. A missing ID is a no-op.
+     * @returns Nothing.
+     */
+    delete(input: Pick<TSceneData, "id">): void;
+  };
   /** Tags of graph entities. */
   readonly tags: TagStore;
   /** Style rules: target classes, tags, root tags and scopes mapped to part values. */
