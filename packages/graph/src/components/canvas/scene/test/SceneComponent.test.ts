@@ -40,7 +40,8 @@ describe("SceneComponent", () => {
   });
 
   describe("level methods reading component data directly", () => {
-    type Props = TGraphComponentProps & { width: number };
+    const hue = Symbol("hue");
+    type Props = TGraphComponentProps & { width: number; [hue]?: string };
     type State = { x: number; height: number };
     type Context = GraphComponentContext & { color?: string; unitScale?: number };
 
@@ -97,6 +98,107 @@ describe("SceneComponent", () => {
       expect(marker.runs).toBe(initial + 3);
     });
 
+    it("reuses the prepared levels when the next props, state and context have the same fields", () => {
+      const marker = mountMarker();
+      marker.setContext({ color: "#123456" });
+      frames(1);
+      const initial = marker.runs;
+      marker.setProps({ width: 8 });
+      marker.change({ height: 3 });
+      marker.setContext({ color: "#123456" });
+      frames(1);
+      expect(marker.runs).toBe(initial);
+      marker.refresh();
+      frames(1);
+      expect(marker.runs).toBe(initial + 1);
+    });
+
+    it("rebuilds when a symbol-keyed prop changes", () => {
+      class TintedMarker extends Marker {
+        protected override schematic(): TScenePrimitive[] {
+          this.runs++;
+          return [{ kind: "rect", x: 0, y: 0, width: 1, height: 1, fill: this.props[hue] }];
+        }
+      }
+      const marker = mountMarker(TintedMarker);
+      marker.setProps({ [hue]: "#ff0000" });
+      frames(1);
+      expect(graph.scene.store.get(marker.getSceneElementId())?.primitives[0]).toMatchObject({ fill: "#ff0000" });
+    });
+
+    it.each(["inherited", "delegated"])("draws stateChanged's final state with %s automatic comparison", (mode) => {
+      class MeasuredMarker extends Marker {
+        protected override stateChanged(next: State): void {
+          super.stateChanged(next);
+          next.height = Math.max(next.height, 12);
+        }
+      }
+      class DelegatingMarker extends MeasuredMarker {
+        protected override shouldUpdateScene(props: Props, state: State, context: Context): boolean {
+          return super.shouldUpdateScene(props, state, context);
+        }
+      }
+      const marker = mountMarker(mode === "inherited" ? MeasuredMarker : DelegatingMarker);
+      const shape = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
+      expect(shape()).toMatchObject({ height: 3 });
+      marker.setProps({ width: 8 });
+      marker.change({ height: 3 });
+      frames(1);
+      expect(marker.state.height).toBe(12);
+      expect(shape()).toMatchObject({ height: 12 });
+    });
+
+    describe("nested state derived in lifecycle hooks", () => {
+      let measuredHeight: number;
+
+      beforeEach(() => {
+        measuredHeight = 3;
+      });
+
+      class LayoutMarker extends Marker {
+        public override state = { x: 0, height: 3, layout: { height: 3 } };
+
+        protected override schematic(): TScenePrimitive[] {
+          return [{ kind: "rect", x: 0, y: 0, width: this.props.width, height: this.state.layout.height }];
+        }
+      }
+      class FromState extends LayoutMarker {
+        protected override stateChanged(next: typeof this.state): void {
+          super.stateChanged(next);
+          next.layout.height = measuredHeight;
+        }
+      }
+      class FromProps extends LayoutMarker {
+        protected override propsChanged(next: Props): void {
+          super.propsChanged(next);
+          this.state.layout.height = measuredHeight;
+        }
+      }
+      class FromContext extends LayoutMarker {
+        protected override contextChanged(next: Context): void {
+          super.contextChanged(next);
+          if (!this.firstIterate) this.state.layout.height = measuredHeight;
+        }
+      }
+
+      it.each([
+        ["state", FromState],
+        ["props and state", FromState],
+        ["props", FromProps],
+        ["context", FromContext],
+      ] as const)("draws the new value after applying equal %s fields", (update, Kind) => {
+        const marker = mountMarker(Kind);
+        const shape = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
+        expect(shape()).toMatchObject({ height: 3 });
+        measuredHeight = 12;
+        if (update === "props" || update === "props and state") marker.setProps({ width: 8 });
+        if (update === "state" || update === "props and state") marker.change({ height: 3 });
+        if (update === "context") marker.setContext({});
+        frames(1);
+        expect(shape()).toMatchObject({ height: 12 });
+      });
+    });
+
     class ScaledMarker extends Marker {
       protected override schematic(): TScenePrimitive[] {
         this.runs++;
@@ -113,7 +215,13 @@ describe("SceneComponent", () => {
     }
 
     it("draws the final inputs when lifecycle hooks or later edits change a pending update", () => {
+      const compared = jest.fn();
       class ClampedMarker extends ScaledMarker {
+        protected override shouldUpdateScene(props: Props, state: State, context: Context): boolean {
+          compared(this.props.width, this.state.height, props.width, state.height);
+          return super.shouldUpdateScene(props, state, context);
+        }
+
         protected override propsChanged(next: Props): void {
           super.propsChanged(next);
           if (next.interactive === false && this.props.interactive !== false) this.change({ height: 2 });
@@ -127,7 +235,8 @@ describe("SceneComponent", () => {
       const marker = mountMarker(ClampedMarker);
       const rect = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
       const initial = marker.runs;
-      marker.setProps({ interactive: false });
+      compared.mockClear();
+      marker.setProps({ interactive: false, affectsUsableRect: true });
       frames(1);
       expect(rect()).toMatchObject({ width: 16 });
       // The requested 16 × 1 would look the same. The new props make stateChanged clamp the height to 2.
@@ -136,6 +245,10 @@ describe("SceneComponent", () => {
       frames(1);
       expect(marker.state.height).toBe(2);
       expect(rect()).toMatchObject({ width: 32 });
+      expect(compared.mock.calls).toEqual([
+        [8, 3, 8, 2],
+        [8, 2, 16, 1],
+      ]);
       // Context applies immediately. The pending prop that would cancel the scale is reverted before the frame.
       marker.setProps({ width: 8 });
       marker.setContext({ unitScale: 2 });

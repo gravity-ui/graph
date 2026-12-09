@@ -44,6 +44,26 @@ export function sameInputs(a: object, b: object): boolean {
   return sameData(a, b, 1);
 }
 
+/** Component patches use Object.assign, which also copies symbol-keyed fields. */
+export function sameSymbolInputs(current: object, next: object): boolean {
+  const keys = Object.getOwnPropertySymbols(next);
+  if (keys.length !== Object.getOwnPropertySymbols(current).length) return false;
+  for (const key of keys) {
+    if (
+      !Object.prototype.hasOwnProperty.call(current, key) ||
+      !Object.is(Reflect.get(current, key), Reflect.get(next, key))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Shallow equality for component inputs, including symbol-keyed fields. */
+export function sameComponentInputs(current: object, next: object): boolean {
+  return current === next || (sameInputs(current, next) && sameSymbolInputs(current, next));
+}
+
 /**
  * Whether two primitive lists draw the same: each primitive equal by value through three levels (a border's
  * camera-aware width, a radius list), typed arrays and `Path2D` by identity. Equal output keeps the written array, so

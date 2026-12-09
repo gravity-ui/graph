@@ -30,7 +30,7 @@ import {
   reportMissingSuper,
 } from "./utils/diagnostics";
 import { declaredHitMask, encodeLevels } from "./utils/encodeLevels";
-import { samePrimitives } from "./utils/sceneEquality";
+import { sameComponentInputs, samePrimitives } from "./utils/sceneEquality";
 
 /** The parent element of a child element and the child's place among its siblings. */
 export type TSceneParent = { readonly elementId: string; readonly order: number };
@@ -174,8 +174,17 @@ export abstract class SceneComponent<
   protected onSceneStyleChange?(style: TSceneStyle): void;
 
   /** Called with the upcoming data while this.props/state/context still hold the current values. */
-  protected shouldUpdateScene(_nextProps: Props, _nextState: State, _nextContext: Context): boolean {
-    return true;
+  protected shouldUpdateScene(nextProps: Props, nextState: State, nextContext: Context): boolean {
+    // A data hook can change shared nested state while all top-level fields keep the same values.
+    const base = SceneComponent.prototype;
+    return (
+      (this.props !== nextProps && this.propsChanged !== base.propsChanged) ||
+      (this.state !== nextState && this.stateChanged !== base.stateChanged) ||
+      (this.context !== nextContext && this.contextChanged !== base.contextChanged) ||
+      !sameComponentInputs(this.props, nextProps) ||
+      !sameComponentInputs(this.state, nextState) ||
+      !sameComponentInputs(this.context, nextContext)
+    );
   }
 
   protected minimalistic?(): readonly TScenePrimitive[];

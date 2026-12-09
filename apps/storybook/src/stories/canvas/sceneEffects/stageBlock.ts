@@ -3,7 +3,6 @@ import type {
   TAnchorClass,
   TBlock,
   TBlockId,
-  TBlockProps,
   TSceneEffectScaleRange,
   TScenePrimitive,
   TStyleParts,
@@ -239,6 +238,8 @@ class StageAnchor extends Anchor {
  * parts styled by `stageRules`: the status tag decides which effects show.
  */
 export class StageBlock extends CanvasBlock<TStageState> {
+  public static override readonly selectionAffectsPrimitives: boolean = false;
+
   public declare readonly __styleParts?: TStyleParts<
     "body" | "border" | "title" | "halo" | "badge" | "surface" | TEffectPart
   >;
@@ -248,20 +249,6 @@ export class StageBlock extends CanvasBlock<TStageState> {
 
   protected override getAnchorClass(): TAnchorClass {
     return StageAnchor;
-  }
-
-  /** Selection and status go through the style rules. Only card size and contents change its primitives. */
-  protected override shouldUpdateScene(_nextProps: TBlockProps, next: TStageState): boolean {
-    const { width, height, name, kind, pipeline, rowsPerSecond } = this.state;
-    return (
-      width !== next.width ||
-      height !== next.height ||
-      name !== next.name ||
-      kind !== next.kind ||
-      pipeline !== next.pipeline ||
-      rowsPerSecond !== next.rowsPerSecond ||
-      this.state.levelTransitions !== next.levelTransitions
-    );
   }
 
   protected override minimalistic(): readonly TScenePrimitive[] {

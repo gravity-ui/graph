@@ -124,6 +124,10 @@ If a subclass's shape changes with its coordinates, include that dependency in i
 the parent's data, pass it the fields it needs in `updateChildren()` and reconcile its props when those fields
 change.
 
+By default, a custom block can read `this.state.selected` to change its primitives. If style rules handle all
+selection visuals, declare `static override readonly selectionAffectsPrimitives: boolean = false` on the block class
+to reuse its primitives when selection alone changes. The view still receives the current selection state.
+
 ## Level methods
 
 `minimalistic()`, `schematic()` and `detailed()` return the block's look on each [scene

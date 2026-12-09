@@ -32,7 +32,7 @@ import { STOCK_ANCHORS, anchorLimitsOf, describeAnchorClasses } from "../anchors
 import type { TAnchorLook, TResolvedAnchorClasses } from "../anchors/utils/anchorLayout";
 import { TGraphLayerContext } from "../layers/graphLayer/GraphLayer";
 import { SceneComponent } from "../scene/SceneComponent";
-import { sameInputs } from "../scene/utils/sceneEquality";
+import { sameComponentInputs, sameInputs, sameSymbolInputs } from "../scene/utils/sceneEquality";
 
 import { warnLegacyMembers } from "./utils/blockWarnings";
 
@@ -132,19 +132,23 @@ const BADGE_INSET = 16;
 const BADGE_RADIUS = 8;
 const blockConstants = new WeakMap<Graph, ReadonlySignal<TBlockConstants>>();
 
-/** Whether a state change moves the block only: `getAnchorClass` is not asked again for it. */
-function onlyPlaceChanged(state: object, next: object): boolean {
+/** Local geometry is independent of world position. Style-only selection also leaves primitives unchanged. */
+function sameBlockInputs(state: object, next: object, selectionAffectsPrimitives = true): boolean {
   if (state === next) return true;
   for (const key in next) {
-    if (key === "x" || key === "y") continue;
+    if (key === "x" || key === "y" || (key === "selected" && !selectionAffectsPrimitives)) continue;
     if (
       !Object.prototype.hasOwnProperty.call(state, key) ||
       !Object.is(Reflect.get(state, key), Reflect.get(next, key))
     )
       return false;
   }
-  for (const key in state) if (!Object.prototype.hasOwnProperty.call(next, key)) return false;
-  return true;
+  for (const key in state) {
+    if (!Object.prototype.hasOwnProperty.call(next, key) && (key !== "selected" || selectionAffectsPrimitives)) {
+      return false;
+    }
+  }
+  return sameSymbolInputs(state, next);
 }
 
 type TExportPort = {
@@ -192,6 +196,9 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   TGraphLayerContext
 > {
   public static IS = IS_BLOCK_TYPE;
+
+  /** Set to false when style rules handle selection and level methods do not read `state.selected`. */
+  public static readonly selectionAffectsPrimitives: boolean = true;
 
   /** The entity type of the selection bucket and of tag addresses. */
   public static override entityType = "block";
@@ -443,7 +450,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
 
   protected override stateChanged(nextState: TBlockComponentState<T>): void {
     // Anything but a move may change the anchor classes; a move never asks getAnchorClass again.
-    if (!this.anchorClassesDirty && this.picksAnchorClasses() && !onlyPlaceChanged(this.state, nextState)) {
+    if (!this.anchorClassesDirty && this.picksAnchorClasses() && !sameBlockInputs(this.state, nextState)) {
       this.anchorClassesDirty = true;
     }
     super.stateChanged(nextState);
@@ -717,9 +724,9 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       );
     }
     return (
-      !onlyPlaceChanged(this.state, nextState) ||
-      !sameInputs(this.props, nextProps) ||
-      !sameInputs(this.context, nextContext)
+      !sameBlockInputs(this.state, nextState, (this.constructor as typeof Block).selectionAffectsPrimitives) ||
+      !sameComponentInputs(this.props, nextProps) ||
+      !sameComponentInputs(this.context, nextContext)
     );
   }
 

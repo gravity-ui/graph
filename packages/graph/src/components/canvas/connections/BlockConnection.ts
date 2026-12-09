@@ -542,6 +542,15 @@ export class BlockConnection<T extends TConnection = TConnection>
     if (!this.usesSceneDrawing()) this.updateLine(nextState);
   }
 
+  /** An explicit connection update can refresh a custom stroke supplied outside the component data. */
+  protected override shouldUpdateScene(
+    _nextProps: TConnectionProps,
+    _nextState: TBaseConnectionState,
+    _nextContext: TGraphConnectionsContext
+  ): boolean {
+    return true;
+  }
+
   protected override willApplyData(
     nextProps: TConnectionProps,
     nextState: TBaseConnectionState,

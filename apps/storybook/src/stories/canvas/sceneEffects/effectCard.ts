@@ -1,5 +1,5 @@
 import { CanvasBlock, defineTag } from "@gravity-ui/graph";
-import type { Graph, TBlock, TBlockProps, TScenePrimitive, TStyleParts, TStyleRule, TTag } from "@gravity-ui/graph";
+import type { Graph, TBlock, TScenePrimitive, TStyleParts, TStyleRule, TTag } from "@gravity-ui/graph";
 
 import { formatRows } from "../webglConnections/etl";
 
@@ -179,21 +179,11 @@ function effectPrimitives(cardData: TEffectCard): TScenePrimitive[] {
  * effect part; the part is hidden by a base rule and shown by the effect's tag (`effectCardRules`).
  */
 export class EffectCard extends CanvasBlock<TEffectCard> {
+  public static override readonly selectionAffectsPrimitives: boolean = false;
+
   public declare readonly __styleParts?: TStyleParts<"body" | "border" | "title" | "halo" | "badge" | TEffectPart>;
 
   private cardPrimitives?: readonly TScenePrimitive[];
-
-  protected override shouldUpdateScene(_nextProps: TBlockProps, next: TEffectCard): boolean {
-    const { width, height, name, api, effect, rowsPerSecond } = this.state;
-    return (
-      width !== next.width ||
-      height !== next.height ||
-      name !== next.name ||
-      api !== next.api ||
-      effect !== next.effect ||
-      rowsPerSecond !== next.rowsPerSecond
-    );
-  }
 
   protected override schematic(): readonly TScenePrimitive[] {
     onCardEncode.get(this.context.graph)?.();
