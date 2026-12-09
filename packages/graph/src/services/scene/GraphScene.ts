@@ -10,6 +10,7 @@ import { watchSceneLimits } from "../../lib/scene/diagnostics/sceneLimits";
 import { SceneRendererLayer } from "../../lib/scene/renderer/SceneRendererLayer";
 import type { ISceneBackendModule } from "../../lib/scene/renderer/backendTypes";
 import { SceneStore } from "../../lib/scene/store/SceneStore";
+import type { TElementPatch } from "../../lib/scene/store/SceneStore";
 import { ignoresCameraAware, styleLookKey } from "../../lib/scene/styles/style";
 import { clearSceneTextMetrics } from "../../lib/scene/text/textMetrics";
 import type { TSceneChange, TSceneElement, TSceneStyle, TSceneTextPolicy } from "../../lib/scene/types";
@@ -127,6 +128,73 @@ export class GraphScene implements IGraphScene {
 
   /** @internal The element store populated by scene components. */
   public readonly store = new SceneStore();
+
+  /** Records owned by the data API, and the style binding each deletion releases. */
+  private readonly dataEntities = new Map<TSceneElement, () => void>();
+  private warnedUntypedData = false;
+
+  public readonly entities: IGraphScene["entities"] = {
+    add: ({ id, entityType, x, y, zIndex, bounds, primitives, parent, childOrder }): void => {
+      if (this.disposed) throw new Error("Cannot add a scene entity after disposal");
+      const record = this.store.add({
+        id,
+        x,
+        y,
+        zIndex,
+        primitives,
+        parent,
+        childOrder,
+        entityType: entityType?.entityType,
+        bounds: bounds ?? elementBounds(primitives),
+      });
+      if (this.store.get(record.id) !== record) return;
+      if (this.disposed) {
+        this.store.delete(id);
+        return;
+      }
+      this.dataEntities.set(record, noop);
+      if (!entityType) {
+        if (HAS_NODE_ENV && process.env.NODE_ENV !== "production" && !this.warnedUntypedData) {
+          this.warnedUntypedData = true;
+          console.warn("Scene entities without entityType draw their primitives without tag styling.");
+        }
+        return;
+      }
+      try {
+        const stop = this.bindStyle(record, { type: entityType.entityType, id: record.id }, entityType);
+        if (this.dataEntities.has(record)) this.dataEntities.set(record, stop);
+        else stop();
+      } catch (error) {
+        if (this.dataEntities.has(record)) this.store.delete(record.id);
+        throw error;
+      }
+    },
+    update: ({ id, x, y, zIndex, bounds, primitives, childOrder }): void => {
+      this.assertDataOwner(this.store.get(id));
+      const patch: TElementPatch = {};
+      if (x !== undefined) patch.x = x;
+      if (y !== undefined) patch.y = y;
+      if (zIndex !== undefined) patch.zIndex = zIndex;
+      if (childOrder !== undefined) patch.childOrder = childOrder;
+      if (primitives !== undefined) {
+        patch.primitives = primitives;
+        patch.bounds = bounds ?? elementBounds(primitives);
+      } else if (bounds !== undefined) patch.bounds = bounds;
+      this.store.update(id, patch);
+    },
+    delete: ({ id }): void => {
+      this.assertDataOwner(this.store.get(id));
+      // A component may override getSceneParent() to draw below a data entity.
+      for (const descendant of this.store.childrenOf(id)) this.assertDataOwner(descendant);
+      this.store.delete(id);
+    },
+  };
+
+  private assertDataOwner(record: TSceneElement | undefined): void {
+    if (record && !this.dataEntities.has(record)) {
+      throw new Error(`Scene element ${record.id} is not owned by scene.entities`);
+    }
+  }
 
   /** @internal Dense scene-order ranks for blocks with HTML views. */
   public readonly delegatedRanks: DelegatedRanks;
@@ -480,6 +548,13 @@ export class GraphScene implements IGraphScene {
    * rows that look the same notes nothing; a child-only change never notes its owner.
    */
   private noteChange(change: TSceneChange): void {
+    if (change.type === "delete") {
+      const stop = this.dataEntities.get(change.element);
+      if (stop) {
+        this.dataEntities.delete(change.element);
+        stop();
+      }
+    }
     if (change.type === "update" && this.looksTheSame(change)) return;
     const type = change.element.entityType ?? "";
     if (type !== this.lastChangedType) {
@@ -1051,6 +1126,7 @@ export class GraphScene implements IGraphScene {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const record of this.dataEntities.keys()) this.store.delete(record.id);
     this.contentPaint = undefined;
     this.drawnCamera = undefined;
     this.animations?.forEach((stop) => stop());

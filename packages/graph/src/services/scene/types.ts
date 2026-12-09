@@ -28,8 +28,7 @@ export type TSceneLevel = "minimalistic" | "schematic" | "detailed";
  * it is `true` for a hidden element and for what is nested in one. A child element names its owner as `parent`, the
  * child element it is nested in as `nestedIn`, and comes after its scene parent, by `childOrder`; its `styleId` is its
  * drawn row. A child's `zIndex` and `order` are its own ignored values (`order` is 0), not its draw position: it draws
- * in its owner's raised bucket at its owner's order. `entityType` is the `static entityType` of the component that
- * wrote the element.
+ * in its owner's raised bucket at its owner's order. `entityType` is the string address declared by the component or the data entity’s style class.
  */
 export type TSceneElementView<TSpriteImage = HTMLImageElement | HTMLCanvasElement> = Readonly<
   Pick<
@@ -72,7 +71,7 @@ export type TSceneQueryOptions = {
    * `hidden: true` (a child of a hidden owner included).
    */
   readonly includeHidden?: boolean;
-  /** Only elements of these entity types: the `static entityType` of the component that wrote the element. */
+  /** Only elements with one of these string entity types. */
   readonly entityTypes?: readonly string[];
 };
 
@@ -109,7 +108,22 @@ export type TSceneLevelRenderHandoverListener = (
   begin: (onTimeout?: () => void) => () => void
 ) => void;
 
+/** Already described primitives, positioned in scene space. An explicit local bounds rectangle overrides their extent. */
+type TSceneData = Pick<TSceneElement, "id" | "x" | "y" | "zIndex" | "primitives"> & {
+  bounds?: TSceneElement["bounds"];
+  parent?: string;
+  childOrder?: number;
+  /** Rules use the class and its bases. Its static entityType is the string address used in tags and queries. */
+  entityType?: TStyleTarget & { readonly entityType: string };
+};
+
 export interface IGraphScene {
+  /** Write data directly. Use SceneComponent for behavior, managed children and input. Read snapshots with query(). */
+  readonly entities: {
+    add(input: TSceneData): void;
+    update(input: Pick<TSceneData, "id"> & Partial<Omit<TSceneData, "id" | "parent" | "entityType">>): void;
+    delete(input: Pick<TSceneData, "id">): void;
+  };
   /** Tags of graph entities. */
   readonly tags: TagStore;
   /** Style rules: target classes, tags, root tags and scopes mapped to part values. */

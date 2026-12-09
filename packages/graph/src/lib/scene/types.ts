@@ -251,8 +251,7 @@ export type TSceneElement<TSpriteImage = HTMLImageElement> = {
    */
   readonly nestedIn?: string;
   /**
-   * The `static entityType` of the component that wrote the element (the minimap's `"block"`), whatever the element's
-   * id; none for others.
+   * The string type declared by the component or data style class, independent of the element id.
    */
   readonly entityType?: string;
   /** A child's place among its parent's children, lowest first; 0 for owners. */

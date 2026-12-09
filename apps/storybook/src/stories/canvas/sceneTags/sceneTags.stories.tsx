@@ -50,16 +50,16 @@ function blockPrimitives(title: string): TScenePrimitive[] {
   ];
 }
 
+const filled = new WeakSet<Graph>();
 function fillScene(graph: Graph): void {
-  const store = graph.scene.store;
-  // React StrictMode runs effects twice in development; the scene lives on the same graph.
-  if (store.get("a")) return;
+  if (filled.has(graph)) return;
   IDS.forEach((id, index) => {
     // The second block overlaps the first and the end of its title, so that the raise of a selected block shows, and a
     // ghosted b shows a's title and the grid through its body.
     const x = index === 1 ? 40 : index * (WIDTH + GAP);
     const y = index === 1 ? 20 : 0;
-    store.add({
+    graph.scene.entities.add({
+      entityType: CanvasBlock,
       id,
       zIndex: 200,
       x,
@@ -67,9 +67,8 @@ function fillScene(graph: Graph): void {
       bounds: { minX: -10, minY: -10, maxX: WIDTH + 10, maxY: HEIGHT + 10 },
       primitives: blockPrimitives(`Block ${id}`),
     });
-    // Bind after adding: adding an element resets its style row.
-    graph.scene.bindStyle(id, { type: "block", id }, CanvasBlock);
   });
+  filled.add(graph);
 }
 
 const PRESENCE_COLORS = ["#ff4081", "#7c4dff"];
