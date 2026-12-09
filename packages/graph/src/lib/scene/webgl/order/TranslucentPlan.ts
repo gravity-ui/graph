@@ -37,8 +37,8 @@ export class TranslucentPlan<B extends TOrderBatch> {
   private readonly layout: number[] = [];
   private levelRevision = -1;
   private subBits = -1;
-  private readonly orderLevelOf = (id: string) => this.levels.orderLevelOf(id);
-  private readonly denseLevelOf = (id: string) => this.levels.levelOf(id);
+  private readonly orderLevelOf = (id: string): number => this.levels.orderLevelOf(id);
+  private readonly denseLevelOf = (id: string): number => this.levels.levelOf(id);
 
   private readonly visible = new TranslucentVisibility();
   private readonly visibility: TSourceVisibility[] = [];
@@ -192,7 +192,9 @@ export class TranslucentPlan<B extends TOrderBatch> {
     const clip = { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY };
     const minScale = 2 ** Math.floor(Math.log2(scale));
     const next = { from: minScale, to: 2 * minScale, minScale, level: frame.level, dpr: frame.dpr, clip };
-    this.coalesced = coalesceTranslucentRuns(this.owners, clip, (id) => inkBounds(id, next, scale));
+    this.coalesced = coalesceTranslucentRuns(this.owners, clip, (id): TTileRect | undefined =>
+      inkBounds(id, next, scale)
+    );
     this.scope = next;
     return "coalesced";
   }

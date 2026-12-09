@@ -596,6 +596,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         }
       }
       const preparedBeforeRemoval = backend.preparedGroups.ordered.length;
+      backend.stats.lastTranslucentOrderMs = -1;
       for (const id of ["lower-path", "handover-child", "upper-path"]) scene.store.delete(id);
       scene.store.add({
         id: "remaining-rects",
@@ -613,6 +614,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         })),
       });
       render();
+      const orderMsAfterReplacement = backend.stats.lastTranslucentOrderMs;
       const rawGroups = backend.translucentPlan.groups;
       scene.store.update("remaining-rects", { x: 1 });
       render();
@@ -620,6 +622,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         edits,
         states,
         preparedBeforeRemoval,
+        orderMsAfterReplacement,
         preparedAfterRemoval: backend.preparedGroups.ordered.length,
         rawGroups: rawGroups.length,
         sameRawGroups: rawGroups === backend.translucentPlan.groups,
@@ -630,6 +633,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       };
     }, styleId);
     expect(result.level).toBe("detailed");
+    expect(result.orderMsAfterReplacement).toBeGreaterThanOrEqual(0);
     expect(result.preparedBeforeRemoval).toBeGreaterThan(0);
     expect(result.preparedAfterRemoval).toBe(0);
     expect(result.rawGroups).toBe(0);
@@ -754,6 +758,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       render();
       const revealed = { pixel: pixel(), levels: backend.stats.translucentLevels };
       const beforeRaise = probe.translucentPlan.parts;
+      backend.stats.lastTranslucentOrderMs = -1;
       scene.store.update("effect-0", { zIndex: 300 });
       render();
       return {
@@ -765,6 +770,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         revealed,
         raised: pixel(),
         changedOrder: probe.translucentPlan.parts !== beforeRaise,
+        orderMsAfterRaise: backend.stats.lastTranslucentOrderMs,
         encodes: backend.stats.encodes - encodes,
         error: gl.getError(),
       };
@@ -785,6 +791,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
     expect(result.revealed.pixel).toEqual(result.visible);
     expect(result.encodes).toBe(0);
     expect(result.changedOrder).toBe(true);
+    expect(result.orderMsAfterRaise).toBeGreaterThanOrEqual(0);
     expect(result.raised[0]).toBeGreaterThan(result.raised[2]);
     expect(result.error).toBe(0);
   });

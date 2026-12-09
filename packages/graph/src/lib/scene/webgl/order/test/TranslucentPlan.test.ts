@@ -22,23 +22,23 @@ function schedule(parts: readonly TTranslucentPart[]): number[] {
 
 function checkHistory(seed: number): void {
   const random = seeded(seed);
-  const pick = (n: number) => Math.floor(random() * n);
+  const pick = (n: number): number => Math.floor(random() * n);
   const owners = new Map<string, Owner>();
   const plan = new TranslucentPlan<{ ranges: InstanceRanges }>();
   const { levels } = plan;
   const sources = [{ ranges: new InstanceRanges(1) }, { ranges: new InstanceRanges(1) }];
   sources.forEach(({ ranges }) => ranges.retainLayout());
-  const ownerOf = (id: string) => {
+  const ownerOf = (id: string): Owner => {
     const owner = owners.get(id);
     if (!owner) throw new Error(`No live owner for ${id}`);
     return owner;
   };
-  const keyOf = (id: string) => {
+  const keyOf = (id: string): number => {
     const owner = ownerOf(id);
     return owner.band * 1000 + owner.order;
   };
-  const bandOf = (id: string) => ownerOf(id).band;
-  const elementOf = (id: string) => owners.get(id);
+  const bandOf = (id: string): number => ownerOf(id).band;
+  const elementOf = (id: string): Owner | undefined => owners.get(id);
   let bits = 5;
   function read(current: typeof plan): number[] {
     if (current.levels.pending) current.levels.update(keyOf, elementOf, bandOf);
@@ -109,7 +109,7 @@ it("keeps unchanged commands and invalidates refinement on visibility and geomet
   };
   let active = visibility;
   let revision = 0;
-  const select = (view = frame) =>
+  const select = (view = frame): ReturnType<typeof plan.select> =>
     plan.select(
       view,
       1,
@@ -117,7 +117,7 @@ it("keeps unchanged commands and invalidates refinement on visibility and geomet
       () => active,
       () => bounds
     );
-  const keyOf = () => 0;
+  const keyOf = (): number => 0;
 
   expect(plan.update(batches, 5, keyOf)).toBe(true);
   expect(select()).toBe("raw");

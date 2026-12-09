@@ -20,7 +20,7 @@ for (const fixture of ["shapes, glyphs and resident paths", "stock paths"] as co
       const { scene, cameraService, scheduler } = window.graph;
       const backend = scene.layer.getBackend()!;
       const gl = backend.canvas.getContext("webgl2")!;
-      const render = () => {
+      const render = (): void => {
         scene.layer.performRender();
         scheduler.performUpdate();
       };
@@ -47,8 +47,9 @@ for (const fixture of ["shapes, glyphs and resident paths", "stock paths"] as co
         ),
         stroke: { color, width: 12 },
       });
-      const add = (id: string, zIndex: number, primitives: TScenePrimitive[]) =>
+      const add = (id: string, zIndex: number, primitives: TScenePrimitive[]): void => {
         scene.store.add({ id, zIndex, x: 0, y: 0, bounds, primitives });
+      };
       if (fixture === "stock paths") {
         // Sixteen pairs reach the stock program's 32-draw batching threshold.
         for (let i = 0; i < 32; i++) add(String(i), 0, [path(i % 2 ? blue : red, Boolean(i % 2))]);
@@ -70,7 +71,7 @@ for (const fixture of ["shapes, glyphs and resident paths", "stock paths"] as co
       const frames: string[][] = [];
       const topColors: string[] = [];
       const draw = gl.drawArraysInstanced;
-      gl.drawArraysInstanced = function (mode, firstVertex, vertices, count) {
+      gl.drawArraysInstanced = function (mode, firstVertex, vertices, count): void {
         const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
         const batch = [...probe.allBatches(), probe.stockDraw].find((item) => item?.model.vertexArray.handle === vao);
         if (!batch) throw new Error("Unrecognized instanced draw");
