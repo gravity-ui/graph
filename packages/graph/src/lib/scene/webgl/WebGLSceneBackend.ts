@@ -132,12 +132,10 @@ import type { TSprite } from "./instances/sprites";
 import { ElementTable, STYLE_ROW_TEXELS, StyleTable, TABLE_WIDTH } from "./instances/tables";
 import { createMultisampleTarget } from "./multisampleTarget";
 import { DrawOrderPrefix } from "./order/DrawOrderPrefix";
-import { TranslucentLevels } from "./order/TranslucentLevels";
-import { TranslucentRefinement, coalesceTranslucentRuns, translucentRunOwners } from "./order/coalesceTranslucent";
+import { TranslucentPlan } from "./order/TranslucentPlan";
+import type { TClipScope, TOverlapScope } from "./order/TranslucentPlan";
 import { SCENE_DEPTH, SceneDepth, movesInDepth } from "./order/depth";
 import { CachedGeometryBounds, MIN_CAMERA_SCALE, geometryBounds } from "./order/levelBounds";
-import { orderTranslucentChunks } from "./order/translucentOrder";
-import type { TTranslucentOrderCache, TTranslucentPart, TTranslucentRun } from "./order/translucentOrder";
 import { SUB_FLOAT, elementSteps, splitSteps } from "./order/translucentSteps";
 import { canCoarsenCurves, createCurveBins, partitionCurves } from "./paths/curveTessellation";
 import { CURVE_CHORDS, INSTANCE_FLOATS, scaleBucket } from "./paths/encodePathInstances";
@@ -186,7 +184,6 @@ import type { ITextRelayoutHost } from "./text/textRelayout";
 import { createTinySdfGenerator } from "./text/tinySdfGlyphs";
 import { InstanceVisibility, OpaqueVisibility } from "./visibility/instanceVisibility";
 import { PreparedTranslucentDraws } from "./visibility/preparedTranslucentDraws";
-import { TranslucentVisibility } from "./visibility/translucentVisibility";
 
 type TPathPrimitive = Extract<TScenePrimitive, { kind: "path" }>;
 
@@ -198,17 +195,6 @@ type TTextPrimitive = Extract<TScenePrimitive, { kind: "text" }>;
  * Which frame checks it is `CameraTextEpochs`'s.
  */
 type TCameraTexts = { primitives: readonly TScenePrimitive[]; encode: TTextEncode };
-
-/** Scale interval where the same primitives participate in the overlap pass, with a conservative stroke extent. */
-type TOverlapScope = { from: number; to: number; minScale: number; dpr: number; level?: TSceneLevel };
-
-function withinOverlapScope(scope: TOverlapScope, scale: number, level: TSceneLevel | undefined, dpr: number): boolean {
-  return scale >= scope.from && scale < scope.to && scope.level === level && scope.dpr === dpr;
-}
-
-function containsBox(outer: TTileRect, inner: TTileRect): boolean {
-  return inner.minX >= outer.minX && inner.minY >= outer.minY && inner.maxX <= outer.maxX && inner.maxY <= outer.maxY;
-}
 
 /** An element's translucent glyphs and their subs (`TEncodedGlyphs`). */
 type TTranslucentGlyphs = { instances: Float32Array; subs: Float32Array };
@@ -366,17 +352,8 @@ class WebGLSceneBackend implements ISceneBackend {
       this.frameAnimated = true;
   };
   private readonly visibility = new WeakMap<TBatch, InstanceVisibility>();
-  private activeStamp: number[] = [];
-  private activeInput?: readonly TTranslucentPart[];
-  private readonly translucentVisibility = new TranslucentVisibility();
-  private activeGroups: readonly (readonly TTranslucentRun[])[] = [];
   private readonly preparedGroups = new PreparedTranslucentDraws<TBatch>();
   private readonly groupVertexCounts = new WeakMap<readonly TDraw[], number>();
-  private activeOwners: ReturnType<typeof translucentRunOwners> = [];
-  private coalesceScope?: TOverlapScope & { clip: TTileRect };
-  private coalesceRevision = -1;
-  private coalescedRuns: TTranslucentRun[] = [];
-  private readonly translucentRefinement = new TranslucentRefinement();
   /** The scale and policy texts are laid out for: the next draw's (`applyMany`, `replay`, `draw`). */
   private textFrame: TSceneTextFrame = { scale: 1, textPolicy: DEFAULT_TEXT_POLICY };
   /** The text frame of the draws (`refreshTexts`), rewritten by each one. */
@@ -460,19 +437,9 @@ class WebGLSceneBackend implements ISceneBackend {
   private nextPathGroupId = 0;
   private readonly alphaModel: Model;
 
-  /** The overlap levels of the elements with translucent instances. */
-  private readonly levels = new TranslucentLevels();
-  /**
-   * The depth's width, the level revision and the revisions of the translucent instance lists the current runs were
-   * built from. Depth keys enter the runs only through the levels.
-   */
-  private orderStamp: number[] = [];
-  /** The layout revisions of the translucent instance lists when the runs were built: a change sorts them again. */
-  private layoutStamp: number[] = [];
-  /** The translucent batches the runs index, and the runs: scene order where translucent primitives overlap. */
-  private translucentBatches: TBatch[] = [];
-  private translucentParts: readonly TTranslucentPart[] = [];
-  private translucentOrderCache: TTranslucentOrderCache = {};
+  private readonly translucentPlan = new TranslucentPlan<TBatch>();
+  private readonly levels = this.translucentPlan.levels;
+  private readonly orderBatches: TBatch[] = [];
 
   private frames = 0;
   /** `scene_subs` of the frame: the depth's sub-orders per key, 2^subBits. */
@@ -733,8 +700,6 @@ class WebGLSceneBackend implements ISceneBackend {
       if (UPLOAD_COST[kind] > UPLOAD_COST[uploadKind]) uploadKind = kind;
     }
     const opaqueDraws = this.opaqueFrameDraws;
-    let translucentDraws = this.translucentFrameDraws;
-    let directTranslucent = false;
     this.cullingDrawCount = 0;
     for (const batch of this.passBatches("opaque")) {
       if (!batch.pathRecords && batch.ranges.count) {
@@ -748,30 +713,8 @@ class WebGLSceneBackend implements ISceneBackend {
       this.appendVisibleDraws(opaqueDraws, batch, frame, 0, batch.ranges.count);
     }
     opaqueDraws.length = this.cullingDrawCount;
-    this.cullingDrawCount = 0;
-    if (stockOrder) {
-      // A graph replacement can leave this renderer on the stock-only path for its remaining lifetime.
-      if (this.translucentBatches.length > 0) this.clearTranslucentCommands();
-      for (const draw of stockOrder)
-        translucentDraws[this.cullingDrawCount++] = this.frameDraw(
-          draw.batch,
-          draw.first,
-          draw.count,
-          draw.curveDetail
-        );
-      translucentDraws.length = this.cullingDrawCount;
-    } else {
-      const runs = this.visibleTranslucentRuns(frame);
-      if (runs) {
-        for (const run of runs) {
-          this.appendVisibleDraws(translucentDraws, this.translucentBatches[run.source], frame, run.first, run.count);
-        }
-        translucentDraws.length = this.cullingDrawCount;
-      } else {
-        directTranslucent = true;
-        translucentDraws = this.preparedGroupDraws(frame);
-      }
-    }
+    const translucentDraws = this.prepareTranslucentDraws(frame, stockOrder);
+    const directTranslucent = translucentDraws !== this.translucentFrameDraws;
     this.cullingBatch = undefined;
     // The mixed planner sorts the lower plane itself. Give it the culled resident spans when there are no upper
     // stock paths whose painter order comes from orderedStockPaths.
@@ -800,7 +743,7 @@ class WebGLSceneBackend implements ISceneBackend {
     let upperTranslucent = mixed
       ? mixed.plan.upperTranslucent.map((draw) => this.frameDraw(draw.batch, draw.first, draw.count, draw.curveDetail))
       : translucentDraws;
-    const grouped = !mixed && translucentDraws !== this.translucentFrameDraws;
+    const grouped = !mixed && directTranslucent;
     const stock = this.prepareStockPaths(upperTranslucent, grouped ? this.preparedGroups.ordered : undefined);
     const stockNativeRuns: TDraw[][] = [];
     for (const command of stock?.plan.commands ?? []) {
@@ -876,7 +819,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.device.submit();
 
     if (this.frames++ === 0) this.stats.firstFrameMs = performance.now() - start;
-    const refine = this.translucentRefinement.record(
+    const refine = this.translucentPlan.refinement.record(
       frame,
       directTranslucent ? this.stats.translucentDrawCalls : 0,
       this.stockActivityRevision
@@ -1252,25 +1195,10 @@ class WebGLSceneBackend implements ISceneBackend {
   }
 
   private clearTranslucentCommands(): void {
-    this.translucentOrderCache = {};
-    this.translucentParts = [];
-    this.translucentBatches = [];
-    this.orderStamp = [];
-    this.layoutStamp = [];
-    this.clearTranslucentGroups();
-  }
-
-  private clearTranslucentGroups(): void {
-    this.activeStamp = [];
-    this.activeInput = undefined;
-    this.translucentVisibility.clear();
+    this.orderBatches.length = 0;
+    this.translucentPlan.clearCommands();
     this.preparedGroups.clear();
     this.stockCommands.clear();
-    this.activeGroups = [];
-    this.coalesceScope = undefined;
-    this.activeOwners = [];
-    this.coalescedRuns = [];
-    this.translucentRefinement.clear();
   }
 
   private reset(): void {
@@ -1946,8 +1874,7 @@ class WebGLSceneBackend implements ISceneBackend {
     group.effectActive = Boolean(group.effect);
     if (group.effect) group.stopUniforms = this.watchUniforms(group);
     this.pathGroups.set(key, group);
-    this.orderStamp = [];
-    this.layoutStamp = [];
+    this.translucentPlan.invalidateLayout();
     return group;
   }
 
@@ -2074,8 +2001,7 @@ class WebGLSceneBackend implements ISceneBackend {
       } else {
         this.idlePathGroups.set(programKey, group);
       }
-      this.orderStamp = [];
-      this.layoutStamp = [];
+      this.translucentPlan.invalidateLayout();
     }
   }
 
@@ -2129,8 +2055,8 @@ class WebGLSceneBackend implements ISceneBackend {
   }
 
   /**
-   * The batches of a pass. Depth orders the opaque pass; the translucent pass is drawn by
-   * `translucentParts`, where this order breaks ties (the line and curve pieces of one path).
+   * The batches of a pass. Depth orders the opaque pass; the translucent pass is drawn by the
+   * translucent plan, where this order breaks ties (the line and curve pieces of one path).
    */
   private *passBatches(pass: TPass): Generator<TBatch> {
     for (const group of this.pathGroups.values()) {
@@ -2251,9 +2177,6 @@ class WebGLSceneBackend implements ISceneBackend {
     };
   }
 
-  private readonly levelOf = (id: string): number => this.levels.levelOf(id);
-  private readonly orderLevelOf = (id: string): number => this.levels.orderLevelOf(id);
-
   private readonly elementOf = (id: string): TSceneElement | undefined => this.elements.get(id);
 
   private readonly depthBandOf = (id: string): number => {
@@ -2262,15 +2185,7 @@ class WebGLSceneBackend implements ISceneBackend {
     return root ? this.zIndexOf(root) : 0;
   };
 
-  /**
-   * Updates the overlap levels after a change of the translucent set, of a translucent element's own zIndex or order,
-   * or of a translucent element's origin or bounds. When levels or range layout change, rebuilds
-   * the draw runs: for each level, for each step, a draw per program. Retained path ranges stay at their resident
-   * offsets; only their visible draw schedule follows the levels. Dense lists sort after structural changes or more than
-   * `MAX_OUT_OF_PLACE` buckets move; a smaller level change adds draws without moving their instances. Camera, LOD
-   * and visibility changes only filter these runs. A change of the depth's width rebuilds the runs: it bounds the steps of an element, so it
-   * numbers the draw positions.
-   */
+  /** Dense programs must be ordered before uploading any instance ranges moved by the sort. */
   private orderTranslucent(): void {
     if (this.levels.pending) {
       const start = performance.now();
@@ -2278,45 +2193,56 @@ class WebGLSceneBackend implements ISceneBackend {
       this.stats.lastLevelsMs = performance.now() - start;
       this.stats.translucentLevels = this.levels.count;
     }
-    const { subBits } = this.depth;
-    const batches = [...this.passBatches("translucent")];
-    // Draw positions depend on range membership, steps and offsets, not in-place paint or geometry edits.
-    const stamp = (): number[] => [
-      subBits,
-      this.levels.revision,
-      ...batches.map((batch) => batch.ranges.layoutRevision),
-    ];
-    if (sameNumbers(stamp(), this.orderStamp)) return;
     const start = performance.now();
-    const layout = (): number[] => batches.map((batch) => batch.ranges.layoutRevision);
-    this.translucentOrderCache.levelRevision = this.levels.revision;
-    this.translucentOrderCache.changedLevelIds = this.levels.changedLevelIds;
-    this.translucentOrderCache.changedLevelRange = this.levels.changedLevelRange;
-    this.translucentParts = orderTranslucentChunks(
-      batches.map((batch) => ({ instances: batch.ranges, companion: batch.companion?.ranges })),
-      this.orderLevelOf,
-      this.orderKeyOf,
-      subBits,
-      !sameNumbers(layout(), this.layoutStamp),
-      this.translucentOrderCache,
-      this.levelOf
-    );
-    this.translucentBatches = batches;
-    // After the sort: it changes the revisions of the lists it reorders.
-    this.orderStamp = stamp();
-    this.layoutStamp = layout();
-    this.stats.lastTranslucentOrderMs = performance.now() - start;
+    const batches = this.orderBatches;
+    let count = 0;
+    for (const batch of this.passBatches("translucent")) batches[count++] = batch;
+    batches.length = count;
+    if (this.translucentPlan.update(batches, this.depth.subBits, this.orderKeyOf))
+      this.stats.lastTranslucentOrderMs = performance.now() - start;
   }
 
-  private *rawTranslucentRuns(): Iterable<TTranslucentRun> {
-    if (this.activeInput) this.clearTranslucentGroups();
-    for (const { runs, first, end } of this.translucentParts) {
-      for (let i = first; i < end; i++) yield runs[i];
+  private prepareTranslucentDraws(frame: TSceneFrame, stockOrder?: readonly TDraw[]): TDraw[] {
+    const plan = this.translucentPlan;
+    const draws = this.translucentFrameDraws;
+    this.cullingDrawCount = 0;
+    if (stockOrder) {
+      // Replacing a graph may leave the renderer on the stock-only path for its remaining lifetime.
+      if (plan.batches.length) this.clearTranslucentCommands();
+      for (const draw of stockOrder)
+        draws[this.cullingDrawCount++] = this.frameDraw(draw.batch, draw.first, draw.count, draw.curveDetail);
+    } else {
+      const mode = plan.select(
+        frame,
+        this.stockActivityRevision,
+        this.scheduleRevision,
+        this.updateVisibility,
+        this.inkBounds
+      );
+      if (mode === "groups") return this.preparedGroupDraws(frame);
+      if (mode === "raw") {
+        if (plan.hasGroups) {
+          plan.clearGroups();
+          this.preparedGroups.clear();
+          this.stockCommands.clear();
+        }
+        for (const { first, end, runs } of plan.parts) {
+          for (let i = first; i < end; i++) {
+            const run = runs[i];
+            this.appendVisibleDraws(draws, plan.batches[run.source], frame, run.first, run.count);
+          }
+        }
+      } else {
+        for (const run of plan.coalesced)
+          this.appendVisibleDraws(draws, plan.batches[run.source], frame, run.first, run.count);
+      }
     }
+    draws.length = this.cullingDrawCount;
+    return draws;
   }
 
   private preparedGroupDraws(frame: TSceneFrame): TDraw[] {
-    const batches = this.translucentBatches;
+    const batches = this.translucentPlan.batches;
     const views = batches.map((batch) =>
       batch.culling?.preparedRanges(
         frame,
@@ -2324,7 +2250,7 @@ class WebGLSceneBackend implements ISceneBackend {
         batch.curveChords && canCoarsenCurves(frame, batch.culling.untranslated) ? batch.curveChords : undefined
       )
     );
-    const draws = this.preparedGroups.update(this.activeGroups, batches, views);
+    const draws = this.preparedGroups.update(this.translucentPlan.groups, batches, views);
     if (!this.frameAnimated && batches.some((batch) => batch.animated)) {
       this.frameAnimated = draws.some(
         ({ batch, first, count }) => batch.animated && (this.visibility.get(batch)?.any(first, count) ?? true)
@@ -2333,98 +2259,37 @@ class WebGLSceneBackend implements ISceneBackend {
     return draws;
   }
 
-  /** Returns an alternate raw/coalesced schedule when the retained active groups cannot be submitted directly. */
-  private visibleTranslucentRuns(frame: TSceneFrame): Iterable<TTranslucentRun> | undefined {
-    const batches = this.translucentBatches;
-    if (!batches.some((batch) => batch.ranges.layoutRetained && batch.ranges.liveCount > 0))
-      return this.rawTranslucentRuns();
-    const scale = Math.fround(frame.scale);
-    if (!(scale > 0) || !Number.isFinite(scale)) return this.rawTranslucentRuns();
-    const visibility = batches.map((batch) => this.updateVisibility(batch, frame));
-    // The physical schedule and its shader predicates are independent of paint and in-place geometry writes.
-    const stamp = [...this.orderStamp, ...visibility.map((source) => source.visibilityRevision)];
-    const changed = this.activeInput !== this.translucentParts || !sameNumbers(stamp, this.activeStamp);
-    if (changed) {
-      this.activeGroups = this.translucentVisibility.update(
-        this.translucentParts,
-        visibility,
-        batches.map((batch) => !batch.pathRecords),
-        this.translucentOrderCache.partGroups
-      );
-      this.activeOwners = [];
-      this.activeInput = this.translucentParts;
-      this.activeStamp = stamp;
-    }
-    // Coalescing additionally depends on exact ink footprints, even when the filtered order is unchanged.
-    if (changed || this.coalesceRevision !== this.scheduleRevision) {
-      this.coalesceRevision = this.scheduleRevision;
-      this.coalesceScope = undefined;
-      this.translucentRefinement.clear();
-    }
-    const refine = this.translucentRefinement.take(frame, this.stockActivityRevision);
-    let scope = this.coalesceScope;
-    if (!scope && !refine) return undefined;
-    const x = Math.fround(frame.x),
-      y = Math.fround(frame.y);
-    const width = Math.fround(frame.width),
-      height = Math.fround(frame.height);
-    const view: TTileRect = {
-      minX: (-x - 2) / scale,
-      minY: (-y - 2) / scale,
-      maxX: (width - x + 2) / scale,
-      maxY: (height - y + 2) / scale,
+  private readonly inkBounds = (id: string, scope: TClipScope, scale: number): TTileRect | undefined => {
+    const { clip } = scope;
+    const element = this.elements.get(id);
+    const cached = this.overlapGeometry.get(id);
+    // Unknown ink is a barrier. Glyph sources are always barriers: their ink can overhang authored layout bounds.
+    if (!element || !cached) return clip;
+    const box = this.overlapBounds(element, cached.primitives, scope, scale);
+    if (!box) return this.hiddenInScene(element) ? undefined : clip;
+    const ox = Math.fround(element.x),
+      oy = Math.fround(element.y);
+    const magnitude = Math.max(
+      Math.abs(ox),
+      Math.abs(oy),
+      Math.abs(box.minX),
+      Math.abs(box.minY),
+      Math.abs(box.maxX),
+      Math.abs(box.maxY),
+      Math.abs(clip.minX),
+      Math.abs(clip.minY),
+      Math.abs(clip.maxX),
+      Math.abs(clip.maxY)
+    );
+    // Include encoded float coordinates, origin addition and projection, even for cancelling large operands.
+    const pad = float32ProjectionPadding(magnitude) + 2 / scope.minScale;
+    return {
+      minX: ox + box.minX - pad,
+      minY: oy + box.minY - pad,
+      maxX: ox + box.maxX + pad,
+      maxY: oy + box.maxY + pad,
     };
-    if (!Number.isFinite(view.minX + view.minY + view.maxX + view.maxY)) return this.rawTranslucentRuns();
-    if (scope && withinOverlapScope(scope, scale, frame.level, frame.dpr) && containsBox(scope.clip, view))
-      return this.coalescedRuns;
-    // The direct plan has already been clipped and submitted. Its actual draw count includes stock batching.
-    if (!refine) return undefined;
-    if (this.activeOwners.length === 0) {
-      this.activeOwners = translucentRunOwners(
-        this.activeGroups.flat(),
-        batches.map((batch) => batch.ranges),
-        batches.map((batch) => batch.companion?.kind === "subs")
-      );
-    }
-    const padX = (view.maxX - view.minX) / 4,
-      padY = (view.maxY - view.minY) / 4;
-    const clip = { minX: view.minX - padX, minY: view.minY - padY, maxX: view.maxX + padX, maxY: view.maxY + padY };
-    const minScale = 2 ** Math.floor(Math.log2(scale));
-    scope = { from: minScale, to: 2 * minScale, minScale, level: frame.level, dpr: frame.dpr, clip };
-    const current = scope;
-    this.coalescedRuns = coalesceTranslucentRuns(this.activeOwners, clip, (id) => {
-      const element = this.elements.get(id);
-      const cached = this.overlapGeometry.get(id);
-      // Unknown ink is a barrier. Glyph sources are always barriers: their ink can overhang authored layout bounds.
-      if (!element || !cached) return clip;
-      const box = this.overlapBounds(element, cached.primitives, current, scale);
-      if (!box) return this.hiddenInScene(element) ? undefined : clip;
-      const ox = Math.fround(element.x),
-        oy = Math.fround(element.y);
-      const magnitude = Math.max(
-        Math.abs(ox),
-        Math.abs(oy),
-        Math.abs(box.minX),
-        Math.abs(box.minY),
-        Math.abs(box.maxX),
-        Math.abs(box.maxY),
-        Math.abs(clip.minX),
-        Math.abs(clip.minY),
-        Math.abs(clip.maxX),
-        Math.abs(clip.maxY)
-      );
-      // Include encoded float coordinates, origin addition and projection, even for cancelling large operands.
-      const pad = float32ProjectionPadding(magnitude) + 2 / minScale;
-      return {
-        minX: ox + box.minX - pad,
-        minY: oy + box.minY - pad,
-        maxX: ox + box.maxX + pad,
-        maxY: oy + box.maxY + pad,
-      };
-    });
-    this.coalesceScope = scope;
-    return this.coalescedRuns;
-  }
+  };
 
   /**
    * Points the batch's per-instance attributes at instance `first`. WebGL 2 has no base instance, so a run that starts
@@ -3596,7 +3461,7 @@ class WebGLSceneBackend implements ISceneBackend {
     return kind;
   }
 
-  private updateVisibility(batch: TBatch, frame: TSceneFrame): InstanceVisibility {
+  private readonly updateVisibility = (batch: TBatch, frame: TSceneFrame): InstanceVisibility => {
     const path = batch.companion?.kind === "elements";
     let visibility = this.visibility.get(batch);
     if (!visibility) {
@@ -3610,7 +3475,7 @@ class WebGLSceneBackend implements ISceneBackend {
     const ranges = path && batch.companion ? batch.companion.ranges : batch.ranges;
     visibility.update(ranges, this.table.data, this.styles.data, frame, this.visibilityStateRevision);
     return visibility;
-  }
+  };
 
   private upload(batch: TBatch): TUploadKind {
     const { companion } = batch;

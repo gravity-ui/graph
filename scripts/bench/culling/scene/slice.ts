@@ -1407,8 +1407,7 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
     };
     const internals = backend as unknown as {
       rects: Record<"translucent", TBatchView>;
-      translucentParts: readonly TTranslucentPart[];
-      translucentBatches: unknown[];
+      translucentPlan: { parts: readonly TTranslucentPart[]; batches: readonly unknown[] };
     };
     const white = [255, 255, 255];
     const half = store.defineStyle({ opacity: 0.5 });
@@ -1571,9 +1570,9 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
       //    one frame: the draws that start inside it must still read the right instances.
       const rects = internals.rects.translucent;
       const offsetRectRuns = () =>
-        internals.translucentParts
+        internals.translucentPlan.parts
           .flatMap(({ runs, first, end }) => runs.slice(first, end))
-          .filter((run) => internals.translucentBatches[run.source] === rects && run.first > 0);
+          .filter((run) => internals.translucentPlan.batches[run.source] === rects && run.first > 0);
       const runsBefore = offsetRectRuns().length;
       const capacity = rects.buffer.byteLength / (28 * 4);
       const generation = rects.buffer.generation;

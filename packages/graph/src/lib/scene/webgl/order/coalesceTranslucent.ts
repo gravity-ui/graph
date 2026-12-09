@@ -46,22 +46,25 @@ export class TranslucentRefinement {
 
 /** The owners touched by each resident draw range; rebuilt only when the active schedule changes. */
 export function translucentRunOwners(
-  runs: readonly TTranslucentRun[],
-  sources: readonly InstanceRanges[],
-  barriers: readonly boolean[] = []
+  groups: readonly (readonly TTranslucentRun[])[],
+  batches: readonly { ranges: InstanceRanges; companion?: { kind: "elements" | "subs" } }[]
 ): TOwnerRun[] {
-  const result = runs.map(
-    (run): TOwnerRun => ({ ...run, owners: [], position: 0, barrier: barriers[run.source] ?? false })
-  );
-  const perSource = sources.map((): TOwnerRun[] => []);
-  for (const run of result) perSource[run.source].push(run);
-  sources.forEach((source, index) => {
+  const result: TOwnerRun[] = [];
+  const perSource = batches.map((): TOwnerRun[] => []);
+  for (const group of groups) {
+    for (const run of group) {
+      const owned = { ...run, owners: [], position: 0, barrier: batches[run.source].companion?.kind === "subs" };
+      perSource[run.source].push(owned);
+      result.push(owned);
+    }
+  }
+  batches.forEach(({ ranges }, index) => {
     const list = perSource[index].sort((a, b) => a.first - b.first);
     list.forEach((run, position) => {
       run.position = position;
     });
     let at = 0;
-    source.forEachRange((id, first, count) => {
+    ranges.forEachRange((id, first, count) => {
       while (at < list.length && list[at].first + list[at].count <= first) at++;
       for (let next = at; next < list.length && list[next].first < first + count; next++) {
         const owners = list[next].owners;
