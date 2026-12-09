@@ -29,14 +29,11 @@ function blockPrimitives(title: string, fill: string): TScenePrimitive[] {
     fill: "#ff8800",
     part: "anchor",
   }));
+  const body = { kind: "rect", x: 0, y: 0, width: BLOCK_WIDTH, height: BLOCK_HEIGHT } as const;
   return [
-    { kind: "rect", x: 0, y: 0, width: BLOCK_WIDTH, height: BLOCK_HEIGHT, radius: 8, fill, part: "body" },
+    { ...body, radius: 8, fill, part: "body" },
     {
-      kind: "rect",
-      x: 0,
-      y: 0,
-      width: BLOCK_WIDTH,
-      height: BLOCK_HEIGHT,
+      ...body,
       radius: 8,
       border: { color: "#dfdfdf", width: { px: 3, minWorld: 3, maxWorld: 10 }, align: "inside" },
       part: "border",
@@ -65,9 +62,9 @@ function line(x0: number, y0: number, x1: number, y1: number): Float32Array {
   return new Float32Array([x0, y0, x0 + dx, y0 + dy, x1 - dx, y1 - dy, x1, y1]);
 }
 
-const filled = new WeakSet<Graph>();
+const cellsAdded = new WeakMap<Graph, boolean>();
 function fillScene(graph: Graph): void {
-  if (filled.has(graph)) return;
+  if (cellsAdded.has(graph)) return;
   const { entities } = graph.scene;
   const blocks = [
     { id: "A", title: "Alpha", fill: "#204060", x: 0, y: 0 },
@@ -82,11 +79,13 @@ function fillScene(graph: Graph): void {
       primitives: blockPrimitives(title, fill),
     });
   }
+  const flow = dashFlow.use({ pattern: [16, 10], speed: 60 });
   const paths = [
-    { id: "flow", height: 50, color: "#00c853", width: 6, effect: dashFlow.use({ pattern: [16, 10], speed: 60 }) },
+    { id: "flow", height: 50, color: "#00c853", width: 6, effect: flow },
     { id: "thin", height: 180, color: "#272727", width: 1 },
   ];
   for (const { id, height, color, width, effect } of paths) {
+    const segments = line(-50, height, 450, height);
     entities.add({
       entityType: RuntimeShape,
       id,
@@ -94,7 +93,7 @@ function fillScene(graph: Graph): void {
       y: 0,
       zIndex: 100,
       bounds: { minX: -60, minY: height - 10, maxX: 460, maxY: height + 10 },
-      primitives: [{ kind: "path", segments: line(-50, height, 450, height), stroke: { color, width }, effect }],
+      primitives: [{ kind: "path", segments, stroke: { color, width }, effect }],
     });
   }
   entities.add({
@@ -105,23 +104,26 @@ function fillScene(graph: Graph): void {
     y: 20,
     primitives: [{ kind: "rect", x: 0, y: 0, width: 120, height: 70, radius: 4, fill: "rgba(255, 0, 0, 0.5)" }],
   });
-  filled.add(graph);
+  cellsAdded.set(graph, false);
 }
 
 function addMany(graph: Graph, count: number): void {
+  if (cellsAdded.get(graph)) return;
   const columns = Math.ceil(Math.sqrt(count));
   for (let index = 0; index < count; index++) {
     const x = 600 + (index % columns) * 14;
     const y = Math.floor(index / columns) * 14;
+    const fill = index % 2 ? "#3f51b5" : "#00bcd4";
     graph.scene.entities.add({
       entityType: RuntimeShape,
       id: `cell-${index}`,
       zIndex: 200,
       x,
       y,
-      primitives: [{ kind: "rect", x: 0, y: 0, width: 10, height: 10, fill: index % 2 ? "#3f51b5" : "#00bcd4" }],
+      primitives: [{ kind: "rect", x: 0, y: 0, width: 10, height: 10, fill }],
     });
   }
+  cellsAdded.set(graph, true);
 }
 
 type RuntimeArgs = { renderer: TRenderer };
@@ -130,7 +132,7 @@ const SceneRuntimeApp = ({ renderer }: RuntimeArgs): React.JSX.Element => {
   const { graph, start, zoomTo } = useGraph({});
   const [lowered, setLowered] = useState(false);
   const [tagged, setTagged] = useState(false);
-  const [many, setMany] = useState(false);
+  const [many, setMany] = useState(() => cellsAdded.get(graph) ?? false);
   const state = useSignal(graph.scene.$renderer);
   const level = useSignal(graph.scene.$level);
 
@@ -167,12 +169,10 @@ const SceneRuntimeApp = ({ renderer }: RuntimeArgs): React.JSX.Element => {
     setTagged(!tagged);
   }, [graph, tagged]);
 
-  const addCells = useCallback((): void => {
-    if (many) return;
+  function addCells(): void {
     addMany(graph, 3000);
     setMany(true);
-  }, [graph, many]);
-
+  }
   const loseContext = useCallback((): void => {
     const backend = graph.scene.layer.getBackend();
     const gl = backend?.canvas.getContext("webgl2");
@@ -247,7 +247,7 @@ SceneRuntime.parameters = {
       story:
         "A demo of `graph.scene`: rects, text, anchors, a flowing `dashFlow` connection (animated on WebGL only), " +
         "a thin stroke and a translucent rect, ordered by `(zIndex, order)`. The buttons lower a block under the " +
-        "connection, restyle it with a tag rule, add 3000 elements and simulate a WebGL context loss.",
+        "connection, restyle it, add 3000 elements and simulate WebGL context loss.",
     },
   },
 };

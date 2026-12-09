@@ -25,6 +25,8 @@ graph.scene.entities.delete({ id: "first" });
 ```
 
 The class selects style rules and its string `entityType` selects tags and filters spatial queries. Pass local `bounds` for an explicit extent, or let the scene derive bounds from the primitives. Update and delete records created through `scene.entities`. Component-owned elements follow their component’s lifecycle. Deleting a parent also deletes its nested data elements and releases their style bindings.
+A tag is keyed by type and ID. Deleting a record releases its style binding. If a new record uses
+the same address, the tag applies again until its writer removes the membership.
 
 ## What the scene draws
 

@@ -135,8 +135,10 @@ export class GraphScene implements IGraphScene {
 
   public readonly entities: IGraphScene["entities"] = {
     add: ({ id, entityType, x, y, zIndex, bounds, primitives, parent, childOrder }): void => {
-      if (this.disposed) throw new Error("Cannot add a scene entity after disposal");
-      const record = this.store.add({
+      if (this.disposed) {
+        throw new DOMException("Cannot add a scene entity after disposal", "InvalidStateError");
+      }
+      const input = {
         id,
         x,
         y,
@@ -146,26 +148,27 @@ export class GraphScene implements IGraphScene {
         childOrder,
         entityType: entityType?.entityType,
         bounds: bounds ?? elementBounds(primitives),
-      });
-      if (this.store.get(record.id) !== record) return;
-      if (this.disposed) {
-        this.store.delete(id);
-        return;
-      }
-      this.dataEntities.set(record, noop);
-      if (!entityType) {
-        if (HAS_NODE_ENV && process.env.NODE_ENV !== "production" && !this.warnedUntypedData) {
-          this.warnedUntypedData = true;
-          console.warn("Scene entities without entityType draw their primitives without tag styling.");
-        }
-        return;
-      }
+      };
+      let inserted: TSceneElement | undefined;
       try {
-        const stop = this.bindStyle(record, { type: entityType.entityType, id: record.id }, entityType);
+        const record = this.store.add(input, undefined, (element) => {
+          inserted = element;
+          this.dataEntities.set(element, noop);
+        });
+        if (!this.dataEntities.has(record)) return;
+        if (!entityType) {
+          if (HAS_NODE_ENV && process.env.NODE_ENV !== "production" && !this.warnedUntypedData) {
+            this.warnedUntypedData = true;
+            console.warn("Scene entities without entityType draw without tag styling.");
+          }
+          return;
+        }
+        const address = { type: entityType.entityType, id };
+        const stop = this.bindStyle(record, address, entityType);
         if (this.dataEntities.has(record)) this.dataEntities.set(record, stop);
         else stop();
       } catch (error) {
-        if (this.dataEntities.has(record)) this.store.delete(record.id);
+        if (inserted && this.store.get(id) === inserted) this.store.delete(id);
         throw error;
       }
     },
@@ -192,7 +195,8 @@ export class GraphScene implements IGraphScene {
 
   private assertDataOwner(record: TSceneElement | undefined): void {
     if (record && !this.dataEntities.has(record)) {
-      throw new Error(`Scene element ${record.id} is not owned by scene.entities`);
+      const message = `Scene element ${record.id} is not owned by scene.entities`;
+      throw new DOMException(message, "NoModificationAllowedError");
     }
   }
 

@@ -189,7 +189,11 @@ export class SceneStore {
    * `order` of its own (0), and its drawn row starts composed with its scene parent's drawn row. The element keeps the
    * input's `entityType`. A `childOrder` that is not an integer of at least 0 is a development error.
    */
-  public add(input: TSceneElementInput, writer?: object): TSceneElement {
+  public add(
+    input: TSceneElementInput,
+    writer?: object,
+    beforeNotify?: (element: TSceneElement) => void
+  ): TSceneElement {
     if (this.nodes.has(input.id)) {
       throw new Error(`Scene element ${input.id} already exists`);
     }
@@ -232,11 +236,10 @@ export class SceneStore {
     };
     this.nodes.set(element.id, node);
     this.place(node);
-    if (upNode) {
-      this.insertKid(node);
-      // No update: the add carries the element with its drawn row.
-      this.applyChildStyle(element, false);
-    }
+    if (upNode) this.insertKid(node);
+    beforeNotify?.(element);
+    // No update: the add carries the element with its drawn row.
+    if (upNode) this.applyChildStyle(element, false);
     this.emit({ type: "add", element });
     return element;
   }
