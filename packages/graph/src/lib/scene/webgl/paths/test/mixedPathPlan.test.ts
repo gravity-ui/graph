@@ -6,7 +6,6 @@ import {
   mixedPathSchedule,
   mixedSourceCounts,
   packOrderedPaths,
-  separatedConnectionDepths,
 } from "../mixedPathPlan";
 
 describe("mixed connection path planning", () => {
@@ -21,16 +20,6 @@ describe("mixed connection path planning", () => {
         4
       )
     ).toEqual([1, 4, 0, 2]);
-  });
-
-  it("requires existing scene order to place connection roots below every other visible root", () => {
-    const connection = { key: 7, entityType: "connection" };
-    const background = { key: 6, entityType: "custom-background" };
-    const block = { key: 8, entityType: "block" };
-    expect(separatedConnectionDepths([connection, { ...background, hidden: true }, block])).toBe(true);
-    expect(separatedConnectionDepths([connection, background, block])).toBe(false);
-    expect(separatedConnectionDepths([connection, { ...block, key: 7 }])).toBe(false);
-    expect(separatedConnectionDepths([block])).toBe(false);
   });
 
   it("orders stock spans by root key, sub, and original source precedence", () => {

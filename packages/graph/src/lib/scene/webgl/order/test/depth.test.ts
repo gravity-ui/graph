@@ -1,5 +1,10 @@
 import { SCENE_DEPTH, SceneDepth, depthOf, maxSubBitsFor, subBitsFor } from "../depth";
 
+function expectOrdered(depth: SceneDepth, ids: string[]): void {
+  const keys = ids.map((id) => depth.keyOf(id));
+  expect(keys).toEqual([...new Set(keys)].sort((a, b) => a - b));
+}
+
 describe("SceneDepth", () => {
   it("orders by zIndex band, then by order", () => {
     const depth = new SceneDepth();
@@ -18,9 +23,8 @@ describe("SceneDepth", () => {
     depth.takeChanged();
     depth.set("a", 50, 1); // lowered under the connections: a new lowest band
     expect(depth.keyOf("a")).toBeLessThan(depth.keyOf("line"));
-    // Keys are dense over all bands: a moves from 1 to 0 and line from 0 to 1; b keeps key 2.
-    expect(new Set(depth.takeChanged())).toEqual(new Set(["a", "line"]));
-    expect(["a", "line", "b"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
+    expect(depth.takeChanged()).toEqual(["a"]);
+    expectOrdered(depth, ["a", "line", "b"]);
   });
 
   it("raises to the end of the band", () => {
@@ -44,17 +48,19 @@ describe("SceneDepth atomicity and bulk load", () => {
     expect(depth.keyOf("y")).toBeGreaterThan(depth.keyOf("x"));
   });
 
-  it("keeps a large band's keys dense and ordered between its neighbouring bands", () => {
+  it("keeps a large band ordered between its neighbouring bands and moves just the raised key", () => {
     const depth = new SceneDepth();
     depth.set("below", 50, 0);
     depth.set("above", 200, 1);
     for (let i = 0; i < 20000; i++) depth.set(`line${i}`, 100, i);
     expect(depth.takeChanged()).toHaveLength(20002);
-    expect(["below", "line0", "line19999", "above"].map((id) => depth.keyOf(id))).toEqual([0, 1, 20000, 20001]);
+    expectOrdered(depth, ["below", ...Array.from({ length: 20000 }, (_, i) => `line${i}`), "above"]);
     depth.set("line0", 100, 20000);
-    expect(["below", "line1", "line0", "above"].map((id) => depth.keyOf(id))).toEqual([0, 1, 20000, 20001]);
+    expectOrdered(depth, ["below", "line1", "line19999", "line0", "above"]);
+    expect(depth.takeChanged()).toEqual(["line0"]);
     depth.set("line0", 201, 20000);
-    expect(["line19999", "above", "line0"].map((id) => depth.keyOf(id))).toEqual([19999, 20000, 20001]);
+    expectOrdered(depth, ["line19999", "above", "line0"]);
+    expect(depth.takeChanged()).toEqual(["line0"]);
   });
 
   it("lists the elements whose own zIndex or order was set, not the ones a renumbering moved", () => {
@@ -64,11 +70,17 @@ describe("SceneDepth atomicity and bulk load", () => {
     depth.set("c", 200, 3);
     expect(depth.takeSet().sort()).toEqual(["a", "b", "c"]);
     depth.takeChanged();
-    depth.set("a", 200, 4); // a raise: b and c move up a rank
-    expect(new Set(depth.takeChanged())).toEqual(new Set(["a", "b", "c"]));
+    // Force a compact relayout before a move within the full key space. Only a got a new order.
+    depth.setSubCount("a", 2 ** 21);
+    depth.takeChanged();
+    depth.set("d", 200, 4);
+    depth.takeSet();
+    depth.takeChanged();
+    depth.set("a", 200, 5);
+    expect(new Set(depth.takeChanged())).toEqual(new Set(["a", "b", "c", "d"]));
     expect(depth.takeSet()).toEqual(["a"]);
     expect(depth.takeSet()).toEqual([]);
-    depth.set("d", 200, 5);
+    depth.set("d", 200, 6);
     depth.delete("d");
     expect(depth.takeSet()).toEqual([]);
   });
@@ -85,7 +97,8 @@ describe("SceneDepth batching", () => {
     expect(depth.takeChanged()).toHaveLength(10000);
     expect(rebuild).toHaveBeenCalledTimes(1);
     expect(depth.keyOf("e0")).toBeGreaterThan(depth.keyOf("e9999"));
-    expect(depth.keyOf("e1")).toBe(0);
+    const ordered = Array.from({ length: 10000 }, (_, i) => `e${i < 5000 ? 2 * i + 1 : 2 * (i - 5000)}`);
+    expectOrdered(depth, ordered);
     expect(depth.peekKey("e0")).toBe(depth.keyOf("e0"));
     expect(rebuild).toHaveBeenCalledTimes(1);
   });
@@ -106,35 +119,36 @@ describe("SceneDepth batching", () => {
     expect(() => depth.keyOf("b")).toThrow();
   });
 
-  it("renumbers only the changed bands while the set of bands stays", () => {
+  it("moves only the raised owner when its band is retained", () => {
     const depth = new SceneDepth();
     depth.set("line", 100, 1);
     depth.set("a", 200, 2);
     depth.set("b", 200, 3);
     depth.takeChanged();
     depth.set("a", 200, 4);
-    expect(new Set(depth.takeChanged())).toEqual(new Set(["a", "b"]));
+    expect(depth.takeChanged()).toEqual(["a"]);
+    expectOrdered(depth, ["line", "b", "a"]);
   });
 });
 
 describe("SceneDepth keys and sub-order width", () => {
-  it("keys owners densely over all bands, so a band's size moves only the bands above it", () => {
+  it("retains neighbouring keys when inserting into a free interval or deleting an owner", () => {
     const depth = new SceneDepth();
     depth.set("group", 50, 1);
     depth.set("line", 100, 2);
     depth.set("a", 200, 3);
     depth.set("b", 200, 4);
     depth.takeChanged();
-    expect(["group", "line", "a", "b"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2, 3]);
+    expectOrdered(depth, ["group", "line", "a", "b"]);
     depth.set("line2", 100, 5);
-    expect(new Set(depth.takeChanged())).toEqual(new Set(["line2", "a", "b"]));
-    expect(["group", "line", "line2", "a", "b"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2, 3, 4]);
+    expect(depth.takeChanged()).toEqual(["line2"]);
+    expectOrdered(depth, ["group", "line", "line2", "a", "b"]);
     depth.delete("group");
-    expect(new Set(depth.takeChanged())).toEqual(new Set(["line", "line2", "a", "b"]));
-    expect(["line", "line2", "a", "b"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2, 3]);
+    expect(depth.takeChanged()).toEqual([]);
+    expectOrdered(depth, ["line", "line2", "a", "b"]);
   });
 
-  it("grows the width from 5 to 7 bits when a root reaches 100 primitives, and keeps the keys dense", () => {
+  it("grows the width from 5 to 7 bits when a root reaches 100 primitives and retains keys that still fit", () => {
     const depth = new SceneDepth();
     depth.set("line", 100, 1);
     depth.set("a", 200, 2);
@@ -143,10 +157,10 @@ describe("SceneDepth keys and sub-order width", () => {
     depth.takeChanged();
     expect(depth.subBits).toBe(5);
     depth.setSubCount("a", 100);
-    // A width change moves no key: the shader's multiplier changes, not the keys.
+    // The existing labels fit at the new sub-order width.
     expect(depth.takeChanged()).toEqual([]);
     expect(depth.subBits).toBe(7);
-    expect(["line", "a", "b"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
+    expectOrdered(depth, ["line", "a", "b"]);
     depth.setSubCount("b", 128);
     depth.takeChanged();
     expect(depth.subBits).toBe(7);
@@ -158,7 +172,7 @@ describe("SceneDepth keys and sub-order width", () => {
     depth.setSubCount("a", 32);
     depth.takeChanged();
     expect(depth.subBits).toBe(5);
-    expect(["line", "a"].map((id) => depth.keyOf(id))).toEqual([0, 1]);
+    expectOrdered(depth, ["line", "a"]);
   });
 
   it("computes one width for a frame that both grows a root and adds roots", () => {
@@ -216,6 +230,76 @@ describe("SceneDepth keys and sub-order width", () => {
     expect(() => depth.takeChanged()).toThrow(/32769 owner elements.*e0 has 129 primitives/);
     depth.delete("overflow");
     expect(() => depth.takeChanged()).not.toThrow();
+  });
+
+  it("restores exact shader-visible ranks on late opt-in and keeps them through moves, delete and resize", () => {
+    const depth = new SceneDepth();
+    depth.set("bottom", 100, 1);
+    depth.set("middle", 200, 1);
+    depth.set("top", 200, 2);
+    depth.takeChanged();
+    const initial = ["bottom", "middle", "top"];
+    const before = initial.map((id) => depth.keyOf(id));
+    expect(before).not.toEqual([0, 1, 2]);
+    expect(depth.preserveDenseKeys()).toBe(true);
+    expect(depth.preserveDenseKeys()).toBe(false);
+    expect(new Set(depth.takeChanged())).toEqual(new Set(initial.filter((_, rank) => before[rank] !== rank)));
+    expect(initial.map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
+    depth.set("bottom", 201, 1);
+    expect(["middle", "top", "bottom"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
+    depth.delete("middle");
+    depth.setSubCount("top", 129);
+    expect(["top", "bottom"].map((id) => depth.keyOf(id))).toEqual([0, 1]);
+    expect(depth.subBits).toBe(8);
+    depth.set("new", 0, 3);
+    expect(["new", "top", "bottom"].map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
+  });
+
+  it("reclaims gaps when a width increase leaves exactly one key per owner", () => {
+    const depth = new SceneDepth();
+    const ids = Array.from({ length: 64 }, (_, i) => `e${i}`);
+    ids.forEach((id, i) => depth.set(id, 100, i));
+    depth.takeChanged();
+    const previous = ids.map((id) => depth.keyOf(id));
+    depth.setSubCount("e0", 65537);
+    expect(depth.subBits).toBe(5);
+    const changed = depth.takeChanged();
+    expect(depth.subBits).toBe(17);
+    expect(new Set(changed)).toEqual(new Set(ids.filter((id, i) => depth.keyOf(id) !== previous[i])));
+    expect(ids.map((id) => depth.keyOf(id))).toEqual(ids.map((_, i) => i));
+    depth.set("e0", 101, 0);
+    expectOrdered(depth, [...ids.slice(1), "e0"]);
+    expect(depth.keyOf("e0")).toBe(63);
+  });
+
+  it("matches the stable order of a reference sort after batched inserts, deletes and moves", () => {
+    const depth = new SceneDepth();
+    const roots = new Map<string, { band: number; order: number; serial: number }>();
+    let state = 0x4adb5;
+    function random(limit: number): number {
+      state = (state * 1664525 + 1013904223) % 2 ** 32;
+      return Math.floor((state / 2 ** 32) * limit);
+    }
+    let serial = 0;
+    for (let frame = 0; frame < 250; frame++) {
+      for (let i = 0; i < 10; i++) {
+        const id = `e${random(150)}`;
+        if (random(4) === 0) {
+          roots.delete(id);
+          depth.delete(id);
+        } else {
+          const band = random(7) / 2 - 2;
+          const order = random(9);
+          roots.set(id, { band, order, serial: serial++ });
+          depth.set(id, band, order);
+        }
+      }
+      const ids = [...roots].sort(([, a], [, b]) => a.band - b.band || a.order - b.order || a.serial - b.serial);
+      expectOrdered(
+        depth,
+        ids.map(([id]) => id)
+      );
+    }
   });
 
   it("sizes the width by the widest root and the room by the number of keys", () => {

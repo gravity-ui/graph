@@ -594,9 +594,10 @@ describe("TranslucentLevels", () => {
     update();
     expect([levels.levelOf("T0"), levels.levelOf("T1")]).toEqual([0, 1]);
     const rebuild = jest.spyOn(levels as unknown as { rebuild: () => boolean }, "rebuild");
-    // Raise O: the dense ranks of the band renumber every translucent element, but their order stands.
+    // Raising O into free space preserves every translucent key and their overlap levels.
     depth.set("O", 200, 2000);
-    expect(flush()).toHaveLength(1001);
+    expect(flush()).toEqual(["O"]);
+    expect(depth.keyOf("O")).toBeGreaterThan(depth.keyOf("T999"));
     expect(levels.pending).toBe(false);
     expect(update()).toBe(false);
     expect(rebuild).not.toHaveBeenCalled();

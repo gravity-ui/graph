@@ -2,7 +2,6 @@ import { MIXED_PATH_MAX_SOURCES, MIXED_PATH_SOURCE_STRIDE } from "../contract";
 
 const SUBPIXEL_GUARD = 1 - 2 ** -16;
 
-type TSceneRootDepth = { key: number; entityType?: string; hidden?: boolean };
 type TPathIdSpan = { first: number; count: number };
 
 /** At most eight sources share the packed address stream. */
@@ -55,19 +54,6 @@ export function canonicalizeMixedSources<T extends { tie: number; chords: number
     if (range.source !== undefined && selectors[range.source] !== range.source)
       ranges[i] = { ...range, source: selectors[range.source] };
   }
-}
-
-/** Pass only roots. A child follows the root's key and plane by construction. */
-export function separatedConnectionDepths(roots: Iterable<TSceneRootDepth>): boolean {
-  let lastConnection = -Infinity;
-  let firstOther = Infinity;
-  for (const { key, entityType, hidden } of roots) {
-    if (hidden) continue;
-    if (!Number.isFinite(key)) return false;
-    if (entityType === "connection") lastConnection = Math.max(lastConnection, key);
-    else firstOther = Math.min(firstOther, key);
-  }
-  return lastConnection !== -Infinity && lastConnection < firstOther;
 }
 
 type TMixedRange<N> = TMixedPathRange | TNativePathRange<N>;

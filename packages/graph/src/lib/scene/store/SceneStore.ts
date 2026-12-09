@@ -327,6 +327,22 @@ export class SceneStore {
     return this.styles;
   }
 
+  /**
+   * @param row The style row ID. Row zero is the default.
+   * @param predicate A test applied to each element currently using the row.
+   * @returns Whether any current user of the row passes the test.
+   */
+  public hasStyleUser(row: number, predicate: (element: TSceneElement) => boolean): boolean {
+    // The implicit default row has no reverse index.
+    const ids = row === 0 ? this.nodes.keys() : this.styleUsers.get(row);
+    if (!ids) return false;
+    for (const id of ids) {
+      const element = this.nodes.get(id)?.element;
+      if (element?.styleId === row && predicate(element)) return true;
+    }
+    return false;
+  }
+
   /** Sets the colour a style's `dim` moves paints towards; a new colour notifies `subscribeStyles` listeners. */
   public setDimColor(color: string): void {
     if (color === this.dimColor) return;
