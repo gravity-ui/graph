@@ -2,7 +2,7 @@ import type { TTranslucentPart, TTranslucentRun } from "../order/translucentOrde
 
 import type { InstanceVisibility, TVisibilitySpan } from "./instanceVisibility";
 
-type TSourceVisibility = Pick<InstanceVisibility, "any" | "changesSince" | "visibilityRevision" | "coverage">;
+export type TSourceVisibility = Pick<InstanceVisibility, "any" | "changesSince" | "visibilityRevision" | "coverage">;
 type TSourceSnapshot = { visibility: TSourceVisibility; revision: number; bridge: boolean };
 type TChanges = readonly (readonly TVisibilitySpan[] | undefined)[];
 type TBounds = TVisibilitySpan & { source: number };

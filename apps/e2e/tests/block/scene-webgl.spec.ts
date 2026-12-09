@@ -510,10 +510,9 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       type TVisibility = { isShown(...args: unknown[]): boolean };
       const backend = scene.layer.getBackend() as unknown as {
         canvas: HTMLCanvasElement;
-        translucentParts: object;
-        orderStamp: readonly number[];
+        translucentPlan: { parts: object; groups: readonly unknown[] };
+        stats: { lastTranslucentOrderMs: number };
         preparedGroups: { ordered: readonly unknown[] };
-        activeGroups: readonly unknown[];
         allBatches(): Iterable<object>;
         visibility: WeakMap<object, TVisibility>;
       };
@@ -576,8 +575,8 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       } finally {
         prototype.isShown = original;
       }
-      const runs = backend.translucentParts;
-      const stamp = backend.orderStamp;
+      const runs = backend.translucentPlan.parts;
+      backend.stats.lastTranslucentOrderMs = -1;
       const states = [];
       for (const target of ["handover-owner", "handover-parent", "part"]) {
         for (const hidden of [true, false]) {
@@ -589,14 +588,15 @@ test.describe("Scene blocks with the WebGL renderer", () => {
           states.push({
             target,
             hidden,
-            sameRuns: backend.translucentParts === runs,
-            sameStamp: backend.orderStamp === stamp,
+            sameRuns: backend.translucentPlan.parts === runs,
+            skippedOrderRebuild: backend.stats.lastTranslucentOrderMs === -1,
             differentBytes: next.reduce((count, value, index) => count + Number(value !== before[index]), 0),
             pixel: Array.from(next.subarray(0, 4)),
           });
         }
       }
       const preparedBeforeRemoval = backend.preparedGroups.ordered.length;
+      backend.stats.lastTranslucentOrderMs = -1;
       for (const id of ["lower-path", "handover-child", "upper-path"]) scene.store.delete(id);
       scene.store.add({
         id: "remaining-rects",
@@ -614,16 +614,18 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         })),
       });
       render();
-      const rawGroups = backend.activeGroups;
+      const orderMsAfterReplacement = backend.stats.lastTranslucentOrderMs;
+      const rawGroups = backend.translucentPlan.groups;
       scene.store.update("remaining-rects", { x: 1 });
       render();
       return {
         edits,
         states,
         preparedBeforeRemoval,
+        orderMsAfterReplacement,
         preparedAfterRemoval: backend.preparedGroups.ordered.length,
         rawGroups: rawGroups.length,
-        sameRawGroups: rawGroups === backend.activeGroups,
+        sameRawGroups: rawGroups === backend.translucentPlan.groups,
         rawPixel: Array.from(pixels().subarray(0, 4)),
         before: Array.from(before.subarray(0, 4)),
         error: gl.getError(),
@@ -631,6 +633,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       };
     }, styleId);
     expect(result.level).toBe("detailed");
+    expect(result.orderMsAfterReplacement).toBeGreaterThanOrEqual(0);
     expect(result.preparedBeforeRemoval).toBeGreaterThan(0);
     expect(result.preparedAfterRemoval).toBe(0);
     expect(result.rawGroups).toBe(0);
@@ -646,7 +649,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
     for (const state of result.states) {
       if (state.target !== "part") {
         expect(state.sameRuns).toBe(true);
-        expect(state.sameStamp).toBe(true);
+        expect(state.skippedOrderRebuild).toBe(true);
       }
       if (state.hidden) {
         expect(state.differentBytes).toBeGreaterThan(0);
@@ -703,7 +706,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       const { scene, scheduler, cameraService } = window.graph;
       const backend = scene.layer.getBackend();
       if (!backend) throw new Error("Missing backend");
-      const probe = backend as typeof backend & { translucentParts: object; orderStamp: object };
+      const probe = backend as typeof backend & { translucentPlan: { parts: object } };
       const gl = backend.canvas.getContext("webgl2");
       if (!gl) throw new Error("WebGL2 unavailable");
       const render = (): void => {
@@ -711,9 +714,9 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         scheduler.performUpdate();
       };
       render();
-      const runs = probe.translucentParts,
-        stamp = probe.orderStamp,
+      const runs = probe.translucentPlan.parts,
         encodes = backend.stats.encodes;
+      backend.stats.lastTranslucentOrderMs = -1;
       const pixel = (x = 14, y = 21): number[] => {
         const rgba = new Uint8Array(4);
         const dpr = gl.drawingBufferWidth / cameraService.getCameraState().width;
@@ -733,8 +736,8 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         render();
         return {
           scale,
-          sameRuns: probe.translucentParts === runs,
-          sameStamp: probe.orderStamp === stamp,
+          sameRuns: probe.translucentPlan.parts === runs,
+          skippedOrderRebuild: backend.stats.lastTranslucentOrderMs === -1,
           encodes: backend.stats.encodes - encodes,
           levels: backend.stats.translucentLevels,
         };
@@ -742,10 +745,10 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       const visible = pixel();
       for (let i = 0; i < 8; i++) scene.store.setStyle(`effect-${i}`, mutedId);
       render();
-      const muted = { pixel: pixel(), sameOrder: probe.translucentParts === runs };
+      const muted = { pixel: pixel(), sameOrder: probe.translucentPlan.parts === runs };
       for (let i = 0; i < 8; i++) scene.store.setStyle(`effect-${i}`, styleId);
       render();
-      const restored = { pixel: pixel(), sameOrder: probe.translucentParts === runs };
+      const restored = { pixel: pixel(), sameOrder: probe.translucentPlan.parts === runs };
       scene.store.replaceStyles(new Map([[styleId, { base: { glow: { visible: false } } }]]));
       render();
       const hidden = { pixel: pixel(), body: pixel(13, 45), levels: backend.stats.translucentLevels };
@@ -754,7 +757,8 @@ test.describe("Scene blocks with the WebGL renderer", () => {
       );
       render();
       const revealed = { pixel: pixel(), levels: backend.stats.translucentLevels };
-      const beforeRaise = probe.translucentParts;
+      const beforeRaise = probe.translucentPlan.parts;
+      backend.stats.lastTranslucentOrderMs = -1;
       scene.store.update("effect-0", { zIndex: 300 });
       render();
       return {
@@ -765,7 +769,8 @@ test.describe("Scene blocks with the WebGL renderer", () => {
         hidden,
         revealed,
         raised: pixel(),
-        changedOrder: probe.translucentParts !== beforeRaise,
+        changedOrder: probe.translucentPlan.parts !== beforeRaise,
+        orderMsAfterRaise: backend.stats.lastTranslucentOrderMs,
         encodes: backend.stats.encodes - encodes,
         error: gl.getError(),
       };
@@ -776,7 +781,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
     expect(result.revealed.levels).toBeGreaterThan(0);
     for (const frame of result.frames) {
       expect(frame.sameRuns, JSON.stringify(frame)).toBe(true);
-      expect(frame.sameStamp).toBe(true);
+      expect(frame.skippedOrderRebuild).toBe(true);
       expect(frame.encodes).toBe(0);
     }
     expect(Math.abs(result.visible[0] - 64)).toBeLessThanOrEqual(2);
@@ -786,6 +791,7 @@ test.describe("Scene blocks with the WebGL renderer", () => {
     expect(result.revealed.pixel).toEqual(result.visible);
     expect(result.encodes).toBe(0);
     expect(result.changedOrder).toBe(true);
+    expect(result.orderMsAfterRaise).toBeGreaterThanOrEqual(0);
     expect(result.raised[0]).toBeGreaterThan(result.raised[2]);
     expect(result.error).toBe(0);
   });
