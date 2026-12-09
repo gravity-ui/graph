@@ -453,7 +453,7 @@ test("reconnecting a resident line reuses its order and mixed plan, while paint 
       mixedOrder?: object | null;
       pathGroupsOf: Map<string, Set<{ lines: { ranges: { revision: number } } }>>;
     };
-    const currentMixedPlan = () => probe.mixedPlan?.plan;
+    const currentMixedPlan = (): object | undefined => probe.mixedPlan?.plan;
     // Route the small fixture through the same mixed pass as a large graph.
     probe.hasMixedVertexWork = () => true;
     const prepare = probe.prepareMixedPlane;

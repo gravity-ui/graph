@@ -183,7 +183,10 @@ export class SceneDepth {
     return ids;
   }
 
-  /** Switches even an already populated scene before its next flush. A renderer replay starts with a new allocator. */
+  /**
+   * Switches even an already populated scene before its next flush. A renderer replay starts with a new allocator.
+   * @returns True when this call enables dense keys, false when they were already enabled.
+   */
   public preserveDenseKeys(): boolean {
     if (this.denseOffsets) return false;
     this.denseOffsets = new Map();

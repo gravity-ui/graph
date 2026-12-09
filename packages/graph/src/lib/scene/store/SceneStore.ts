@@ -326,7 +326,11 @@ export class SceneStore {
     return this.styles;
   }
 
-  /** Whether an element drawing with this style row matches the predicate. */
+  /**
+   * @param row The style row ID. Row zero is the default.
+   * @param predicate A test applied to each element currently using the row.
+   * @returns Whether any current user of the row passes the test.
+   */
   public hasStyleUser(row: number, predicate: (element: TSceneElement) => boolean): boolean {
     // The implicit default row has no reverse index.
     const ids = row === 0 ? this.nodes.keys() : this.styleUsers.get(row);
