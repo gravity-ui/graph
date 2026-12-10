@@ -435,7 +435,9 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly idlePathGroups = new Map<string, TPathGroup>();
   private nextPathGroupId = 0;
   private readonly alphaModel: Model;
-  private readonly framePlan = new FramePlan();
+  // Publish only after device submission; an interrupted frame can reuse its scratch plan on retry.
+  private framePlan = new FramePlan();
+  private pendingPlan = new FramePlan();
   private readonly executor: FrameExecutor;
   private frameConnections?: Framebuffer;
   private frameTarget?: ReturnType<typeof createMultisampleTarget>;
@@ -657,18 +659,26 @@ class WebGLSceneBackend implements ISceneBackend {
       return false;
     }
     const start = performance.now();
-    const directTranslucent = this.prepareFramePlan(frame);
-    const plan = this.framePlan;
-    this.executor.execute(
-      plan,
-      frame,
-      this.subs,
-      this.dimFloats,
-      this.alphaModel,
-      this.mixedComposite,
-      this.frameConnections,
-      this.frameTarget
-    );
+    const plan = this.pendingPlan;
+    let directTranslucent: boolean;
+    try {
+      directTranslucent = this.prepareFramePlan(frame);
+      this.executor.execute(
+        plan,
+        frame,
+        this.subs,
+        this.dimFloats,
+        this.alphaModel,
+        this.mixedComposite,
+        this.frameConnections,
+        this.frameTarget
+      );
+    } catch (error) {
+      this.executor.clear();
+      throw error;
+    }
+    this.pendingPlan = this.framePlan;
+    this.framePlan = plan;
     this.stats.drawCalls = plan.drawCalls;
     this.stats.instances = plan.instanceCount;
     this.stats.translucentDrawCalls = plan.translucentDrawCalls;
@@ -865,7 +875,7 @@ class WebGLSceneBackend implements ISceneBackend {
         ? this.strokeTarget()
         : undefined;
     this.frameConnections = mixed?.target;
-    const plan = this.framePlan;
+    const plan = this.pendingPlan;
     plan.begin(Boolean(mixed));
     if (mixed) this.planConnections(frame, mixed, nativeRuns);
     plan.beginOpaque(Boolean(this.frameTarget));
@@ -3383,9 +3393,9 @@ class WebGLSceneBackend implements ISceneBackend {
 
   /** Custom fragment depths see opaque depth alone. Replaying unions later only writes depth. */
   private planDepth(frame: TSceneFrame, draws: readonly TDraw[], opaque: boolean): void {
-    this.framePlan.beginDepth(opaque);
+    this.pendingPlan.beginDepth(opaque);
     this.planDraws(draws, frame);
-    this.framePlan.endDepth(opaque);
+    this.pendingPlan.endDepth(opaque);
   }
 
   private planInstances(
@@ -3397,7 +3407,7 @@ class WebGLSceneBackend implements ISceneBackend {
     curveStep = 0
   ): void {
     if (!count) return;
-    this.framePlan.instances(target.model.id, first, count, vertices, curveStep);
+    this.pendingPlan.instances(target.model.id, first, count, vertices, curveStep);
     this.executor.bind(target, uniforms);
   }
 
