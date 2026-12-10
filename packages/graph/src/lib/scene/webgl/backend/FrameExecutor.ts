@@ -19,6 +19,8 @@ export class FrameExecutor {
   private readonly targets: TInstancePointerTarget[] = [];
   private readonly uniforms: TUniforms[] = [];
   private bound = 0;
+  private activePass?: RenderPass;
+  private parentPass?: RenderPass;
   private readonly viewport = [0, 0];
   private readonly camera = [0, 0, 1];
 
@@ -43,8 +45,6 @@ export class FrameExecutor {
     target: ReturnType<typeof createMultisampleTarget>
   ): void {
     // A scene or connection command opens the pass before any draws; a depth pass temporarily replaces it.
-    let pass!: RenderPass;
-    let parent!: RenderPass;
     let draw = 0;
     this.viewport[0] = frame.width;
     this.viewport[1] = frame.height;
@@ -54,9 +54,10 @@ export class FrameExecutor {
     const level = frame.level === undefined ? 0 : LEVEL_BIT[frame.level];
     for (let i = 0; i < plan.count; i++) {
       const command = plan.commands[i];
+      const pass = this.activePass!;
       switch (command.op) {
         case "connections":
-          pass = this.device.beginRenderPass({
+          this.activePass = this.device.beginRenderPass({
             framebuffer: connections,
             clearColor: CLEAR,
             clearDepth: false,
@@ -65,7 +66,7 @@ export class FrameExecutor {
           break;
         case "multisampleScene":
         case "scene":
-          pass = this.device.beginRenderPass({
+          this.activePass = this.device.beginRenderPass({
             framebuffer: command.op === "multisampleScene" ? target?.framebuffer : undefined,
             clearColor: CLEAR,
             clearDepth: 0,
@@ -81,6 +82,7 @@ export class FrameExecutor {
           break;
         case "end":
           pass.end();
+          this.activePass = undefined;
           break;
         case "cover":
           this.gl.enable(SAMPLE_ALPHA_TO_COVERAGE);
@@ -99,18 +101,19 @@ export class FrameExecutor {
           break;
         case "opaqueDepth":
         case "unionDepth":
-          parent = pass;
-          pass = this.device.beginRenderPass({
-            framebuffer: parent.props.framebuffer,
+          this.activePass = this.device.beginRenderPass({
+            framebuffer: pass.props.framebuffer,
             clearColor: false,
             clearDepth: command.op === "opaqueDepth" ? 0 : false,
             clearStencil: false,
             parameters: { colorMask: 0 },
           });
+          this.parentPass = pass;
           break;
         case "endDepth":
           pass.end();
-          pass = parent;
+          this.activePass = this.parentPass;
+          this.parentPass = undefined;
           break;
         case "instances": {
           const batch = this.targets[draw];
@@ -140,6 +143,15 @@ export class FrameExecutor {
 
   public clear(): void {
     this.targets.length = this.uniforms.length = this.bound = 0;
+    const pass = this.activePass;
+    const parent = this.parentPass;
+    this.activePass = this.parentPass = undefined;
+    // Ending a luma pass restores its saved WebGL state. Unwind a depth pass before its parent.
+    try {
+      pass?.end();
+    } finally {
+      parent?.end();
+    }
   }
 
   /**

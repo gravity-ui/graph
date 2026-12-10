@@ -674,6 +674,12 @@ class WebGLSceneBackend implements ISceneBackend {
         this.frameTarget
       );
     } catch (error) {
+      // The CPU address list may already reflect a write that never reached the GPU.
+      for (const batch of this.gatheredDraws.keys()) {
+        if (batch.pathRecords) batch.pathRecords.ids = new PathDrawIds();
+      }
+      this.gatheredDraws.clear();
+      this.gatherBatches.length = 0;
       this.executor.clear();
       throw error;
     }
