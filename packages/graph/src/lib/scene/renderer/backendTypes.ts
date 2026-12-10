@@ -1,6 +1,7 @@
 import type { TSceneLevel } from "../../../services/scene/types";
 import type { SceneStore } from "../store/SceneStore";
 import type { TSceneChange, TSceneStyle, TSceneTextPolicy } from "../types";
+import type { TFramePlanSnapshot } from "../webgl/backend/FramePlan";
 
 /**
  * The camera scale and text policy that texts are laid out for: a camera-aware text's lines depend on both
@@ -119,6 +120,8 @@ export interface ISceneBackend {
   setStyles(styles: readonly TSceneStyle[]): void;
   /** Returns true while an animated effect is visible. */
   draw(frame: TSceneFrame): boolean;
+  /** Snapshot of the last submitted WebGL plan for renderer diagnostics. */
+  debugFramePlan?(): TFramePlanSnapshot;
   dispose(): void;
 }
 

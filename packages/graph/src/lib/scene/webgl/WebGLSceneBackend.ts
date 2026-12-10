@@ -1,7 +1,7 @@
-import { Buffer, Texture, getAttributeInfosFromLayouts, luma } from "@luma.gl/core";
-import type { Device, Framebuffer, RenderPass } from "@luma.gl/core";
+import { Buffer, Texture, luma } from "@luma.gl/core";
+import type { Device, Framebuffer } from "@luma.gl/core";
 import { DynamicBuffer, Model } from "@luma.gl/engine";
-import { WEBGLBuffer, WEBGLTexture, WEBGLVertexArray, webgl2Adapter, withGLParameters } from "@luma.gl/webgl";
+import { WEBGLTexture, webgl2Adapter, withGLParameters } from "@luma.gl/webgl";
 import { untracked, effect as watch } from "@preact/signals-core";
 
 import { turnedPolylineStrokes } from "../../../components/canvas/connections/geometry/utils/polylineStroke";
@@ -11,7 +11,7 @@ import type { TTileRect } from "../../culling/TileIndex";
 import { pathEffectId, toPathEffect } from "../effects/PathEffect";
 import { isSceneEffectActive } from "../effects/scaleRange";
 import type { TSceneEffectScaleRange } from "../effects/types";
-import { LEVEL_BIT, isOnLevel } from "../levels";
+import { isOnLevel } from "../levels";
 import type {
   ISceneBackend,
   TCreateSceneBackend,
@@ -29,6 +29,9 @@ import { DEFAULT_TEXT_POLICY, resolveTextSize } from "../text/textPlacement";
 import type { TSceneChange, TSceneElement, TScenePrimitive, TSceneStyle, TSceneTextPolicy } from "../types";
 import { readColorRgba } from "../utils/colorAlpha";
 
+import { FrameExecutor } from "./backend/FrameExecutor";
+import { FramePlan } from "./backend/FramePlan";
+import type { TFramePlanSnapshot } from "./backend/FramePlan";
 import {
   classifyPrimitives,
   removeInstances,
@@ -46,7 +49,6 @@ import type {
   TPass,
   TPathGroup,
   TPathRecords,
-  TPointer,
   TTextureName,
   TTranslucentWrite,
   TUniforms,
@@ -87,8 +89,6 @@ import {
   RECT_PROGRAM,
   TEXTURE_USAGE,
   TRIANGLE_PROGRAM,
-  WRITE_ALL,
-  WRITE_ALPHA,
   compilerLog,
   isLinked,
   vec4Layout,
@@ -201,8 +201,6 @@ type TTranslucentGlyphs = { instances: Float32Array; subs: Float32Array };
 
 /** Curves are tessellated once, for scales up to 2. */
 const PATH_BUCKET = scaleBucket(2);
-
-const GL_SAMPLE_ALPHA_TO_COVERAGE = 0x809e;
 
 /** The translucent glyphs of an element whose texts kept their instances: none, its texts are all opaque. */
 const NO_GLYPHS: TTranslucentGlyphs = { instances: new Float32Array(0), subs: new Float32Array(0) };
@@ -338,7 +336,8 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly opaqueFrameDraws: TDraw[] = [];
   private readonly translucentFrameDraws: TDraw[] = [];
   private cullingDrawCount = 0;
-  private readonly gatheredDraws = new Map<TBatch, { draws: TDraw[]; count: number }>();
+  private readonly gatheredDraws = new Map<TBatch, { batch: TBatch; draws: TDraw[]; count: number }>();
+  private readonly gatherBatches: { batch: TBatch; draws: TDraw[]; count: number }[] = [];
   private cullingBatch?: TBatch;
   private cullingDraws: TDraw[] = [];
   private readonly cullingOptions: { curveChords?: 8 } = {};
@@ -436,6 +435,16 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly idlePathGroups = new Map<string, TPathGroup>();
   private nextPathGroupId = 0;
   private readonly alphaModel: Model;
+  private readonly framePlan = new FramePlan();
+  private readonly executor: FrameExecutor;
+  private frameConnections?: Framebuffer;
+  private frameTarget?: ReturnType<typeof createMultisampleTarget>;
+  private readonly customDepth: TCustomDepth = { opaque: [], unions: [], withUnions: true };
+  private readonly mixedNativeRuns: TDraw[][] = [];
+  private readonly stockRuns: TDraw[][] = [];
+  private readonly mixedOpaqueDraws: TDraw[] = [];
+  private readonly mixedTranslucentDraws: TDraw[] = [];
+  private readonly gatherPasses: TDraw[][] = [];
 
   private readonly translucentPlan = new TranslucentPlan<TBatch>();
   private readonly levels = this.translucentPlan.levels;
@@ -543,6 +552,7 @@ class WebGLSceneBackend implements ISceneBackend {
       },
       { signal: listeners.signal }
     );
+    this.executor = new FrameExecutor(device, gl);
     this.alphaModel = new Model(device, {
       id: "alpha",
       vs: ALPHA_VERTEX,
@@ -647,6 +657,53 @@ class WebGLSceneBackend implements ISceneBackend {
       return false;
     }
     const start = performance.now();
+    const directTranslucent = this.prepareFramePlan(frame);
+    const plan = this.framePlan;
+    this.executor.execute(
+      plan,
+      frame,
+      this.subs,
+      this.dimFloats,
+      this.alphaModel,
+      this.mixedComposite,
+      this.frameConnections,
+      this.frameTarget
+    );
+    this.stats.drawCalls = plan.drawCalls;
+    this.stats.instances = plan.instanceCount;
+    this.stats.translucentDrawCalls = plan.translucentDrawCalls;
+    if (this.frames++ === 0) this.stats.firstFrameMs = performance.now() - start;
+    const refine = this.translucentPlan.refinement.record(
+      frame,
+      directTranslucent ? this.stats.translucentDrawCalls : 0,
+      this.stockActivityRevision
+    );
+    return this.frameAnimated || refine;
+  }
+
+  public debugFramePlan(): TFramePlanSnapshot {
+    return this.framePlan.snapshot();
+  }
+
+  private prepareOpaqueDraws(frame: TSceneFrame): TDraw[] {
+    const opaqueDraws = this.opaqueFrameDraws;
+    this.cullingDrawCount = 0;
+    for (const batch of this.passBatches("opaque")) {
+      if (!batch.pathRecords && batch.ranges.count) {
+        batch.opaqueVisibility ??= new OpaqueVisibility(
+          batch.companion?.kind === "subs" ? "glyph" : batch.ranges.floats === TRIANGLE_FLOATS ? "triangle" : "rect"
+        );
+        const stateRevision = this.opaqueOwnerRevision + this.visibilityStateRevision;
+        if (!batch.opaqueVisibility.any(batch.ranges, this.table.data, this.styles.data, frame, stateRevision))
+          continue;
+      }
+      this.appendVisibleDraws(opaqueDraws, batch, frame, 0, batch.ranges.count);
+    }
+    opaqueDraws.length = this.cullingDrawCount;
+    return opaqueDraws;
+  }
+
+  private prepareFramePlan(frame: TSceneFrame): boolean {
     const previous = this.previousPathFrame;
     this.stablePathView = previous !== undefined && sameViewport(previous, frame);
     this.previousPathFrame = frame;
@@ -676,14 +733,14 @@ class WebGLSceneBackend implements ISceneBackend {
       }
       this.visibilityOwners.clear();
     }
+    return this.planBatches(frame);
+  }
+
+  private planBatches(frame: TSceneFrame): boolean {
     // Resident paths never sort: upload their local changes and prepare exact visibility before building buckets.
     let uploadKind = this.uploadPaths(frame);
-    let hasStrokeUnion = false;
-    let hasCustomDepth = false;
     for (const group of this.pathGroups.values()) {
       this.setEffectUniforms(group, frame.scale);
-      hasStrokeUnion ||= Boolean(group.strokeUnion && group.users);
-      hasCustomDepth ||= Boolean(group.writesDepth && group.effectActive);
     }
     this.overviewFrame = this.useOverviewCurves(frame);
     this.frameAnimated = false;
@@ -699,20 +756,7 @@ class WebGLSceneBackend implements ISceneBackend {
       const kind = this.upload(batch);
       if (UPLOAD_COST[kind] > UPLOAD_COST[uploadKind]) uploadKind = kind;
     }
-    const opaqueDraws = this.opaqueFrameDraws;
-    this.cullingDrawCount = 0;
-    for (const batch of this.passBatches("opaque")) {
-      if (!batch.pathRecords && batch.ranges.count) {
-        batch.opaqueVisibility ??= new OpaqueVisibility(
-          batch.companion?.kind === "subs" ? "glyph" : batch.ranges.floats === TRIANGLE_FLOATS ? "triangle" : "rect"
-        );
-        const stateRevision = this.opaqueOwnerRevision + this.visibilityStateRevision;
-        if (!batch.opaqueVisibility.any(batch.ranges, this.table.data, this.styles.data, frame, stateRevision))
-          continue;
-      }
-      this.appendVisibleDraws(opaqueDraws, batch, frame, 0, batch.ranges.count);
-    }
-    opaqueDraws.length = this.cullingDrawCount;
+    const opaqueDraws = this.prepareOpaqueDraws(frame);
     const translucentDraws = this.prepareTranslucentDraws(frame, stockOrder);
     const directTranslucent = translucentDraws !== this.translucentFrameDraws;
     this.cullingBatch = undefined;
@@ -732,23 +776,15 @@ class WebGLSceneBackend implements ISceneBackend {
       stockPhysical ? this.stockPhysicalDraws : translucentDraws,
       stockPhysical
     );
-    const nativeRuns: TDraw[][] = [];
-    for (const command of mixed?.plan.commands ?? []) {
-      // Individual passes prevent gather's local merging from crossing a stock window.
-      if (command.native) nativeRuns.push([this.frameDraw(command.native, command.first, command.count)]);
-    }
-    const upperOpaque = mixed
-      ? mixed.plan.upperOpaque.map((draw) => this.frameDraw(draw.batch, draw.first, draw.count, draw.curveDetail))
-      : opaqueDraws;
+    if (!mixed) this.mixedOpaqueDraws.length = this.mixedTranslucentDraws.length = 0;
+    const nativeRuns = this.nativeRuns(mixed?.plan.commands, this.mixedNativeRuns);
+    const upperOpaque = mixed ? this.copyDraws(mixed.plan.upperOpaque, this.mixedOpaqueDraws) : opaqueDraws;
     let upperTranslucent = mixed
-      ? mixed.plan.upperTranslucent.map((draw) => this.frameDraw(draw.batch, draw.first, draw.count, draw.curveDetail))
+      ? this.copyDraws(mixed.plan.upperTranslucent, this.mixedTranslucentDraws)
       : translucentDraws;
     const grouped = !mixed && directTranslucent;
     const stock = this.prepareStockPaths(upperTranslucent, grouped ? this.preparedGroups.ordered : undefined);
-    const stockNativeRuns: TDraw[][] = [];
-    for (const command of stock?.plan.commands ?? []) {
-      if (command.native) stockNativeRuns.push([this.frameDraw(command.native, command.first, command.count)]);
-    }
+    const stockNativeRuns = this.nativeRuns(stock?.plan.commands, this.stockRuns);
     if (grouped && !stock) {
       // The fallback gather rewrites physical path offsets in place. Keep retained commands in physical coordinates.
       upperTranslucent = this.translucentFrameDraws;
@@ -761,11 +797,14 @@ class WebGLSceneBackend implements ISceneBackend {
       upperTranslucent.length = translucentDraws.length;
     }
     this.frameDrawPool.length = this.frameDrawCount;
-    const addressUpload = this.gatherPathDraws([
-      ...nativeRuns,
-      upperOpaque,
-      ...(stock ? stockNativeRuns : [upperTranslucent]),
-    ]);
+    const passes = this.gatherPasses;
+    let passCount = 0;
+    for (const run of nativeRuns) passes[passCount++] = run;
+    passes[passCount++] = upperOpaque;
+    if (stock) for (const run of stockNativeRuns) passes[passCount++] = run;
+    else passes[passCount++] = upperTranslucent;
+    passes.length = passCount;
+    const addressUpload = this.gatherPathDraws(passes);
     if (mixed && UPLOAD_COST[mixed.upload] > UPLOAD_COST[uploadKind]) uploadKind = mixed.upload;
     if (stock && UPLOAD_COST[stock.upload] > UPLOAD_COST[uploadKind]) uploadKind = stock.upload;
     if (UPLOAD_COST[addressUpload] > UPLOAD_COST[uploadKind]) uploadKind = addressUpload;
@@ -773,58 +812,75 @@ class WebGLSceneBackend implements ISceneBackend {
     this.stats.lastUploadBytes = this.frameUploadBytes;
     this.stats.lastUploadWrites = this.frameUploadWrites;
     this.stats.uploadBytes += this.frameUploadBytes;
-    this.stats.drawCalls = 0;
-    this.stats.translucentDrawCalls = 0;
-    this.stats.instances = 0;
+    this.planPasses(frame, mixed, nativeRuns, upperOpaque, upperTranslucent, stock, stockNativeRuns);
+    return directTranslucent;
+  }
 
+  private copyDraws(input: readonly TDraw[], out: TDraw[]): TDraw[] {
+    for (let i = 0; i < input.length; i++) {
+      const d = input[i];
+      out[i] = this.frameDraw(d.batch, d.first, d.count, d.curveDetail);
+    }
+    out.length = input.length;
+    return out;
+  }
+
+  private nativeRuns(commands: TPreparedMixed["plan"]["commands"] | undefined, out: TDraw[][]): TDraw[][] {
+    let count = 0;
+    if (commands)
+      for (const cmd of commands) {
+        if (!cmd.native) continue;
+        const run = out[count] ?? (out[count] = []);
+        count++;
+        run[0] = this.frameDraw(cmd.native, cmd.first, cmd.count);
+      }
+    out.length = count;
+    return out;
+  }
+
+  private planPasses(
+    frame: TSceneFrame,
+    mixed: TPreparedMixed | undefined,
+    nativeRuns: TDraw[][],
+    upperOpaque: TDraw[],
+    upperTranslucent: TDraw[],
+    stock: TPreparedStock | undefined,
+    stockNativeRuns: TDraw[][]
+  ): void {
+    let hasStrokeUnion = false;
+    let hasCustomDepth = false;
+    for (const group of this.pathGroups.values()) {
+      hasStrokeUnion ||= Boolean(group.strokeUnion && group.users);
+      hasCustomDepth ||= Boolean(group.writesDepth && group.effectActive);
+    }
     if (this.multisampleTarget && !hasStrokeUnion) {
       this.multisampleTarget.target?.destroy();
       this.multisampleTarget = undefined;
     }
     // Native stroke unions need multiple depth samples even when the browser supplies a single-sample canvas.
-    const target =
+    this.frameTarget =
       !this.defaultMultisampled &&
       hasStrokeUnion &&
       upperTranslucent.some(({ batch }) => this.pathBatchGroups.get(batch)?.strokeUnion)
         ? this.strokeTarget()
         : undefined;
-    const pass = mixed
-      ? this.beginMixedScene(frame, mixed, nativeRuns)
-      : this.device.beginRenderPass({
-          framebuffer: target?.framebuffer,
-          clearColor: [0, 0, 0, 0],
-          clearDepth: 0,
-          clearStencil: false,
-        });
-    this.gl.enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    this.drawPrepared(pass, upperOpaque, frame);
-    this.gl.disable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    if (upperOpaque.length > 0) {
-      pass.setParameters({ colorMask: WRITE_ALPHA });
-      this.alphaModel.draw(pass);
-      pass.setParameters({ colorMask: WRITE_ALL });
-      this.stats.drawCalls += 1;
+    this.frameConnections = mixed?.target;
+    const plan = this.framePlan;
+    plan.begin(Boolean(mixed));
+    if (mixed) this.planConnections(frame, mixed, nativeRuns);
+    plan.beginOpaque(Boolean(this.frameTarget));
+    this.planDraws(upperOpaque, frame);
+    plan.beginTranslucent(upperOpaque.length > 0);
+    const depth = hasStrokeUnion && hasCustomDepth ? this.customDepth : undefined;
+    if (depth) {
+      depth.opaque = upperOpaque;
+      depth.unions.length = 0;
+      depth.withUnions = true;
     }
-    // Translucent primitives blend over each other in scene order wherever they overlap, across programs: level by
-    // level, step by step, one instanced draw per program and range. Depth orders them against the
-    // opaque pass.
-    const beforeTranslucent = this.stats.drawCalls;
-    const customDepth: TCustomDepth | undefined =
-      hasStrokeUnion && hasCustomDepth ? { opaque: upperOpaque, unions: [], withUnions: true } : undefined;
-    if (stock) this.drawStockPaths(pass, stock, stockNativeRuns, frame, customDepth);
-    else this.drawPrepared(pass, upperTranslucent, frame, customDepth);
-    this.stats.translucentDrawCalls += this.stats.drawCalls - beforeTranslucent;
-    pass.end();
-    target?.resolve();
-    this.device.submit();
-
-    if (this.frames++ === 0) this.stats.firstFrameMs = performance.now() - start;
-    const refine = this.translucentPlan.refinement.record(
-      frame,
-      directTranslucent ? this.stats.translucentDrawCalls : 0,
-      this.stockActivityRevision
-    );
-    return this.frameAnimated || refine;
+    if (stock) this.planStockPaths(stock, stockNativeRuns, frame, depth);
+    else this.planDraws(upperTranslucent, frame, depth);
+    plan.end(Boolean(this.frameTarget));
+    if (depth) depth.unions.length = 0;
   }
 
   private strokeTarget(): ReturnType<typeof createMultisampleTarget> {
@@ -845,6 +901,13 @@ class WebGLSceneBackend implements ISceneBackend {
     this.disposed = true;
     this.mixedBands.clear();
     this.gatheredDraws.clear();
+    this.executor.clear();
+    this.gatherBatches.length = this.gatherPasses.length = 0;
+    this.mixedNativeRuns.length = this.stockRuns.length = 0;
+    this.mixedOpaqueDraws.length = this.mixedTranslucentDraws.length = 0;
+    this.customDepth.opaque = [];
+    this.customDepth.unions.length = 0;
+    this.frameTarget = this.frameConnections = undefined;
     this.frameDrawPool.length = 0;
     this.opaqueFrameDraws.length = this.translucentFrameDraws.length = 0;
     this.cullingDraws = [];
@@ -2291,57 +2354,6 @@ class WebGLSceneBackend implements ISceneBackend {
     };
   };
 
-  /**
-   * Points the batch's per-instance attributes at instance `first`. WebGL 2 has no base instance, so a run that starts
-   * inside the instance buffer moves the attribute offsets in the model's vertex array; the formats are float32.
-   */
-  private pointInstances(batch: TInstancePointerTarget, first: number): void {
-    if (batch.pointedAt === first) return;
-    const vertexArray = batch.model.vertexArray;
-    if (!(vertexArray instanceof WEBGLVertexArray)) throw new Error("The scene backend needs a WebGL vertex array");
-    batch.pointers ??= this.instancePointers(batch);
-    const { gl } = this;
-    gl.bindVertexArray(vertexArray.handle);
-    for (const { buffer, attributes } of batch.pointers) {
-      const target = buffer.buffer;
-      if (!(target instanceof WEBGLBuffer)) throw new Error("The scene backend needs WebGL buffers");
-      gl.bindBuffer(gl.ARRAY_BUFFER, target.handle);
-      for (const { location, components, byteOffset, stride } of attributes) {
-        gl.vertexAttribPointer(location, components, gl.FLOAT, false, stride, byteOffset + first * stride);
-      }
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    gl.bindVertexArray(null);
-    batch.pointedAt = first;
-  }
-
-  /**
-   * The pointers luma sets for the batch's per-instance attributes (`WEBGLVertexArray.setBuffer`), per buffer. Each
-   * must be a float32 attribute, neither integer nor normalized: `pointInstances` re-points them as such.
-   */
-  private instancePointers(batch: TInstancePointerTarget): { buffer: DynamicBuffer; attributes: TPointer[] }[] {
-    const infos = Object.values(getAttributeInfosFromLayouts(batch.model.pipeline.shaderLayout, [...batch.layout]));
-    return batch.instanceBuffers.map(({ name, buffer }) => ({
-      buffer,
-      attributes: infos
-        .filter((info) => info.bufferName === name)
-        .map((info) => {
-          if (info.bufferDataType !== "float32" || info.integer || info.normalized) {
-            throw new Error(
-              `The scene backend re-points ${info.attributeName} of ${batch.model.id} as float32, but it is ` +
-                `${info.bufferDataType}${info.integer ? " integer" : ""}${info.normalized ? " normalized" : ""}`
-            );
-          }
-          return {
-            location: info.location,
-            components: info.bufferComponents,
-            byteOffset: info.byteOffset,
-            stride: info.byteStride,
-          };
-        }),
-    }));
-  }
-
   /** The group's extra width (0 without an effect) and its effect's `u_<name>` values. */
   private setEffectUniforms(group: TPathGroup, scale: number): void {
     const { effect } = group;
@@ -3075,8 +3087,7 @@ class WebGLSceneBackend implements ISceneBackend {
     return { plan, draw, upload, lineRange: overview ? undefined : plan.lineRange };
   }
 
-  private drawStockPaths(
-    pass: RenderPass,
+  private planStockPaths(
     { plan, draw, lineRange }: TPreparedStock,
     nativeRuns: readonly TDraw[][],
     frame: TSceneFrame,
@@ -3087,24 +3098,17 @@ class WebGLSceneBackend implements ISceneBackend {
     // A line needs just the first four strip vertices. Bound the extra submissions to two for the entire plan.
     const split =
       lineRange && lineRange.count * (vertices - 4) >= MIN_MIXED_CONNECTION_VERTICES ? lineRange : undefined;
-    const submit = (first: number, end: number): void => {
-      if (first === end) return;
-      this.pointInstances(draw, first);
-      this.drawInstances(pass, draw, frame, end - first);
-    };
     let nativeIndex = 0;
     for (const command of plan.commands) {
-      if (command.native) this.drawPrepared(pass, nativeRuns[nativeIndex++], frame, customDepth);
+      if (command.native) this.planDraws(nativeRuns[nativeIndex++], frame, customDepth);
       else {
         const first = draw.ids.offset(command.first);
         const end = draw.ids.offset(command.first + command.count);
         if (split && first <= split.first && split.first + split.count <= end) {
-          submit(first, split.first);
-          draw.model.setVertexCount(4);
-          submit(split.first, split.first + split.count);
-          draw.model.setVertexCount(vertices);
-          submit(split.first + split.count, end);
-        } else submit(first, end);
+          this.planInstances(draw, draw.uniforms, first, split.first - first, vertices);
+          this.planInstances(draw, draw.uniforms, split.first, split.count, 4);
+          this.planInstances(draw, draw.uniforms, split.first + split.count, end - split.first - split.count, vertices);
+        } else this.planInstances(draw, draw.uniforms, first, end - first, vertices);
       }
     }
   }
@@ -3199,32 +3203,21 @@ class WebGLSceneBackend implements ISceneBackend {
     });
   }
 
-  private beginMixedScene(
+  private planConnections(
     frame: TSceneFrame,
     { plan, draw, target }: TPreparedMixed,
     nativeRuns: readonly TDraw[][]
-  ): RenderPass {
-    const clear = {
-      clearColor: [0, 0, 0, 0] as [number, number, number, number],
-      clearDepth: 0,
-      clearStencil: false as const,
-    };
+  ): void {
     Object.assign(draw.uniforms, plan.effectUniforms);
     this.setPathSources(draw, plan.sources);
-    const connectionPass = this.device.beginRenderPass({ ...clear, clearDepth: false, framebuffer: target });
     let nativeIndex = 0;
     for (const command of plan.commands) {
-      if (command.native) this.drawPrepared(connectionPass, nativeRuns[nativeIndex++], frame);
+      if (command.native) this.planDraws(nativeRuns[nativeIndex++], frame);
       else {
         const first = draw.ids.offset(command.first);
-        this.pointInstances(draw, first);
-        this.drawInstances(connectionPass, draw, frame, draw.ids.offset(command.first + command.count) - first);
+        this.planInstances(draw, draw.uniforms, first, draw.ids.offset(command.first + command.count) - first);
       }
     }
-    connectionPass.end();
-    // Count the lower blended draws before the fullscreen composite and the upper opaque pass.
-    this.stats.translucentDrawCalls = this.stats.drawCalls;
-
     // An ordinary fullscreen draw replicates the lower premultiplied color into each default sample.
     const color = target.colorAttachments[0].texture;
     this.mixedComposite ??= new Model(this.device, {
@@ -3235,10 +3228,6 @@ class WebGLSceneBackend implements ISceneBackend {
       vertexCount: 3,
     });
     this.mixedComposite.setBindings({ graph_connectionColor: color });
-    const pass = this.device.beginRenderPass(clear);
-    this.mixedComposite.draw(pass);
-    this.stats.drawCalls += 1;
-    return pass;
   }
 
   /** `scene_dimColor` matches the colors parsed by the Canvas2D interpreter. */
@@ -3288,13 +3277,14 @@ class WebGLSceneBackend implements ISceneBackend {
    * even when their resident slots lie apart or run backwards; non-path commands remain ordering barriers.
    */
   private gatherPathDraws(passes: readonly TDraw[][]): TUploadKind {
-    const batches: { batch: TBatch; ordered: { draws: TDraw[]; count: number } }[] = [];
+    const batches = this.gatherBatches;
+    let batchCount = 0;
     for (const draws of passes) {
       for (const draw of draws) {
         if (!draw.batch.pathRecords) continue;
         let ordered = this.gatheredDraws.get(draw.batch);
-        if (!ordered) this.gatheredDraws.set(draw.batch, (ordered = { draws: [], count: 0 }));
-        if (ordered.count === 0) batches.push({ batch: draw.batch, ordered });
+        if (!ordered) this.gatheredDraws.set(draw.batch, (ordered = { batch: draw.batch, draws: [], count: 0 }));
+        if (ordered.count === 0) batches[batchCount++] = ordered;
         ordered.draws[ordered.count++] = draw;
       }
     }
@@ -3303,8 +3293,9 @@ class WebGLSceneBackend implements ISceneBackend {
       if (ordered.count === 0) this.gatheredDraws.delete(batch);
     }
     let kind: TUploadKind = "none";
-    for (const { batch, ordered } of batches) {
-      const draws = ordered.draws;
+    batches.length = batchCount;
+    for (const ordered of batches) {
+      const { batch, draws } = ordered;
       draws.length = ordered.count;
       ordered.count = 0;
       const records = batch.pathRecords;
@@ -3357,23 +3348,18 @@ class WebGLSceneBackend implements ISceneBackend {
     return kind;
   }
 
-  private drawPrepared(
-    pass: RenderPass,
-    draws: readonly TDraw[],
-    frame: TSceneFrame,
-    customDepth?: TCustomDepth
-  ): void {
+  private planDraws(draws: readonly TDraw[], frame: TSceneFrame, customDepth?: TCustomDepth): void {
     for (const draw of draws) {
       const { batch, first, count, curveDetail } = draw;
       if (count === 0) continue;
       if (customDepth) {
         const group = this.pathBatchGroups.get(batch);
         if (group?.strokeUnion) {
-          if (!customDepth.withUnions) this.replayDepth(pass, frame, customDepth.unions, false);
+          if (!customDepth.withUnions) this.planDepth(frame, customDepth.unions, false);
           customDepth.withUnions = true;
           customDepth.unions.push(draw);
         } else if (group?.writesDepth && group.effectActive && customDepth.withUnions && customDepth.unions.length) {
-          this.replayDepth(pass, frame, customDepth.opaque, true);
+          this.planDepth(frame, customDepth.opaque, true);
           customDepth.withUnions = false;
         }
       }
@@ -3388,61 +3374,31 @@ class WebGLSceneBackend implements ISceneBackend {
         );
       }
       const target = batch.uniforms.graph_effectEnabled === 0 && batch.plain ? batch.plain : batch;
-      this.pointInstances(target, first);
-      this.drawInstances(pass, batch, frame, count, curveDetail, target.model);
+      const chords = batch.curveChords
+        ? curveDetail ?? (canCoarsenCurves(frame, batch.culling?.untranslated === true) ? batch.curveChords : 16)
+        : 0;
+      this.planInstances(target, batch.uniforms, first, count, chords ? (chords + 1) * 2 : 0, chords ? 16 / chords : 0);
     }
   }
 
-  /** Custom fragment depths see only the opaque pass. The colour buffer keeps its painter order throughout. */
-  private replayDepth(pass: RenderPass, frame: TSceneFrame, draws: readonly TDraw[], opaque: boolean): void {
-    const depthOnly = this.device.beginRenderPass({
-      framebuffer: pass.props.framebuffer,
-      clearColor: false,
-      clearDepth: opaque ? 0 : false,
-      clearStencil: false,
-      parameters: { colorMask: 0 },
-    });
-    if (opaque) this.gl.enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    this.drawPrepared(depthOnly, draws, frame);
-    if (opaque) this.gl.disable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    depthOnly.end();
+  /** Custom fragment depths see opaque depth alone. Replaying unions later only writes depth. */
+  private planDepth(frame: TSceneFrame, draws: readonly TDraw[], opaque: boolean): void {
+    this.framePlan.beginDepth(opaque);
+    this.planDraws(draws, frame);
+    this.framePlan.endDepth(opaque);
   }
 
-  /** Draws `count` instances of the batch from where its attributes point; false when there are none. */
-  private drawInstances(
-    pass: RenderPass,
-    batch: Pick<TBatch, "model" | "uniforms" | "curveChords" | "culling">,
-    frame: TSceneFrame,
+  private planInstances(
+    target: TInstancePointerTarget,
+    uniforms: TUniforms,
+    first: number,
     count: number,
-    curveDetail?: number,
-    model = batch.model
-  ): boolean {
-    if (count === 0) return false;
-    const viewport = [frame.width, frame.height];
-    const camera = [frame.x, frame.y, frame.scale];
-    const { uniforms } = batch;
-    if (batch.curveChords) {
-      const chords =
-        curveDetail ??
-        (batch.curveChords && canCoarsenCurves(frame, batch.culling?.untranslated === true) ? batch.curveChords : 16);
-      uniforms.graph_curveStep = 16 / chords;
-      model.setVertexCount((chords + 1) * 2);
-    }
-    uniforms.scene_viewport = viewport;
-    uniforms.scene_camera = camera;
-    uniforms.scene_time = frame.time;
-    uniforms.scene_level = frame.level === undefined ? 0 : LEVEL_BIT[frame.level];
-    uniforms.scene_subs = this.subs;
-    uniforms.scene_dimColor = this.dimFloats;
-    uniforms.graph_viewport = viewport;
-    uniforms.graph_camera = camera;
-    uniforms.graph_dpr = frame.dpr;
-    uniforms.graph_time = frame.time;
-    model.setInstanceCount(count);
-    model.draw(pass);
-    this.stats.drawCalls += 1;
-    this.stats.instances += count;
-    return true;
+    vertices = 0,
+    curveStep = 0
+  ): void {
+    if (!count) return;
+    this.framePlan.instances(target.model.id, first, count, vertices, curveStep);
+    this.executor.bind(target, uniforms);
   }
 
   /**
