@@ -551,7 +551,7 @@ test("reconnecting an opaque Bézier preserves neighbors in both curve buffers a
       hasMixedVertexWork(opaque: readonly unknown[], translucent: readonly unknown[], connectionOnly: boolean): boolean;
       buildMixedPlane(...args: unknown[]): unknown;
       mixedPlan?: { plan: { spans: readonly { first: number; count: number }[] } };
-      beginMixedScene(frame: unknown, prepared: { plan: { sources: Source[] } }, native: unknown): unknown;
+      planConnections(frame: unknown, prepared: { plan: { sources: Source[] } }, native: unknown): unknown;
     };
     const work = { commands: 0, inspected: 0, accepted: 0 };
     const cutoff = probe.hasMixedVertexWork.bind(probe);
@@ -571,8 +571,8 @@ test("reconnecting an opaque Bézier preserves neighbors in both curve buffers a
       return true;
     };
     let sources: Source[] = [];
-    const begin = probe.beginMixedScene;
-    probe.beginMixedScene = function (...args) {
+    const begin = probe.planConnections;
+    probe.planConnections = function (...args) {
       sources = args[1].plan.sources;
       return begin.apply(this, args);
     };
