@@ -17,6 +17,7 @@ See the [scene guide](packages/graph/docs/system/scene.md) and the
 - [`@gravity-ui/graph-elk`](packages/graph-elk) — optional ELK auto-layout converter and React hook; `elkjs` is a peer.
 - [`@gravity-ui/graph-css-variables`](packages/graph-css-variables) — optional layer that applies CSS variables to graph colors, constants and camera wheel settings.
 - [`@gravity-ui/graph-connection-editing`](packages/graph-connection-editing) — optional layer for creating connections by drag, depending on the core public API.
+- [`@gravity-ui/graph-uikit`](packages/graph-uikit) — optional kit for building graphs inside `@gravity-ui/uikit` applications, depending on the core, React, and connection-editing public APIs.
 
 Shared build tooling lives in `scripts/`. Each public package keeps its packed-package contract in `packages/<name>/contract`; `scripts/package-contract` installs the tarballs into an isolated consumer per package.
 
