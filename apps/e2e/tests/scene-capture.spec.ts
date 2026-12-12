@@ -182,3 +182,99 @@ for (const failure of ["throws", "declined", "stolen"] as const) {
     });
   });
 }
+
+test("nested and sibling scenes own their inputs and leave native controls alone", async ({ page }) => {
+  const fixture = new GraphPageObject(page);
+  await fixture.initialize({ blocks: [] });
+  const probe = await page.evaluateHandle(() => {
+    const parent = window.graph;
+    const root = parent.layers.$root!;
+    const log: string[] = [];
+    function mount(host: HTMLElement, x: number) {
+      const el = host.appendChild(document.createElement("div"));
+      el.style.cssText = `position:absolute;left:${x}px;top:100px;width:230px;height:240px;z-index:200;pointer-events:auto`;
+      const scene = new window.GraphModule.Graph({}, el);
+      scene.start();
+      return scene;
+    }
+    const nested = mount(root, 100);
+    const sibling = mount(document.body, 430);
+    const button = root.appendChild(document.createElement("button"));
+    button.style.cssText = "position:absolute;top:10px;left:40px;width:120px;height:50px;z-index:300";
+    button.textContent = "Activate";
+    button.onclick = () => log.push("native");
+    const field = root.appendChild(document.createElement("input"));
+    field.style.cssText = "position:absolute;top:10px;left:180px;width:120px;height:50px;z-index:300";
+    for (const [name, graph] of Object.entries({ parent, nested, sibling })) {
+      graph.on("press", () => log.push(name));
+      graph.on("click", () => log.push("click"));
+      graph.on("dragstart", ({ claim }) => claim({ owner: name, end: () => log.push(name + " end") }));
+    }
+    return log;
+  });
+  await page.getByRole("button", { name: "Activate" }).click();
+  await page.getByRole("textbox").click();
+  await page.keyboard.type("Words");
+  await expect(page.getByRole("textbox")).toHaveValue("Words");
+  for (const x of [180, 520, 760]) {
+    await page.mouse.move(x, 200);
+    await page.mouse.down();
+    await page.mouse.move(x + 50, 200);
+    await page.mouse.move(380, 200);
+    await page.mouse.up();
+  }
+  expect(await probe.jsonValue()).toEqual([
+    "native",
+    "nested",
+    "nested end",
+    "sibling",
+    "sibling end",
+    "parent",
+    "parent end",
+  ]);
+});
+
+test("Escape before and after the threshold leaves the next activation usable", async ({ page }) => {
+  const probe = await scene(page, "tool");
+  const send = await pointer(page, "mouse");
+  for (const shift of [false, true]) {
+    if (shift) await page.keyboard.down("Shift");
+    await send("down", 210);
+    await page.keyboard.press("Escape");
+    await send("up", 210);
+    if (shift) await page.keyboard.up("Shift");
+  }
+  await send("down", 210);
+  await send("move", 240);
+  await page.keyboard.press("Escape");
+  await send("up", 240);
+  await page.mouse.click(210, 210);
+  expect(await probe.evaluate(({ snapshot }) => snapshot().events)).toEqual(["start", "cancel", "release", "click"]);
+});
+
+test.describe("touch before the threshold", () => {
+  test.use({ hasTouch: true });
+  test("losing implicit capture aborts the press and does not acquire the scene", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP input");
+    const probe = await scene(page, "tool");
+    const send = await pointer(page, "touch");
+    await page.evaluate(() => window.graph.updateSettings({ input: { dragThreshold: 60 } }));
+    await send("down", 210);
+    // Allow the browser to apply pending implicit capture without starting a drag.
+    await send("move", 235);
+    const id = await probe.evaluate(({ pointerId }) => pointerId());
+    await page.evaluate((id) => {
+      const root = window.graph.layers.$root!;
+      const child = root.querySelector("span");
+      if (root.hasPointerCapture(id) || !child?.hasPointerCapture(id)) throw new Error("Missing implicit capture");
+      child.releasePointerCapture(id);
+    }, id);
+    await send("move", 290);
+    await send("up", 290);
+    expect(await probe.evaluate(({ snapshot }) => snapshot().events)).toEqual([]);
+    await send("down", 210);
+    await send("move", 300);
+    await send("up", 300);
+    expect(await probe.evaluate(({ snapshot }) => snapshot().events)).toEqual(["start", "release", "end:300"]);
+  });
+});

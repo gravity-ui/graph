@@ -133,37 +133,40 @@ describe("scene input delivery", () => {
     return send("pointerup", point, init);
   };
 
-  it.each<{ policy: string; resolve?: ResolveDragClaimConflict; winner?: "button" | "block" }>([
-    { policy: "no resolver", winner: "button" },
-    { policy: "defer to the graph", resolve: () => undefined, winner: "button" },
-    {
-      policy: "select the block",
-      resolve: (_, claims) => claims.find((claim) => claim.recipient === block),
-      winner: "block",
-    },
-    { policy: "cancel the drag", resolve: () => null },
-  ])("arbitrates component claims with policy: $policy", ({ resolve, winner }) => {
-    const startChild = jest.fn();
-    const startBlock = jest.fn();
-    const defaultDrag = jest.fn();
-    button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
-    block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
-    graph.on("block-drag-end", defaultDrag);
-    if (resolve) graph.updateSettings({ input: { resolveDragClaimConflict: resolve } });
+  describe.each([false, true])("component claims (parent registered first: %s)", (parentFirst) => {
+    it.each<{ policy: string; resolve?: ResolveDragClaimConflict; winner?: "button" | "block" }>([
+      { policy: "no resolver", winner: "button" },
+      { policy: "defer to the graph", resolve: () => undefined, winner: "button" },
+      {
+        policy: "select the block",
+        resolve: (_, claims) => claims.find((claim) => claim.recipient === block),
+        winner: "block",
+      },
+      { policy: "cancel the drag", resolve: () => null },
+    ])("arbitrates component claims with policy: $policy", ({ resolve, winner }) => {
+      const startChild = jest.fn();
+      const startBlock = jest.fn();
+      const defaultDrag = jest.fn();
+      const child = () => button?.on("dragstart", (event) => event.claim({ owner: "button", start: startChild }));
+      const parent = () => block.on("dragstart", (event) => event.claim({ owner: "block", start: startBlock }));
+      for (const register of parentFirst ? [parent, child] : [child, parent]) register();
+      graph.on("block-drag-end", defaultDrag);
+      if (resolve) graph.updateSettings({ input: { resolveDragClaimConflict: resolve } });
 
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      send("pointerdown", BUTTON);
-      send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
-      send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        send("pointerdown", BUTTON);
+        send("pointermove", [BUTTON[0] + 8, BUTTON[1]], { buttons: 1 });
+        send("pointerup", [BUTTON[0] + 8, BUTTON[1]]);
 
-      expect(startChild).toHaveBeenCalledTimes(winner === "button" ? 1 : 0);
-      expect(startBlock).toHaveBeenCalledTimes(winner === "block" ? 1 : 0);
-      expect(defaultDrag).not.toHaveBeenCalled();
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
+        expect(startChild).toHaveBeenCalledTimes(winner === "button" ? 1 : 0);
+        expect(startBlock).toHaveBeenCalledTimes(winner === "block" ? 1 : 0);
+        expect(defaultDrag).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it("cancels a one-time background drag claim when the observing component unmounts", () => {
