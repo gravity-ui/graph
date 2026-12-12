@@ -98,7 +98,7 @@ export type TSceneBackendStats = {
    */
   staleTexts: number;
   /**
-   * The depth's sub-order width after the last apply: each depth key has 2^subBits sub-orders, enough for the owner
+   * The local sub-order width after the last apply: 2^subBits covers the owner
    * element with the most primitives, its child elements' included (at least 5).
    */
   subBits: number;

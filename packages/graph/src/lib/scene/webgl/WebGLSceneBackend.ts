@@ -453,7 +453,7 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly orderBatches: TBatch[] = [];
 
   private frames = 0;
-  /** `scene_subs` of the frame: the depth's sub-orders per key, 2^subBits. */
+  /** `scene_subs` of the frame: the multiplier mapping root keys to integer depth indices. */
   private subs = 2 ** SCENE_DEPTH.MIN_SUB_BITS;
   /** The dim colour of the last frame and its `scene_dimColor` value. */
   private dimColor: string | undefined;
@@ -738,7 +738,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.setDimColor(frame.dimColor);
     // The width of the last apply (a no-op renumber): every program multiplies the element keys by it.
     this.depth.renumber();
-    this.subs = 2 ** this.depth.subBits;
+    this.subs = this.depth.stride;
     if (this.visibilityOwners.size) {
       this.opaqueOwnerRevision++;
       for (const batch of this.allBatches()) {
@@ -1160,7 +1160,7 @@ class WebGLSceneBackend implements ISceneBackend {
     if (!element) return 0;
     // keyOf renumbers first, which also sets the width.
     const key = this.depth.keyOf(this.rootIdOf(element));
-    return key * 2 ** this.depth.subBits + (this.subBases.get(id) ?? 0);
+    return key * this.depth.stride + (this.subBases.get(id) ?? 0);
   };
 
   /**

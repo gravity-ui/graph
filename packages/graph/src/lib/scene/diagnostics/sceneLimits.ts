@@ -1,7 +1,7 @@
 import type { SceneStore } from "../store/SceneStore";
 import type { TSceneElement, TSceneStyle } from "../types";
 import { PART_SLOTS } from "../webgl/instances/tables";
-import { DEPTH_INDICES, SCENE_DEPTH, subBitsFor } from "../webgl/order/depth";
+import { DEPTH_INDICES, MIN_STRIDE, SCENE_DEPTH } from "../webgl/order/depth";
 
 const MAX_PARTS = PART_SLOTS - 1;
 const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
@@ -9,9 +9,7 @@ const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
 /**
  * Development errors for the scene limits, once per limit and store, so a limit is named before the WebGL
  * renderer falls back: distinct parts in the scene (named by primitives or by style rows), zIndex bands with raised
- * buckets, and the shared depth indices: every owner element (root) takes a depth key with
- * 2^subBits sub-orders, where the width fits the root with the most primitives, its child elements' included
- * (`subBitsFor`), and keys x 2^subBits must stay within 2^23.
+ * buckets, and the total depth budget including children and a minimum reservation per root.
  * Production builds watch nothing.
  */
 export function watchSceneLimits(store: SceneStore): () => void {
@@ -19,9 +17,9 @@ export function watchSceneLimits(store: SceneStore): () => void {
   const parts = new Set<string>();
   const bandOf = new Map<string, number>();
   const owners = new Map<number, number>();
-  /** Primitives per root, its children's included, and roots per needed sub-order width. */
+  /** Primitives per root, its children's included, and their combined minimum reservation. */
   const totals = new Map<string, number>();
-  const widths: number[] = [];
+  let required = 0;
   const report = (limit: string, message: string): void => {
     if (reported.has(limit)) return;
     reported.add(limit);
@@ -49,14 +47,13 @@ export function watchSceneLimits(store: SceneStore): () => void {
   const setTotal = (rootId: string, total: number | undefined): void => {
     const before = totals.get(rootId);
     if (before === total) return;
-    if (before !== undefined) widths[subBitsFor(before)]--;
+    if (before !== undefined) required -= Math.max(MIN_STRIDE, before);
     if (total === undefined) {
       totals.delete(rootId);
       return;
     }
     totals.set(rootId, total);
-    const bits = subBitsFor(total);
-    widths[bits] = (widths[bits] ?? 0) + 1;
+    required += Math.max(MIN_STRIDE, total);
   };
   const widest = (): [string, number] => {
     let id = "";
@@ -71,16 +68,12 @@ export function watchSceneLimits(store: SceneStore): () => void {
   };
   const checkDepth = (): void => {
     if (reported.has("depth")) return;
-    let bits = widths.length - 1;
-    while (bits > SCENE_DEPTH.MIN_SUB_BITS && !widths[bits]) bits--;
-    bits = Math.max(bits, SCENE_DEPTH.MIN_SUB_BITS);
-    const keys = totals.size;
-    if (keys * 2 ** bits <= DEPTH_INDICES) return;
+    if (required <= DEPTH_INDICES) return;
     const [id, most] = widest();
     report(
       "depth",
-      `Scene element ${id} has ${most} primitives with its child elements: ${keys} owner elements x ${2 ** bits} ` +
-        `sub-orders exceed the ${DEPTH_INDICES} depth indices`
+      `Scene element ${id} has ${most} primitives with its child elements: ${totals.size} owner elements need ${required} ` +
+        `sub-orders, exceeding the ${DEPTH_INDICES} depth indices`
     );
   };
   const checkRoot = (root: TSceneElement): void => {
