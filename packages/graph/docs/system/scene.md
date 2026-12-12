@@ -650,12 +650,10 @@ Direct browser ESM also skips them when `process` is absent. In every build the 
 
 - **Parts:** at most 15 distinct part names in the scene, plus `"none"`, which is reserved for primitives without a
   part.
-- **zIndex bands:** at most 16, raised buckets included: a block in bucket 200 that the theme raises while selected
-  draws in band 201.
 - **Depth:** every owner element takes one depth key with 2^b sub-orders, where b is at least 5 and fits the owner with
   the most primitives, its child elements' included. Keys × 2^b must stay within 2^23. With 10,000 owners an owner can
   have 512 primitives with its children; with 262,144 owners, 32. All bands share this capacity; there is no separate
-  owner limit per band. The width follows the widest owner and re-encodes nothing when it changes.
+  limit on the number of zIndex bands or owners per band. The width follows the widest owner and re-encodes nothing when it changes.
 
 ## Renderer differences
 

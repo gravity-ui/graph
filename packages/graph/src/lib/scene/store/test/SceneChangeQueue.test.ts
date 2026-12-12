@@ -80,8 +80,8 @@ describe("SceneChangeQueue", () => {
     expect(shape(queue)).toEqual([["update", "a", ["primitives", "styleId", "x", "zIndex"]]]);
   });
 
-  describe("a frame at the depth limits", () => {
-    /** 16 bands, the most the depth holds: X shares band 0 with e0, e15 is alone in band 15. */
+  describe("a frame with zIndex changes", () => {
+    /** X shares band 0 with e0, e15 is alone in band 15. */
     function setup(): { store: SceneStore; queue: SceneChangeQueue; depth: SceneDepth } {
       const store = new SceneStore();
       const queue = new SceneChangeQueue();
@@ -104,7 +104,7 @@ describe("SceneChangeQueue", () => {
       }
     };
 
-    it("emits every delete first, so it fits whenever its changes one by one did", () => {
+    it("emits every delete first", () => {
       const { store, queue, depth } = setup();
       store.update("X", { x: 5 });
       store.delete("e15"); // frees band 15
@@ -119,19 +119,12 @@ describe("SceneChangeQueue", () => {
       expect(depth.keyOf("X")).toBeGreaterThan(depth.keyOf("e14"));
     });
 
-    it("fits a frame of moves once the moved elements give up their places first", () => {
+    it("allows a temporary seventeenth band in first-change order", () => {
       const { store, queue, depth } = setup();
       store.update("X", { x: 5 });
       store.update("e15", { zIndex: 0 }); // frees band 15
       store.update("X", { zIndex: 99 }); // takes a new band
       const changes = queue.take();
-      // In the order of first change, X takes band 99 while e15 still holds band 15; the failed set changes nothing.
-      expect(() => changes.forEach((change) => record(depth, change))).toThrow(RangeError);
-      expect(depth.keyOf("X")).toBeLessThan(depth.keyOf("e1"));
-      // What WebGLSceneBackend.applyMany does first.
-      changes.forEach((change) => {
-        if (movesInDepth(change)) depth.release(change.element.id);
-      });
       expect(() => changes.forEach((change) => record(depth, change))).not.toThrow();
       depth.takeChanged();
       expect(depth.keyOf("e15")).toBeLessThan(depth.keyOf("e1"));

@@ -54,9 +54,7 @@ export class SceneChangeQueue {
   }
 
   /**
-   * The waiting changes, and an empty queue. Every delete comes first, then the adds and updates: a delete only frees
-   * room, so the renderer's limits (zIndex bands, elements per band) are not hit by an element that changed before a
-   * delete that made room for it. An id's delete still comes before its add.
+   * Drain deletes before adds and updates so replacing an id releases its previous resources first.
    */
   public take(): TSceneChange[] {
     const changes: TSceneChange[] = [];
