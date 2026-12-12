@@ -648,8 +648,8 @@ Set `process.env.NODE_ENV` to `"production"` in the application build to omit th
 Direct browser ESM also skips them when `process` is absent. In every build the scene switches
 `$renderer` to `"webgl-fallback"` if the WebGL backend fails.
 
-- **Parts:** at most 15 distinct part names in the scene, plus `"none"`, which is reserved for primitives without a
-  part.
+- **Parts:** at most 15 distinct part names per resolved style (base and state rules combined).
+  Unstyled primitive names consume no slots. The name `"none"` is reserved for primitives without a part.
 - **zIndex bands:** at most 16, raised buckets included: a block in bucket 200 that the theme raises while selected
   draws in band 201.
 - **Depth:** every owner element takes one depth key with 2^b sub-orders, where b is at least 5 and fits the owner with

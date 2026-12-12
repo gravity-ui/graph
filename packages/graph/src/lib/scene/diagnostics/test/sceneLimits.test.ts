@@ -37,6 +37,8 @@ describe("watchSceneLimits", () => {
         Array.from({ length: 16 }, (_, i) => rect(`p${i}`))
       )
     );
+    expect(messages()).toEqual([]);
+    store.defineStyle({ parts: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`p${i}`, {}])) });
     // 33 primitives with its child: a wider sub-order, no limit.
     store.add(element("big", 1, rects(30, "p0")));
     store.add(element("kid", 0, rects(3, "p0"), "big"));
@@ -95,19 +97,21 @@ describe("watchSceneLimits", () => {
     stop();
   });
 
-  it("counts the part names only styles name, as the WebGL style table allocates their slots", () => {
+  it("counts the union of base and state names separately for each style", () => {
     const store = new SceneStore();
     const stop = watchSceneLimits(store);
     const names = (prefix: string, count: number): Record<string, { color: string }> =>
       Object.fromEntries(Array.from({ length: count }, (_, i) => [`${prefix}${i}`, { color: "#000" }]));
     store.add(element("one", 200, [rect("body")]));
-    // 1 primitive part, 14 in the state rules of a row: 15, no limit.
+
     store.defineStyle({ parts: names("s", 14) });
     expect(messages()).toEqual([]);
-    // One more, in the base rules of another row (the slot "none" is not a part).
-    store.defineStyle({ base: { ...names("b", 1), none: { color: "#000" } } });
+
+    store.defineStyle({ base: names("b", 15), parts: names("b", 15) });
+    expect(messages()).toEqual([]);
+    store.defineStyle({ base: names("b", 15), parts: names("s", 1) });
     expect(messages()).toEqual([
-      "The scene has 16 distinct parts; the limit is 15 (the WebGL renderer falls back to Canvas2D)",
+      "A scene style has 16 distinct parts; the limit is 15 (the WebGL renderer falls back to Canvas2D)",
     ]);
     stop();
   });
@@ -119,7 +123,7 @@ describe("watchSceneLimits", () => {
     });
     const stop = watchSceneLimits(store);
     expect(messages()).toEqual([
-      "The scene has 16 distinct parts; the limit is 15 (the WebGL renderer falls back to Canvas2D)",
+      "A scene style has 16 distinct parts; the limit is 15 (the WebGL renderer falls back to Canvas2D)",
     ]);
     stop();
   });

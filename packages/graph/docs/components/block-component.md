@@ -217,7 +217,7 @@ class StageBlock extends CanvasBlock {
 
 The theme colours the body, border and title, hides the halo and the badge, and gives a selected block the
 `selectedBorder` colour. A new look that needs structure (a status icon) is a part the class draws, hidden by a base
-rule and shown by a state rule. At most 15 distinct part names exist in a scene.
+rule and shown by a state rule. WebGL supports up to 15 distinct names per resolved style, including inherited rules.
 
 ## Order, selection and drag
 

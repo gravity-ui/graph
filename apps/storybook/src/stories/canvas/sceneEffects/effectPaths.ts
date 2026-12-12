@@ -90,8 +90,7 @@ export const glow = defineSceneEffect({
 
 /**
  * The effect parts of the scene blocks. Each effect is one part, hidden by a base rule and shown by a tag rule, so a tag
- * switches it without running the block's level methods again. A scene holds at most 15 part names, with the block's
- * own (body, border, title, halo, badge), the anchor's (anchor) and the status stripe these 9 make 15.
+ * switches it without running the block's level methods again.
  */
 export const EFFECT_PARTS = ["march", "comet", "pulse", "particles", "spinner", "glow", "gradient", "spark"] as const;
 

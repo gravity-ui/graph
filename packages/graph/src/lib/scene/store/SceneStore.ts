@@ -337,14 +337,19 @@ export class SceneStore {
    * @returns Whether any current user of the row passes the test.
    */
   public hasStyleUser(row: number, predicate: (element: TSceneElement) => boolean): boolean {
+    for (const element of this.elementsWithStyle(row)) if (predicate(element)) return true;
+    return false;
+  }
+
+  /** Current users of a composed row, including children drawing with an inherited style. */
+  public *elementsWithStyle(row: number): IterableIterator<TSceneElement> {
     // The implicit default row has no reverse index.
     const ids = row === 0 ? this.nodes.keys() : this.styleUsers.get(row);
-    if (!ids) return false;
+    if (!ids) return;
     for (const id of ids) {
       const element = this.nodes.get(id)?.element;
-      if (element?.styleId === row && predicate(element)) return true;
+      if (element?.styleId === row) yield element;
     }
-    return false;
   }
 
   /** Sets the colour a style's `dim` moves paints towards; a new colour notifies `subscribeStyles` listeners. */
@@ -464,7 +469,9 @@ export class SceneStore {
     }
     const changedIds = new Set(changes.map(([id]) => id));
     // A parent row can start or stop needing composition.
-    for (const id of changedIds) {
+    // A row that stays composed keeps its child bindings. Its values are rewritten below.
+    for (const [id, previous, style] of changes) {
+      if (inheritsElementStyle(previous) === inheritsElementStyle(style)) continue;
       const users = this.styleUsers.get(id);
       if (!users) continue;
       for (const elementId of [...users]) {
