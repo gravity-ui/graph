@@ -2,6 +2,7 @@ import { EventedComponent } from "../../components/canvas/EventedComponent/Event
 import { CursorLayerCursorTypes } from "../../components/canvas/layers/cursorLayer/CursorLayer";
 import { Graph } from "../../graph";
 import { Emitter } from "../../utils/Emitter";
+import { reportListenerError } from "../../utils/eventListener";
 import { EVENTS } from "../../utils/types/events";
 import { runEach } from "../drag/runEach";
 
@@ -37,6 +38,9 @@ export type DragSessionOptions = {
    * @default true
    */
   suppressTextSelection?: boolean;
+  /** Owner callbacks run before observers on the public drag handle. */
+  onStart?: DragEvents[typeof EVENTS.DRAG_START];
+  onUpdate?: DragEvents[typeof EVENTS.DRAG_UPDATE];
   /** Runs after listeners and drag resources are released, including for a press below the threshold. */
   onSessionEnd?: (cancelled: boolean) => void;
 };
@@ -116,6 +120,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     if (finished) return;
     finished = true;
     let cancelled = true;
+    const releaseAll = () => runEach(release.reverse(), (dispose) => dispose(cancelled));
     try {
       if (event && hasLiveTargets?.() !== false) {
         cancelled = false;
@@ -123,12 +128,24 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
       } else if (lastEvent) {
         emitter.emit(EVENTS.DRAG_CANCEL, lastEvent, fallbackToEnd);
       }
-    } finally {
-      runEach(release.reverse(), (dispose) => dispose(cancelled));
+    } catch (error) {
+      fail(error, releaseAll);
     }
+    releaseAll();
   }
 
   const cancel = () => finish(undefined, false);
+
+  function fail(error: unknown, cleanup: () => void = cancel): never {
+    try {
+      cleanup();
+    } catch (cleanupError) {
+      // Cleanup errors must not mask the original exception.
+      reportListenerError(cleanupError);
+    }
+    throw error;
+  }
+
   function active(): boolean {
     if (!finished && hasLiveTargets?.() === false) cancel();
     return !finished;
@@ -137,7 +154,12 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
   function update(event: PointerEvent, cause: "pointer" | "scene"): void {
     if (!active()) return;
     lastEvent = event;
-    if (cause === "pointer") camera?.setAutoPanPointer(event);
+    try {
+      if (cause === "pointer") camera?.setAutoPanPointer(event);
+      options.onUpdate?.(event, cause);
+    } catch (error) {
+      fail(error);
+    }
     emitter.emit(EVENTS.DRAG_UPDATE, event, cause);
   }
 
@@ -201,14 +223,21 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
       acquireResources(event, captureTarget);
       if (active()) {
         lastEvent = crossing;
-        emitter.emit(EVENTS.DRAG_START, crossing);
-        update(crossing, "pointer");
-        if (crossing.clientX !== event.clientX || crossing.clientY !== event.clientY) update(event, "pointer");
+        options.onStart?.(crossing);
       }
     } catch (error) {
-      cancel();
-      throw error;
+      fail(error);
     }
+
+    if (finished) return;
+    // An observer cannot veto delivery of the first move to the owner.
+    try {
+      emitter.emit(EVENTS.DRAG_START, crossing);
+    } catch (error) {
+      reportListenerError(error);
+    }
+    update(crossing, "pointer");
+    if (crossing.clientX !== event.clientX || crossing.clientY !== event.clientY) update(event, "pointer");
   }
 
   function onMove(event: PointerEvent): void {

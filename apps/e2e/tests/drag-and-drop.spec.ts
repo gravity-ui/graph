@@ -72,6 +72,52 @@ test.describe("Drag and Drop", () => {
     expect(await entered.analyze((events) => events.at(-1)?.target.props.id)).toBe("block-3");
   });
 
+  test("a failed drag claim releases capture before pointerup and the next gesture can drop", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const probe = await page.evaluateHandle(() => {
+      const log: string[] = [];
+      let pointerId: number;
+      window.graph.on("dragstart", ({ claim, pressEvent }) => {
+        pointerId = pressEvent.pointerId;
+        claim({
+          owner: "test tool",
+          cursor: "crosshair",
+          move: () => {
+            log.push("move");
+            if (log.length === 2) throw new Error("move failed");
+          },
+          end: () => log.push("end"),
+          cancel: () => log.push("cancel"),
+        });
+      });
+      return {
+        log,
+        captured: () => Array.from(document.querySelectorAll("*")).some((el) => el.hasPointerCapture(pointerId)),
+      };
+    });
+    const drag = async () => {
+      await graphPO.block("block-1").hover();
+      await page.mouse.down();
+      await graphPO.hoverAt({ x: 430, y: 250 });
+      expect(await probe.evaluate((state) => state.captured())).toBe(true);
+      expect(await graphPO.getCursor()).toBe("crosshair");
+      await graphPO.hoverAt({ x: 460, y: 250 });
+    };
+    await drag();
+    expect(await probe.evaluate((state) => state.captured())).toBe(false);
+    expect(await probe.evaluate((state) => state.log)).toEqual(["move", "move", "cancel"]);
+    expect(await graphPO.evaluate((graph) => graph.cameraService.isAutoPanningEnabled())).toBe(false);
+    expect(await graphPO.getCursor()).not.toBe("crosshair");
+    await graphPO.hoverAt({ x: 490, y: 250 });
+    await page.mouse.up();
+    await drag();
+    await page.mouse.up();
+    expect(await probe.evaluate((state) => state.log)).toEqual(["move", "move", "cancel", "move", "move", "end"]);
+    expect(errors).toEqual(["move failed"]);
+    await probe.dispose();
+  });
+
   test("Shift pressed at the end of a rectangle drag adds to the existing selection", async ({ page }) => {
     await graphPO.evaluate((graph) =>
       graph.setConstants({ selectionLayer: { SHIFT_STRATEGY: window.GraphModule.ESelectionStrategy.APPEND } })
