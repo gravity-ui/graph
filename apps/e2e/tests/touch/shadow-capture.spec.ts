@@ -88,6 +88,70 @@ for (const mode of ["open", "closed"] as const) {
       expect(await probe.evaluate(({ events }) => events)).toEqual(["start", "cancel"]);
     });
 
+    for (const transferred of [false, true]) {
+      for (const lift of [1, 2, "cancel"] as const) {
+        test(`pan yields its capture to pinch (transferred: ${transferred}, lift: ${lift})`, async ({ page }) => {
+          const probe = await page.evaluateHandle(() => {
+            const graph = window.graph;
+            const root = graph.layers.$root!;
+            const overlay = root.appendChild(document.createElement("span"));
+            overlay.style.cssText = "position:absolute;inset:0;pointer-events:auto;z-index:200";
+            const events: string[] = [];
+            let id = 0;
+            graph.on("press", ({ event }) => {
+              id ||= event.pointerId;
+            });
+            graph.on("pinch", ({ phase }) => events.push(phase));
+            graph.on("release", () => events.push("release"));
+            graph.on("click", () => events.push("click"));
+            return {
+              events,
+              owns: () => root.hasPointerCapture(id),
+              lose: () => root.releasePointerCapture(id),
+            };
+          });
+          const cdp = await page.context().newCDPSession(page);
+          await touch(cdp, "touchStart", 1, 100, 100);
+          await touch(cdp, "touchMove", 1, 130, 100);
+          if (transferred) await touch(cdp, "touchMove", 1, 160, 100);
+          const x = transferred ? 160 : 130;
+          await touch(cdp, "touchStart", 2, x + 100, 100);
+          expect(await probe.evaluate(({ owns }) => owns())).toBe(true);
+          await touch(cdp, "touchMove", 1, x + 20, 100);
+          const camera = await page.evaluate(() => window.graph.$camera.peek());
+          expect(camera.scale).toBeCloseTo(0.8);
+          expect(camera.x).toBeCloseTo(x + 20 - 80);
+          if (lift === "cancel") {
+            await probe.evaluate(({ lose }) => lose());
+            await touch(cdp, "touchMove", 1, x + 40, 100);
+            await touch(cdp, "touchEnd", 1, x + 40, 100);
+            await touch(cdp, "touchEnd", 2, x + 100, 100);
+            expect(await probe.evaluate(({ events }) => events)).toEqual(["start", "update", "cancel"]);
+            expect(await page.evaluate(() => window.graph.$camera.peek().x)).toBeCloseTo(camera.x);
+          } else {
+            const remaining = x + (lift === 1 ? 100 : 20);
+            await touch(cdp, "touchEnd", lift, x + (lift === 1 ? 20 : 100), 100);
+            await touch(cdp, "touchMove", 3 - lift, remaining + 30, 100);
+            await touch(cdp, "touchEnd", 3 - lift, remaining + 30, 100);
+            expect(await probe.evaluate(({ events }) => events)).toEqual([
+              "start",
+              "update",
+              "end",
+              "release",
+              "release",
+            ]);
+            expect(await page.evaluate(() => window.graph.$camera.peek().x)).toBeCloseTo(camera.x + 30);
+          }
+          expect(await probe.evaluate(({ owns }) => owns())).toBe(false);
+          const before = await page.evaluate(() => window.graph.$camera.peek().x);
+          await touch(cdp, "touchStart", 1, 100, 100);
+          await touch(cdp, "touchMove", 1, 130, 100);
+          await touch(cdp, "touchEnd", 1, 130, 100);
+          expect(await page.evaluate(() => window.graph.$camera.peek().x)).toBeCloseTo(before + 30);
+        });
+      }
+    }
+
     test("a captured background pan joins a pinch and releases both contacts", async ({ page }) => {
       const events = await page.evaluateHandle(() => {
         const trace: string[] = [];

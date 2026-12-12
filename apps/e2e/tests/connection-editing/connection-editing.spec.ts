@@ -235,13 +235,13 @@ test.describe("ConnectionEditingLayer – anchors", () => {
     test(`${reason} cancels the port owner once and a later release saves nothing`, async ({ page }) => {
       const mouse = await page.evaluateHandle(() => {
         const held = { id: 0, element: null as Element | null };
-        window.graph.on(
-          "press",
-          ({ event }) => {
+        window.graph.layers.$root!.addEventListener(
+          "gotpointercapture",
+          (event) => {
             held.id = event.pointerId;
             if (event.target instanceof Element) held.element = event.target;
           },
-          { once: true }
+          { capture: true, once: true }
         );
         return held;
       });
@@ -249,6 +249,11 @@ test.describe("ConnectionEditingLayer – anchors", () => {
       const to = await layerPO.getAnchorPoint("block-b", "in-b");
       await layerPO.pressAndMove(from, to);
       expect(await isAnchorSelected("block-b", "in-b")).toBe(true);
+      await expect
+        .poll(() =>
+          mouse.evaluate(({ element, id }) => element === window.graph.layers.$root && element?.hasPointerCapture(id))
+        )
+        .toBe(true);
       await mouse.evaluate(({ element, id }, action) => {
         if (!element?.hasPointerCapture(id)) throw new Error("The port drag did not capture its mouse");
         if (action === "lost capture") element.releasePointerCapture(id);
@@ -879,6 +884,122 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
   async function dragAnchorBy(dx: number, dy: number): Promise<void> {
     const from = await layerPO.getAnchorPoint("block-b", "out-b");
     await graphPO.drag(from, { x: from.x + dx, y: from.y + dy });
+  }
+
+  for (const custom of [false, true]) {
+    test.describe(custom ? "non-draggable anchor" : "standard anchor", () => {
+      test.beforeEach(async () => {
+        await graphPO.evaluate(
+          (graph, blocks) => {
+            graph.addLayer(window.GraphModule.DuplicateBlockLayer, {});
+            if (!blocks) return;
+            const { CanvasBlock, Anchor } = window.GraphModule;
+            class FixedAnchor extends Anchor {
+              public override isDraggable(): boolean {
+                return false;
+              }
+            }
+            class Card extends CanvasBlock {
+              protected override getAnchorClass(): typeof FixedAnchor {
+                return FixedAnchor;
+              }
+            }
+            graph.updateSettings({ blockComponents: { Card } });
+            graph.setEntities({ blocks: blocks.map((block) => ({ ...block, is: "Card" })), connections: [] });
+          },
+          custom ? BLOCKS : null
+        );
+        await graphPO.waitForFrames(3);
+        expect(
+          await graphPO.evaluate((g) =>
+            g.blocks.getBlockState("block-a")?.getAnchorById("out-a")?.getViewComponent()?.isDraggable()
+          )
+        ).toBe(!custom);
+      });
+
+      for (const condition of [
+        "Control",
+        "Meta",
+        "Alt",
+        "Control+Shift",
+        "Meta+Shift",
+        "Alt+Shift",
+        "stop",
+        "reject",
+        "Shift",
+        "plain",
+      ] as const) {
+        test(`protects the anchor through ${condition}`, async ({ page }) => {
+          await layerPO.addLayer({ portSourcesOnly: condition === "reject" });
+          await layerPO.recordEvents();
+          const log = await page.evaluateHandle((stop) => {
+            const graph = window.graph;
+            const events: string[] = [];
+            const anchor = graph.blocks.getBlockState("block-a")!.getAnchorById("out-a")!.getViewComponent()!;
+            if (stop) anchor.on("dragstart", (event) => event.stopPropagation());
+            graph.on("block-drag-start", () => events.push("block"));
+            graph.on(
+              "dragstart",
+              (event) => {
+                events.push(event.target === anchor && event.defaultPrevented ? "protected" : "unprotected");
+              },
+              { afterDispatch: true }
+            );
+            return events;
+          }, condition === "stop");
+          const camera = await graphPO.camera().getState();
+          const keys = condition.match(/Control|Meta|Alt|Shift/g) ?? [];
+          for (const key of keys) await page.keyboard.down(key);
+          await layerPO.press(await layerPO.getAnchorPoint("block-a", "out-a"));
+          for (const key of keys) await page.keyboard.up(key);
+          await layerPO.moveTo(await layerPO.getAnchorPoint("block-b", "in-b"));
+          await layerPO.release();
+          const accepted = condition === "plain" || condition === "Shift";
+          expect(await graphPO.getConnections()).toHaveLength(accepted ? 1 : 0);
+          expect((await layerPO.getEventTypes()).filter((type) => type === "connection-create-start")).toHaveLength(
+            accepted ? 1 : 0
+          );
+          expect(await graphPO.block("block-a").getGeometry()).toMatchObject({ x: 0, y: 0 });
+          expect(await graphPO.evaluate((graph) => graph.blocks.toJSON().length)).toBe(BLOCKS.length);
+          expect(await graphPO.camera().getState()).toEqual(camera);
+          expect(await log.jsonValue()).toEqual(["protected"]);
+        });
+      }
+
+      for (const toolFirst of [true, false]) {
+        test(`respects explicit navigation in capture (tool first: ${toolFirst})`, async ({ page }) => {
+          if (!toolFirst) await layerPO.addLayer();
+          const log = await page.evaluateHandle(() => {
+            const events: string[] = [];
+            window.graph.on(
+              "dragstart",
+              (event) => {
+                event.claim({
+                  owner: "Pan",
+                  autopanning: false,
+                  start: () => events.push("start"),
+                  end: () => {
+                    events.push("end");
+                    window.graph.cameraService.move(30, 0);
+                  },
+                });
+                event.stopPropagation();
+              },
+              { capture: true }
+            );
+            return events;
+          });
+          if (toolFirst) await layerPO.addLayer();
+          await layerPO.recordEvents();
+          const camera = await graphPO.camera().getState();
+          await dragAnchorBy(0, 120);
+          expect(await log.jsonValue()).toEqual(["start", "end"]);
+          expect(await graphPO.camera().getState()).toMatchObject({ x: camera.x + 30, y: camera.y });
+          expect(await layerPO.getEventTypes()).toEqual([]);
+          expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 0 });
+        });
+      }
+    });
   }
 
   test("without the layer, dragging an anchor moves its block", async () => {
