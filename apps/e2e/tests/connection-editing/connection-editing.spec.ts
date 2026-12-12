@@ -966,6 +966,29 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
         });
       }
 
+      test("keeps modified clicks, middle-button pan and unprotected drags independent", async ({ page }) => {
+        await layerPO.addLayer();
+        await layerPO.recordEvents();
+        const from = await layerPO.toViewport(await layerPO.getAnchorPoint("block-b", "out-b"));
+        for (const key of ["Control", "Meta"]) {
+          await page.keyboard.down(key);
+          await page.mouse.click(from.x, from.y);
+          await page.keyboard.up(key);
+          expect(await isAnchorSelected("block-b", "out-b")).toBe(key === "Control");
+        }
+        const camera = await graphPO.camera().getState();
+        await page.mouse.down({ button: "middle" });
+        await page.mouse.move(from.x + 30, from.y);
+        await page.mouse.up({ button: "middle" });
+        expect(await graphPO.camera().getState()).toMatchObject({ x: camera.x + 30, y: camera.y });
+        expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 0 });
+        await layerPO.removeLayer();
+        await layerPO.addLayer({ captureAnchors: false, portSourcesOnly: true });
+        await dragAnchorBy(0, 120);
+        expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 120 });
+        expect(await layerPO.getEventTypes()).toEqual([]);
+      });
+
       for (const toolFirst of [true, false]) {
         test(`respects explicit navigation in capture (tool first: ${toolFirst})`, async ({ page }) => {
           if (!toolFirst) await layerPO.addLayer();
@@ -999,6 +1022,80 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
           expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 0 });
         });
       }
+    });
+  }
+
+  for (const action of [
+    "disable",
+    "remove",
+    "disable in canStart",
+    "disable in target predicate",
+    "disable at drop",
+    "disable in start",
+  ] as const) {
+    test(`keeps the anchor veto on ${action} and admits one owner after reattachment`, async ({ page }) => {
+      const probe = await page.evaluateHandle((action) => {
+        const graph = window.graph;
+        const log: string[] = [];
+        let released = false;
+        graph.on("release", () => {
+          released = true;
+        });
+        const layer = graph.addLayer(window.GraphModule.ConnectionEditingLayer, {
+          canStart: () => {
+            if (action === "disable in canStart") layer.disable();
+            return true;
+          },
+          isConnectionAllowed: () => {
+            if (action === "disable in target predicate" || (action === "disable at drop" && released)) layer.disable();
+            return true;
+          },
+        });
+        graph.on("block-drag-start", () => log.push("block"));
+        graph.on("connection-create-start", () => {
+          log.push("start");
+          if (action === "disable in start") layer.disable();
+        });
+        graph.on("connection-create-drop", () => log.push("drop"));
+        graph.on("connection-create-cancel", () => log.push("cancel"));
+        graph.on("connection-create-hover", () => log.push("hover"));
+        graph.on(
+          "dragstart",
+          () => {
+            if (action === "disable") layer.disable();
+            if (action === "remove") graph.removeLayer(layer);
+          },
+          { capture: true, once: true }
+        );
+        return {
+          log,
+          remove: () => {
+            if (action !== "remove") graph.removeLayer(layer);
+          },
+        };
+      }, action);
+      await graphPO.waitForFrames(2);
+      const from = await layerPO.getAnchorPoint("block-a", "out-a");
+      const to = await layerPO.getAnchorPoint("block-b", "in-b");
+      await layerPO.pressAndMove(from, to);
+      await layerPO.release();
+      const expected =
+        action === "disable at drop"
+          ? ["start", "hover", "cancel"]
+          : action === "disable in start" || action === "disable in target predicate"
+            ? ["start", "cancel"]
+            : [];
+      expect(await probe.evaluate(({ log }) => log)).toEqual(expected);
+      expect(await graphPO.getConnections()).toEqual([]);
+      expect(await graphPO.block("block-a").getGeometry()).toMatchObject({ x: 0, y: 0 });
+      expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
+      await probe.evaluate(({ remove }) => remove());
+      await layerPO.press(from);
+      await layerPO.addLayer({ captureAnchors: false });
+      await layerPO.moveTo(to);
+      await layerPO.release();
+      expect(await graphPO.getConnections()).toHaveLength(1);
+      expect(await probe.evaluate(({ log }) => log)).toEqual([...expected, "start", "hover", "drop"]);
     });
   }
 
