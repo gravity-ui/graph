@@ -9,6 +9,14 @@ The [event model guide](../../../docs/system/event-model.md) describes the behav
 - The physical press and its drag operation have separate abort controllers. A background pan can yield to pinch by aborting `dragLifetime` while keeping the first finger's `pressLifetime` active. [`PinchSession`](./PinchSession.ts) uses both latest contact samples and rebases its camera transform if the application moves the camera between updates.
 - Each graph passes its private [event dispatcher](../events/GraphEventDispatcher.ts) to `PointerInput`. The dispatcher delivers a [`GraphEvent`](../events/GraphEvent.ts) along the saved route. Components own their subscriptions, and the event holds its delivery state through nested dispatch and `afterDispatch`. The session checks that the original model bindings still match. Drag claims are collected on the main route and resolved before the [drag executor](./dragSession.ts) starts.
 
+### Capture ownership
+
+The press route identifies the scene target. The drag executor owns the operation and hover. `PointerInput` supplies a capture callback bound to this attachment's root and document. The executor calls it only for an accepted drag on the dispatched trusted move with buttons down. The threshold sample itself may be coalesced. Failed acquisition aborts the press before any start callback.
+
+Only the recognizer evaluates scene `lostpointercapture`. It ignores a transfer while the saved root still holds the matching ID. Otherwise it aborts the press and signals its executor. Independent `startDrag` sessions perform their own loss check on the native element. Neither path attempts to reclaim a stolen pointer.
+
+The pan-to-pinch transition enters navigation before aborting the pan. Its capture cleanup then follows the first physical press through pinch and any one-finger continuation. There is no release and recapture on the original child. A terminal release or cancellation frees only the capture the contact still owns. Hover retargeting uses the scene position on release, including a WebKit boundary leave over a replaced child.
+
 ### Press session states
 
 ```mermaid

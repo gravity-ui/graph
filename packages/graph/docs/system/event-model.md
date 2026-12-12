@@ -89,7 +89,19 @@ In `"exclusive"` mode, a qualifying tap on a different block confirms the first 
 
 ### Presses and drags
 
-Press and drag events follow the scene path from the start of the press. `gesture.point` supplies the scene position, and `gesture.event` is the native pointer event with its original DOM target. Call `preventDefault()` on `press` to keep this press from starting a drag or pan.
+Use `gesture.target` for the scene component and `gesture.point` for the current coordinates. The graph keeps the path and model bindings from the press. `dragstart.pressEvent` carries the initiating button and modifiers. `gesture.event` carries a native sample whose DOM target can change during capture or through a shadow boundary.
+
+Once an operation wins, the graph root captures the mouse, pen or editor-mode touch before the first drag callback. Reordering or replacing a card's HTML keeps the drag alive. The browser may target subsequent native events, including its click, at the root. Taps, pending presses and gestures with no action keep the browser's normal capture behavior. A separate [native surface](./drag-system.md#dragservicestartdrag) keeps its own capture element.
+
+| Intent | Handler |
+| --- | --- |
+| Suppress drag recognition for a press | Call `press.preventDefault()`. A tap can still activate. |
+| Reserve a region against default movement, while allowing tools | Call `dragstart.preventDefault()` in graph capture. This veto covers default pan too. |
+| Keep a gesture local | Call `stopPropagation()`. Remaining listeners on this recipient in this phase can still run. Default actions and earlier claims survive. |
+| Own a scene drag | Submit `dragstart.claim()` synchronously. Start changes only in the winning operation's `start`. |
+| Suppress a click on release | Call `release.preventDefault()`. An active drag can still finish. |
+
+`afterDispatch` observes the final delivery flags before the graph chooses an operation or applies a click default. A direct `graph.emit` does not simulate physical input.
 
 ```ts
 graph.on("press", (gesture) => {
@@ -126,6 +138,10 @@ If a target or participating entity disappears during a drag, the operation canc
 A claimed drag commits through `end` on normal completion. Cancelling it through the returned handle, the layer lifetime, or `graph.dragService.cancel()` calls its optional `cancel` callback. A connection tool can still look up its drop port independently of hover.
 
 `graph.dragService.cancel()` cancels component drags, claims and operations created by `startDrag()`. It also suppresses drag starts for pending presses. An active background camera pan or pinch has its own lifetime. Escape, pointer cancellation, loss of pointer capture, window blur, a hidden document or stopping the graph interrupts navigation. To reserve navigation for a tool from the outset, veto `press` or `pinch` start.
+
+On normal release the graph delivers `release`, aborts `press.signal` and checks the original bindings again before the drop. Removing the source in a release listener cancels the operation. The signal ends on both success and interruption. Use the [owner's outcome](./drag-system.md#observing-an-outcome) to decide whether to save changes.
+
+An unhandled Escape reaching the document interrupts the physical press. Before the threshold it discards the hold timer and future activation, including pending exclusive clicks. There is no later graph `release` for that press. A control that consumes Escape keeps control of the key. Service-wide drag cancellation alone leaves an eligible click possible.
 
 #### Competing drag claims
 

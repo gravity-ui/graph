@@ -45,7 +45,22 @@ graph.addLayer(ConnectionEditingLayer, {
 });
 ```
 
-An unhandled Escape cancels the drag. An HTML control can consume Escape with `preventDefault()` and leave the connection preview active. While the layer is enabled, pressing an anchor never moves its block, even when no connection starts from it; pass `captureAnchors: false` to let such anchors drag their block.
+An unhandled Escape cancels the drag. An HTML control can consume Escape with `preventDefault()` and leave the connection preview active.
+
+### Anchor drag policy
+
+With `captureAnchors` enabled, the layer vetoes default primary-button drag and pan in graph capture for a hit on an `Anchor` or subclass. A hidden anchor, a nearby port and a decorative child of a block do not reserve the block. The ordinary listener decides whether to claim a connection using the original press. Later listeners see `defaultPrevented` even for an accepted connection.
+
+| Gesture | Result with the layer enabled |
+| --- | --- |
+| Drag an anchor, with or without Shift | The layer can claim a connection. A missing source, a `canStart` refusal or stopped delivery keeps the default veto. |
+| Hold Ctrl, Meta or Alt at press, including with Shift | The connection tool declines. The protected anchor stays still. |
+| Click an anchor or pan with the middle button | Normal selection or camera rules apply. |
+| Drag a block body | Shift can start a connection. Alt can activate the duplication tool. Unclaimed Alt+Shift follows the default drag rules. |
+
+A tool can claim the protected gesture explicitly. For a pan mode, claim in graph capture and stop propagation to keep ordinary listeners from proposing a connection. When two tools should compete, use [claim resolution](../system/event-model.md#competing-drag-claims). For example, restrict Shift connections to anchors with `canStart` if another tool needs Shift on block bodies.
+
+Set `captureAnchors: false` to restore default movement when no claim wins. Allowed connections still work. A disabled or detached layer neither protects nor claims. Removing it after capture leaves the current veto in place and cancels any active connection.
 
 ### Port metadata
 
@@ -72,7 +87,7 @@ this.updatePort(portId, { meta: { [ConnectionEditingLayer.PortMetaKey]: meta } }
 | `canStart` | `({ sourcePort, sourceComponent, event }) => boolean` | — | Rejects sources. |
 | `isConnectionAllowed` | `({ sourcePort, targetPort }) => boolean` | — | Rejects targets, including snapping candidates. A rejected target is treated as no target. |
 | `searchRadius` | `number` | `20` | Port detection and snapping radius in world pixels. |
-| `captureAnchors` | `boolean` | `true` | Prevents the block drag on every anchor while enabled. |
+| `captureAnchors` | `boolean` | `true` | Vetoes default primary-button drag and pan on hit anchors while enabled. |
 | `createIcon` | `TConnectionEditingIcon` | — | Icon at the cursor while there is no target. |
 | `point` | `TConnectionEditingIcon` | — | Icon at the cursor while a target is hovered. |
 | `drawLine` | `(start, end) => { path: Path2D; style: { color; width?; dash } }` | — | Custom preview line. `style.width` is in screen pixels. |

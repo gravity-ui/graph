@@ -24,7 +24,7 @@ When a user drags components on the graph:
 
 ### Accessing Drag State
 
-The `DragService` exposes a reactive `$state` signal that you can use to track the current drag operation:
+The reactive `dragService.$state` signal tracks the default component drag. Claims and camera navigation have separate lifetimes.
 
 ```typescript
 import { Graph } from "@gravity-ui/graph";
@@ -506,6 +506,18 @@ type DragDiff = {
 | `handleDragEnd()` | `(context: DragContext) => void` | Called when drag ends |
 | `handleDragCancel()` | `(context: DragContext) => void` | Called on cancellation. Defaults to `handleDragEnd()` with the last coordinates. |
 
+### Observing an outcome
+
+| Owner | When to apply an edit |
+| --- | --- |
+| Default component drag | Observe the transition from `isDragging` to idle. The geometry batch has been flushed. Check `cancelled` before saving. |
+| Scene claim | Use `end` for a successful drop at the release coordinates. Use `cancel` to discard a preview. An end-only claim stays silent on cancellation. |
+| Independent DOM surface | Pass `initialEvent` and an explicit `onCancel` to `startDrag`. The initiating element keeps native capture. |
+
+The default `handleDragCancel` can call `handleDragEnd` and leave the last geometry in place. A `block-drag-end` listener can therefore run on cancellation, before the idle state. Tools own rollback and history. If a tool needs other models outside the press route, it should cancel its own claim when those models disappear.
+
+Calling the function returned by `claim` withdraws a pending offer or cancels that winning operation. Removing its listener or disabling its owning layer can cancel it too. Automatic removal of a one-shot listener after delivery preserves its claim. Cancellation never reopens arbitration.
+
 ### DragService.startDrag()
 
 For scene tools such as connection editing or block duplication, claim `dragstart`. A separate surface such as a minimap stops its native `pointerdown` from bubbling to the scene. Before changing the camera or calling `startDrag`, it calls `graph.input.reserveSurfacePress(event, layerSignal, cancel)`. A successful reservation lasts through the initiating contact and excludes gestures on other surfaces of the same graph. The document stream releases the reservation on pointerup and calls `cancel` on interruption or layer removal. Pass the initiating event as `initialEvent` to `startDrag`.
@@ -533,6 +545,6 @@ graph.dragService.startDrag(callbacks, options);
 
 Window blur, a hidden page, or a new press after a lost release cancels the gesture. You can also
 call `graph.dragService.cancel()` to cancel component drags and custom operations, including presses
-that have yet to cross the drag threshold. Operations created by `startDrag` use `onCancel` or fall back to
-`onEnd` with the last drag position. The handle returned by `startDrag()` can cancel that operation
+that have yet to cross the drag threshold. On this explicit service-wide cancellation, started `startDrag` operations without
+`onCancel` fall back to `onEnd` with the last drag position. The handle returned by `startDrag()` can cancel that operation
 with `handle.emit("cancel")`, which calls `onCancel` only when supplied.
