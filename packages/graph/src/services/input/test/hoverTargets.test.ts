@@ -69,6 +69,23 @@ describe("Graph input targets and the hover tags of connections and groups", () 
     jest.useRealTimers();
   });
 
+  it("keeps a manual cursor through a pending hover update", () => {
+    start();
+    const root = graph.layers.$root;
+    const layer = graph.getCursorLayer();
+    graph.on("pointerenter", () => graph.lockCursor("crosshair"), { afterDispatch: true, once: true });
+
+    move(50, 25);
+    frames();
+    expect(layer.getMode()).toBe("manual");
+    expect(layer.getManualCursor()).toBe("crosshair");
+    expect(root?.style.cursor).toBe("crosshair");
+
+    graph.unlockCursor();
+    expect(layer.getMode()).toBe("auto");
+    expect(root?.style.cursor).toBe("pointer");
+  });
+
   it("routes root hover through graph.input for exactly one start/stop session", () => {
     start();
     const root = graph.layers.$root;
