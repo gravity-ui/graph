@@ -2,7 +2,8 @@ import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 import { GraphPageObject } from "../../page-objects/GraphPageObject";
 
-test.use({ hasTouch: true });
+// Firefox with touch emulation suppresses mouse input. Only the CDP cases need touch.
+test.use({ hasTouch: async ({ browserName }, use) => use(browserName === "chromium") });
 
 function touch(cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd", id: number, x: number, y: number) {
   return cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ id, x, y }] });
@@ -118,7 +119,7 @@ for (const mode of ["open", "closed"] as const) {
           await touch(cdp, "touchStart", 2, x + 100, 100);
           expect(await probe.evaluate(({ owns }) => owns())).toBe(true);
           await touch(cdp, "touchMove", 1, x + 20, 100);
-          await expect.poll(() => probe.evaluate(({events}) => events)).toEqual(["start", "update"]);
+          await expect.poll(() => probe.evaluate(({ events }) => events)).toEqual(["start", "update"]);
           const camera = await page.evaluate(() => window.graph.$camera.peek());
           expect(camera.scale).toBeCloseTo(0.8);
           expect(camera.x).toBeCloseTo(x + 20 - 80);

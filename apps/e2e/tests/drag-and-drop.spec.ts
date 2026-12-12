@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { GraphPageObject } from "../page-objects/GraphPageObject";
 
+// macOS WebKit opens a menu on Control-click or a right-button chord, swallowing move and up.
+test.beforeEach(async ({ page, browserName }) => {
+  if (browserName === "webkit") {
+    await page.addInitScript(() => document.addEventListener("contextmenu", (event) => event.preventDefault()));
+  }
+});
+
 test.describe("Drag and Drop", () => {
   let graphPO: GraphPageObject;
 

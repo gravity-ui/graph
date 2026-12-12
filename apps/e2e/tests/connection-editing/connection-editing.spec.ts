@@ -51,6 +51,13 @@ const BLOCKS: TBlock[] = [
   },
 ];
 
+// macOS WebKit opens a menu on Control-click or a right-button chord, swallowing move and up.
+test.beforeEach(async ({ page, browserName }) => {
+  if (browserName === "webkit") {
+    await page.addInitScript(() => document.addEventListener("contextmenu", (event) => event.preventDefault()));
+  }
+});
+
 let graphPO: GraphPageObject;
 let layerPO: ConnectionEditingPageObject;
 
@@ -974,6 +981,7 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
           await page.keyboard.down(key);
           await page.mouse.click(from.x, from.y);
           await page.keyboard.up(key);
+          await graphPO.waitForFrames(2);
           expect(await isAnchorSelected("block-b", "out-b")).toBe(key === "Control");
         }
         const camera = await graphPO.camera().getState();

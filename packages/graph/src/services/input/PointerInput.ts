@@ -179,7 +179,20 @@ export class PointerInput {
     root.addEventListener(
       "pointerleave",
       (event) => {
-        if (acceptsHover(event)) this.hover.leave(event);
+        if (!acceptsHover(event)) return;
+        // WebKit can send a boundary leave for the whole document when mouse capture ends
+        // over a replaced child. Keep the pending hover lookup only for an in-scene release.
+        const last = this.hover.pointerPosition;
+        if (
+          event.pointerType === "mouse" &&
+          !event.relatedTarget &&
+          last instanceof PointerEvent &&
+          last.type === "pointerup" &&
+          last.pointerId === event.pointerId &&
+          releasedOnScene(event, root)
+        )
+          return;
+        this.hover.leave(event);
       },
       { signal }
     );
