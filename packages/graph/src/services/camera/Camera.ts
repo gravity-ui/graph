@@ -9,7 +9,6 @@ import { getXY } from "../../utils/functions";
 import { clamp } from "../../utils/functions/clamp";
 import { EWheelIntent, isPinchZoomGesture, normalizeWheelDelta } from "../../utils/functions/wheelIntent";
 import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
-import { EVENTS } from "../../utils/types/events";
 import { schedule } from "../../utils/utils/schedule";
 import type { DragEmitter, DragStartMove } from "../input/dragSession";
 import { createDragSession, stopDragListening } from "../input/dragSession";
@@ -216,14 +215,15 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
       autopanning: false,
       cursor: "grabbing",
       signals: [signal],
+      onUpdate: (event) => {
+        this.camera.move(event.clientX - previous.clientX, event.clientY - previous.clientY);
+        previous = event;
+      },
       onSessionEnd: () => {
         this.dragEmitter = undefined;
       },
     });
-    this.dragEmitter = session.on(EVENTS.DRAG_UPDATE, (event) => {
-      this.camera.move(event.clientX - previous.clientX, event.clientY - previous.clientY);
-      previous = event;
-    });
+    this.dragEmitter = session;
     session.start(move);
   }
 

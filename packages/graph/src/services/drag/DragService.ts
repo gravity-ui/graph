@@ -152,6 +152,7 @@ export class DragService {
     if (!components.length) return undefined;
 
     for (const component of components) this.dragBindings.set(component, component.getEntityBinding());
+    let drag: ComponentDrag;
     const session = createDragSession(this.graph.getGraphCanvas().ownerDocument, {
       graph: this.graph,
       initialEvent: down,
@@ -160,12 +161,14 @@ export class DragService {
       autopanning: true,
       signals: [signal],
       hasLiveTargets: () => move.hasLiveTarget?.() !== false && components.every(this.hasDragBinding),
+      onStart: () => {
+        drag = { components, signal: session.signal };
+        this.handleDragStart(down, [start.world.x, start.world.y], drag);
+      },
+      onUpdate: (event) => this.handleDragUpdate(event, drag),
       onSessionEnd: (cancelled) => this.cleanup(cancelled),
     });
-    const drag: ComponentDrag = { components, signal: session.signal };
     this.currentDragEmitter = session
-      .on(EVENTS.DRAG_START, () => this.handleDragStart(down, [start.world.x, start.world.y], drag))
-      .on(EVENTS.DRAG_UPDATE, (event) => this.handleDragUpdate(event, drag))
       .on(EVENTS.DRAG_END, (event) => this.finishComponentDrag(event, drag, false))
       .on(EVENTS.DRAG_CANCEL, (event) => this.finishComponentDrag(event, drag, true));
     session.start(move);
@@ -384,17 +387,14 @@ export class DragService {
     const emitter = createDragSession(doc ?? this.graph.getGraphCanvas().ownerDocument, {
       ...options,
       graph: this.graph,
+      onStart: (event) =>
+        onStart?.(event, start ? [start.world.x, start.world.y] : this.getWorldCoords(initialEvent ?? event)),
+      onUpdate: (event, cause) => onUpdate?.(event, this.getWorldCoords(event), cause),
       onSessionEnd: () => this.operationEmitters.delete(emitter),
     });
     this.operationEmitters.add(emitter);
 
     emitter
-      .on(EVENTS.DRAG_START, (event) => {
-        onStart?.(event, start ? [start.world.x, start.world.y] : this.getWorldCoords(initialEvent ?? event));
-      })
-      .on(EVENTS.DRAG_UPDATE, (event, cause) => {
-        onUpdate?.(event, this.getWorldCoords(event), cause);
-      })
       .on(EVENTS.DRAG_END, (event) => {
         onEnd?.(event, this.getWorldCoords(event));
       })

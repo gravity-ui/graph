@@ -291,6 +291,155 @@ test.each(["touch", "pen"])("a claimed %s drag ignores every event from a second
   graph.unmount();
 });
 
+describe("synchronous drag failures", () => {
+  let graph: Graph;
+  const move = (clientX: number) => document.dispatchEvent(pointer("pointermove", { clientX }));
+  const up = () => document.dispatchEvent(pointer("pointerup"));
+  const failure = new Error("owner failed");
+  const fail = () => {
+    throw failure;
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    graph = new Graph({
+      settings: { canDrag: ECanDrag.ALL },
+      blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
+    });
+  });
+  afterEach(() => {
+    graph.unmount();
+    jest.useRealTimers();
+  });
+
+  test("a component failure cancels the drag and returns to idle", () => {
+    const block = new Block({ id: "block" }, graph.getGraphLayer());
+    const cancel = jest.spyOn(block, "handleDragCancel").mockImplementation(() => {});
+    const end = jest.spyOn(block, "handleDragEnd");
+    startBlockDrag(graph, block, 10);
+    jest.spyOn(block, "handleDrag").mockImplementationOnce(fail);
+    move(20);
+    expect(() => jest.runAllTicks()).toThrow(failure);
+    up();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(end).not.toHaveBeenCalled();
+    expect(graph.dragService.$state.peek()).toMatchObject({ isDragging: false, cancelled: true });
+    Component.unmount(block);
+  });
+
+  test("a scene update failure cancels once even if cancellation re-enters the handle", () => {
+    const onCancel = jest.fn();
+    const onEnd = jest.fn();
+    const handle = graph.dragService.startDrag(
+      {
+        onCancel,
+        onEnd,
+        onUpdate: (_event, _world, cause) => {
+          if (cause === "scene") fail();
+        },
+      },
+      { threshold: 0 }
+    );
+    onCancel.mockImplementation(() => handle.emit("cancel"));
+    move(10);
+    expect(() => graph.cameraService.set({ x: 30 })).toThrow(failure);
+    up();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(graph.cameraService.isAutoPanningEnabled()).toBe(false);
+  });
+
+  test("a failed startDrag never falls back to onEnd or cancels another operation", () => {
+    const onEnd = jest.fn();
+    const otherEnd = jest.fn();
+    const onUpdate = jest.fn();
+    graph.dragService.startDrag({ onUpdate, onEnd }, { threshold: 0, autopanning: false });
+    graph.dragService.startDrag({ onEnd: otherEnd }, { threshold: 0, autopanning: false });
+    move(10);
+    onUpdate.mockImplementationOnce(fail);
+    move(20);
+    expect(() => jest.runAllTicks()).toThrow(failure);
+    move(30);
+    up();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(otherEnd).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["start", "move"] as const)("a throwing cancel cannot hide the original %s failure", (phase) => {
+    const down = pointer("pointerdown");
+    const cleanupFailure = new Error("cancel failed");
+    const cancel = jest.fn(() => {
+      throw cleanupFailure;
+    });
+    const end = jest.fn();
+    expect(() =>
+      graph.dragService.startClaimedDrag(
+        { owner: "tool", [phase]: fail, end, cancel },
+        down,
+        firstMove(pointer("pointermove")),
+        graph.getPointInCameraSpace(down),
+        undefined
+      )
+    ).toThrow(failure);
+    expect(() => jest.runAllTicks()).toThrow(cleanupFailure);
+    up();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(end).not.toHaveBeenCalled();
+    expect(graph.cameraService.isAutoPanningEnabled()).toBe(false);
+  });
+
+  test.each(["end", "cancel"])("a throwing %s callback still cleans up without another outcome", (phase) => {
+    const onCancel = jest.fn(fail);
+    const onEnd = jest.fn(fail);
+    const handle = graph.dragService.startDrag({ onCancel, onEnd }, { threshold: 0 });
+    move(10);
+    if (phase === "cancel") expect(() => handle.emit("cancel")).toThrow(failure);
+    else {
+      up();
+      expect(() => jest.runAllTicks()).toThrow(failure);
+    }
+    handle.emit("cancel");
+    up();
+    expect(onCancel).toHaveBeenCalledTimes(phase === "cancel" ? 1 : 0);
+    expect(onEnd).toHaveBeenCalledTimes(phase === "end" ? 1 : 0);
+    expect(graph.cameraService.isAutoPanningEnabled()).toBe(false);
+  });
+
+  test("a resource cleanup error does not mask a cancellation error", () => {
+    const handle = graph.dragService.startDrag({ onCancel: fail }, { threshold: 0, cursor: "grabbing" });
+    move(10);
+    const cleanupFailure = new Error("unlock failed");
+    jest.spyOn(graph, "unlockCursor").mockImplementationOnce(() => {
+      throw cleanupFailure;
+    });
+    expect(() => handle.emit("cancel")).toThrow(failure);
+    expect(() => jest.runAllTicks()).toThrow(cleanupFailure);
+    expect(graph.cameraService.isAutoPanningEnabled()).toBe(false);
+  });
+
+  test("a throwing start observer does not skip the owner's first update", () => {
+    const onUpdate = jest.fn();
+    const handle = graph.dragService.startDrag({ onUpdate }, { threshold: 0 });
+    handle.on(EVENTS.DRAG_START, fail);
+    move(10);
+    expect(() => jest.runAllTicks()).toThrow(failure);
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    up();
+  });
+
+  test.each([1, 2])("a handle observer failing on update %i leaves the operation running", (step) => {
+    const onEnd = jest.fn();
+    const handle = graph.dragService.startDrag({ onEnd }, { threshold: 0 });
+    if (step === 2) move(10);
+    handle.on(EVENTS.DRAG_UPDATE, fail);
+    move(20);
+    expect(() => jest.runAllTicks()).toThrow(failure);
+    up();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+});
+
 test("a cleanup failure still releases the remaining resources and completes the session", () => {
   const graph = new Graph({});
   const canvas = graph.getGraphCanvas();
