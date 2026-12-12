@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { TBlock, TConnection } from "@gravity-ui/graph";
 
 import { GraphPageObject } from "../../page-objects/GraphPageObject";
+import { preventWebKitContextMenu } from "../preventWebKitContextMenu";
 
 import { ConnectionEditingPageObject } from "./ConnectionEditingPageObject";
 
@@ -51,12 +52,7 @@ const BLOCKS: TBlock[] = [
   },
 ];
 
-// macOS WebKit opens a menu on Control-click or a right-button chord, swallowing move and up.
-test.beforeEach(async ({ page, browserName }) => {
-  if (browserName === "webkit") {
-    await page.addInitScript(() => document.addEventListener("contextmenu", (event) => event.preventDefault()));
-  }
-});
+test.beforeEach(preventWebKitContextMenu);
 
 let graphPO: GraphPageObject;
 let layerPO: ConnectionEditingPageObject;
