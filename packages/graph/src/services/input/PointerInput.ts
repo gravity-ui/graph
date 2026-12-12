@@ -219,23 +219,15 @@ export class PointerInput {
         }
         if (sample === "up" || sample === "cancel" || sample === "down") this.ignoredContacts.delete(event.pointerId);
         const session = this.activePresses.get(event.pointerId);
-        if (!session) return;
-        const { captureTarget } = session;
+        if (!session || sample === "leave") return;
         // The old child can lose implicit capture while the root already holds this contact.
-        if (sample === "lostcapture" && captureTarget?.hasPointerCapture(event.pointerId)) return;
-        // Another listener can replace pending capture on the threshold move. The root
-        // then receives neither gotpointercapture nor lostpointercapture.
-        if (
-          (sample === "move" || sample === "up") &&
-          captureTarget &&
-          !captureTarget.hasPointerCapture(event.pointerId)
-        ) {
-          this.cancel(session, event);
-          return;
-        }
-        if (sample === "move") this.move(session, event, root, doc);
-        else if (sample === "up") this.release(session, event);
-        else if (sample === "cancel" || sample === "lostcapture" || sample === "down") this.cancel(session, event);
+        const captured = session.captureTarget?.hasPointerCapture(event.pointerId);
+        if (sample === "lostcapture" && captured) return;
+        // A pending request can be replaced without either capture notification. Only
+        // false means the scene expected capture and lost it. Before acquisition this is undefined.
+        if (sample === "move" && captured !== false) this.move(session, event, root, doc);
+        else if (sample === "up" && captured !== false) this.release(session, event);
+        else this.cancel(session, event);
       },
       signal
     );
