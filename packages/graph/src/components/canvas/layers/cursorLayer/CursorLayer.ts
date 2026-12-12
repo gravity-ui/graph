@@ -243,6 +243,7 @@ export class CursorLayer extends Layer<TCursorLayerProps, TCursorLayerContext> {
    * @see {@link unlockCursor} to return to automatic behavior
    */
   public lockCursor(cursor: CursorLayerCursorTypes): void {
+    this.debouncedUpdateCursor.cancel();
     this.mode = "manual";
     this.manualCursor = cursor;
     this.applyCursor(cursor);
