@@ -234,6 +234,55 @@ test.describe("ConnectionEditingLayer – anchors", () => {
     expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
   });
 
+  for (const mode of ["steal", "release"] as const) {
+    for (const next of ["move", "up"] as const) {
+      test(`pending capture: ${mode} before the next ${next} cancels the link`, async ({ page }) => {
+        const from = await layerPO.getAnchorPoint("block-a", "out-a");
+        const to = await layerPO.getAnchorPoint("block-b", "in-b");
+        const probe = await page.evaluateHandle((action) => {
+          const root = window.graph.layers.$root!;
+          const result = { interrupted: false, confirmed: false, releases: 0 };
+          root.addEventListener("gotpointercapture", () => (result.confirmed = true), { once: true });
+          window.graph.on("release", () => result.releases++);
+          // A DOM tool can replace pending capture during the same move that crossed the threshold.
+          function interrupt(event: PointerEvent) {
+            if (!root.hasPointerCapture(event.pointerId)) return;
+            document.body.removeEventListener("pointermove", interrupt);
+            if (action === "steal") document.body.setPointerCapture(event.pointerId);
+            else root.releasePointerCapture(event.pointerId);
+            result.interrupted = !root.hasPointerCapture(event.pointerId);
+          }
+          document.body.addEventListener("pointermove", interrupt);
+          return result;
+        }, mode);
+
+        if (next === "up") await layerPO.flick(from, to);
+        else {
+          await layerPO.pressAndMove(from, to);
+          expect(await layerPO.getEventTypes()).toContain("connection-create-cancel");
+          await page.mouse.up();
+        }
+
+        expect(await probe.jsonValue()).toEqual({ interrupted: true, confirmed: false, releases: 0 });
+        expect(await graphPO.getConnections()).toEqual([]);
+        const events = await layerPO.getEventTypes();
+        expect(events.filter((type) => type === "connection-create-start")).toHaveLength(1);
+        expect(events.filter((type) => type === "connection-create-cancel")).toHaveLength(1);
+        expect(events).not.toContain("connection-create-drop");
+        expect(events).not.toContain("connection-created");
+        expect(await isAnchorSelected("block-a", "out-a")).toBe(false);
+        expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
+        expect(await graphPO.evaluate((graph) => graph.cameraService.getCameraState().autoPanningEnabled)).toBe(false);
+
+        await graphPO.drag(from, to);
+        expect(await graphPO.getConnections()).toHaveLength(1);
+        expect(await probe.jsonValue()).toEqual({ interrupted: true, confirmed: true, releases: 1 });
+        expect((await layerPO.getEventTypes()).slice(-2)).toEqual(["connection-created", "connection-create-drop"]);
+        await probe.dispose();
+      });
+    }
+  }
+
   for (const reason of ["pointercancel", "lost capture", "graph stop", "window blur"] as const) {
     test(`${reason} cancels the port owner once and a later release saves nothing`, async ({ page }) => {
       const mouse = await page.evaluateHandle(() => {
