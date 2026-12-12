@@ -58,7 +58,8 @@ export class SceneDepth {
   private readonly dirtyBands = new Set<number>();
   /** Upper bound on any assigned key, so a change of sub-order width can reclaim the key budget. */
   private highestKey = -1;
-  /** Once a shader can observe absolute depth, retain the original contiguous ranks for this replay. */
+  private denseRequired = false;
+  /** Cached contiguous ranks remain valid until the next layout change, even after the last effect leaves. */
   private denseOffsets?: Map<number, number>;
   private readonly keys = new Map<string, number>();
   private readonly changed = new Set<string>();
@@ -189,12 +190,10 @@ export class SceneDepth {
     return ids;
   }
 
-  /**
-   * Switches even an already populated scene before its next flush. A renderer replay starts with a new allocator.
-   * @returns True when this call enables dense keys, false when they were already enabled.
-   */
-  public preserveDenseKeys(): boolean {
-    if (this.denseOffsets) return false;
+  /** Returns true only if enabling dense ranks requires rebuilding the current layout. */
+  public setDenseKeysRequired(required: boolean): boolean {
+    this.denseRequired = required;
+    if (!required || this.denseOffsets) return false;
     this.denseOffsets = new Map();
     for (const zIndex of this.bands.keys()) this.dirtyBands.add(zIndex);
     return true;
@@ -202,6 +201,7 @@ export class SceneDepth {
 
   public renumber(): void {
     if (this.dirtyBands.size === 0 && !this.widthDirty) return;
+    if (!this.denseRequired) this.denseOffsets = undefined;
     if (this.widthDirty) this.width = this.computeWidth();
     if (this.tryResize()) {
       this.resized = undefined;
@@ -217,17 +217,7 @@ export class SceneDepth {
     if (this.variable) {
       this.packRanges(ordered);
     } else if (this.denseOffsets) {
-      const offsets = new Map<number, number>();
-      let offset = 0;
-      for (const [zIndex, entries] of ordered) {
-        offsets.set(zIndex, offset);
-        if (this.dirtyBands.has(zIndex) || this.denseOffsets.get(zIndex) !== offset) {
-          for (let rank = 0; rank < entries.length; rank++) this.assignKey(entries[rank], offset + rank);
-        }
-        offset += entries.length;
-      }
-      this.denseOffsets = offsets;
-      this.highestKey = offset - 1;
+      this.assignDenseRanks(ordered, this.denseOffsets);
     } else if (this.highestKey >= capacity || !this.keys.size || !this.placeBetweenNeighbours(ordered, capacity)) {
       // A spare key between neighbours is sufficient for a single move. At full capacity every key is used.
       const spacing = Math.min(2, Math.floor((capacity + 1) / (this.entryOf.size + 1)));
@@ -241,6 +231,20 @@ export class SceneDepth {
       }
     }
     this.dirtyBands.clear();
+  }
+
+  private assignDenseRanks(ordered: [number, TEntry[]][], previous: Map<number, number>): void {
+    const offsets = new Map<number, number>();
+    let offset = 0;
+    for (const [zIndex, entries] of ordered) {
+      offsets.set(zIndex, offset);
+      if (this.dirtyBands.has(zIndex) || previous.get(zIndex) !== offset) {
+        for (let rank = 0; rank < entries.length; rank++) this.assignKey(entries[rank], offset + rank);
+      }
+      offset += entries.length;
+    }
+    this.denseOffsets = offsets;
+    this.highestKey = offset - 1;
   }
 
   /** A resize leaves the base fixed. Only neighbours reached by the growth need to move. */

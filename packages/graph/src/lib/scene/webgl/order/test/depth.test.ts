@@ -271,7 +271,7 @@ describe("SceneDepth keys and sub-order width", () => {
     depth.setSubCount(id, 839);
     expect(depth.takeChanged()).toEqual([]);
     depth.setSubCount(id, 838);
-    depth.preserveDenseKeys();
+    depth.setDenseKeysRequired(true);
     expect(depth.keyOf(String(i + 1))).toBe(i + 1);
     expect(depth.stride).toBe(838);
   });
@@ -358,13 +358,32 @@ describe("SceneDepth keys and sub-order width", () => {
     expect(() => depth.takeChanged()).toThrow(/b has 8388545 primitives/);
     depth.setSubCount("b", 513);
     expectOrdered(depth, ["b", "c", "a"]);
-    depth.preserveDenseKeys();
+    depth.setDenseKeysRequired(true);
     expect(depth.keyOf("a")).toBe(2);
     expect(depth.stride).toBe(1024);
     depth.setSubCount("b", DEPTH_INDICES - 64);
     expect(() => depth.takeChanged()).toThrow(/uniform depth stride/);
     depth.delete("b");
     expect([depth.keyOf("c"), depth.keyOf("a")]).toEqual([0, 1]);
+  });
+
+  it("reuses dense ranks across effect toggles and releases them before a resize", () => {
+    const depth = new SceneDepth();
+    for (let i = 0; i < 10000; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("0", 513);
+    depth.setDenseKeysRequired(true);
+    depth.takeChanged();
+    depth.setDenseKeysRequired(false);
+    expect(depth.takeChanged()).toEqual([]);
+    expect(depth.setDenseKeysRequired(true)).toBe(false);
+    depth.setSubCount("0", 839);
+    expect(() => depth.renumber()).toThrow(/uniform depth stride/);
+    depth.setDenseKeysRequired(false);
+    expect(depth.takeChanged()).toEqual(["1"]);
+    depth.setSubCount("0", 513);
+    expect(depth.setDenseKeysRequired(true)).toBe(true);
+    expect(depth.keyOf("1")).toBe(1);
+    expect(depth.stride).toBe(838);
   });
 
   it("restores exact shader-visible ranks on late opt-in and keeps them through moves, delete and resize", () => {
@@ -376,8 +395,8 @@ describe("SceneDepth keys and sub-order width", () => {
     const initial = ["bottom", "middle", "top"];
     const before = initial.map((id) => depth.keyOf(id));
     expect(before).not.toEqual([0, 1, 2]);
-    expect(depth.preserveDenseKeys()).toBe(true);
-    expect(depth.preserveDenseKeys()).toBe(false);
+    expect(depth.setDenseKeysRequired(true)).toBe(true);
+    expect(depth.setDenseKeysRequired(true)).toBe(false);
     expect(new Set(depth.takeChanged())).toEqual(new Set(initial.filter((_, rank) => before[rank] !== rank)));
     expect(initial.map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
     depth.set("bottom", 201, 1);

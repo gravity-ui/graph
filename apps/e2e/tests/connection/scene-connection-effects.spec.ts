@@ -699,3 +699,85 @@ test("alternating stock effects share a native draw without changing translucent
     expect(row.error).toBe(0);
   }
 });
+
+test("removed sprite and styled path effects release dense depth ranks", async ({ page }) => {
+  const graph = new GraphPageObject(page);
+  await graph.initialize({ blocks: [], connections: [], settings: { renderer: "webgl" } });
+  test.skip(
+    !(await page.evaluate(() => Boolean(document.createElement("canvas").getContext("webgl2")))),
+    "WebGL2 unavailable"
+  );
+  await expect.poll(() => page.evaluate(() => window.graph.scene.$renderer.peek())).toBe("webgl");
+
+  const states = await page.evaluate(async () => {
+    const { scene, scheduler } = window.graph;
+    const { store } = scene;
+    const flush = () => {
+      scene.layer.performRender();
+      scheduler.performUpdate();
+      return scene.$renderer.peek();
+    };
+    const box = { x: 0, y: 0, zIndex: 1, bounds: { minX: 0, minY: 0, maxX: 20, maxY: 20 } };
+    const rect = { kind: "rect" as const, x: 0, y: 0, width: 20, height: 20, fill: "#f00" };
+    const image = new Image();
+    image.src =
+      "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+    await image.decode();
+    const sprite = {
+      kind: "sprite" as const,
+      image,
+      x: 0,
+      y: 0,
+      width: 5,
+      height: 5,
+      effect: { fragment: "vec4 spriteColor(sampler2D a, vec2 uv, float t, vec4 p) { return texture(a, uv); }" },
+    };
+    store.add({ ...box, id: "temporary", primitives: [sprite] });
+    const result = [flush()];
+    store.delete("temporary");
+    flush();
+    for (let i = 0; i < 9999; i++) store.add({ ...box, id: String(i), primitives: [rect] });
+    store.add({ ...box, id: "wide", primitives: Array(513).fill(rect) });
+    result.push(flush());
+    const grow = () => {
+      store.update("wide", { primitives: Array(839).fill(rect) });
+      result.push(flush());
+    };
+    grow();
+    if (scene.$renderer.peek() !== "webgl") return result;
+
+    const effect = window.GraphModule.defineSceneEffect({
+      kind: "path",
+      fragment: "vec4 effect(PathFragment f, vec4 color) { return color; }",
+    });
+    const row = store.defineStyle({ parts: { line: { effect: effect.use([]) } } });
+    store.update("wide", { primitives: Array(513).fill(rect) });
+    store.update("0", { primitives: [sprite, sprite] });
+    store.update("1", {
+      primitives: [
+        {
+          kind: "path",
+          part: "line",
+          segments: new Float32Array([0, 0, 5, 5, 10, 10, 15, 15]),
+          stroke: { width: 2, color: "#00f" },
+        },
+      ],
+    });
+    store.setStyle("1", row);
+    result.push(flush());
+    store.update("0", { primitives: [rect] });
+    result.push(flush());
+    store.setStyle("1", 0);
+    grow();
+
+    // Removing only one user must still protect the remaining shader's absolute depth.
+    store.update("wide", { primitives: Array(513).fill(rect) });
+    store.setStyle("1", row);
+    store.update("0", { primitives: [sprite] });
+    result.push(flush());
+    store.delete("0");
+    grow();
+    return result;
+  });
+  expect(states).toEqual([...Array(7).fill("webgl"), "webgl-fallback"]);
+});
