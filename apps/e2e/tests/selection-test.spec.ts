@@ -1,5 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { GraphPageObject } from "../page-objects/GraphPageObject";
+import { preventWebKitContextMenu } from "./preventWebKitContextMenu";
+
+test.beforeEach(preventWebKitContextMenu);
 
 test.describe("Selection Test", () => {
   test("test selection programmatically", async ({ page }) => {

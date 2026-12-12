@@ -1,0 +1,297 @@
+.pi-lab {
+  --ink: #162941;
+  --muted: #506782;
+  --border: #d3deeb;
+  --blue: #1754c9;
+  width: min(100%, 1280px);
+  margin: 0 auto;
+  padding: clamp(14px, 3vw, 36px);
+  box-sizing: border-box;
+  color: var(--ink);
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+  background: white;
+}
+
+.pi-lab header,
+.pi-settings,
+.pi-lab button,
+.pi-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pi-lab header {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.pi-lab header span,
+.pi-readout dt,
+.pi-settings label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.pi-lab header span {
+  color: var(--blue);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.pi-lab h1 {
+  margin: 4px 0 0;
+  font-size: clamp(22px, 3.2vw, 32px);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+.pi-lab button,
+.pi-lab select,
+.pi-lab input {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #b7c8dc;
+  border-radius: 9px;
+  background: white;
+  font:
+    500 15px system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+.pi-lab button:hover,
+.pi-lab select:hover {
+  border-color: var(--blue);
+}
+.pi-lab button {
+  justify-content: center;
+  gap: 6px;
+}
+.pi-lab header button {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+.pi-lab header button:hover {
+  background: var(--blue);
+}
+.pi-settings {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.pi-settings select {
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  min-width: 138px;
+}
+.pi-scene {
+  height: clamp(320px, 46vh, 590px);
+  position: relative;
+  background:
+    radial-gradient(circle, #cbd9e9 1px, transparent 1.3px) center / 20px 20px,
+    #f3f7fc;
+  border-radius: 16px 16px 0 0;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.pi-scene .pi-card {
+  --accent: var(--blue);
+  border-radius: 15px;
+  border: 2px solid #acc1dc;
+  color: var(--ink);
+  box-shadow:
+    0 5px 14px #18396214,
+    0 1px 3px #18396210;
+  background: white;
+  cursor: grab;
+  user-select: none;
+}
+.pi-scene .pi-card-B {
+  --accent: #057765;
+}
+.pi-scene .pi-card:hover,
+.pi-scene .pi-card.selected {
+  border-color: var(--accent);
+}
+.pi-scene .pi-card.selected {
+  box-shadow: 0 0 0 4px #2574eb30;
+}
+.pi-content {
+  height: 100%;
+  justify-content: center;
+}
+.pi-title {
+  display: grid;
+  gap: 4px;
+  padding: 16px 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.pi-title small {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted);
+}
+.pi-glyph {
+  order: -1;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: #e9f1ff;
+}
+.pi-ports .pi-content {
+  flex-direction: column;
+  gap: 3px;
+}
+.pi-ports .pi-title {
+  padding: 0;
+  gap: 0;
+  text-align: center;
+}
+.pi-ports .pi-glyph {
+  background: transparent;
+  height: 24px;
+}
+.pi-scene .pi-port {
+  --graph-block-anchor-width: 44px;
+  --graph-block-anchor-height: 44px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow:
+    0 0 0 4px white,
+    0 3px 8px #18396233;
+}
+.pi-scene .pi-port.graph-block-anchor-selected {
+  box-shadow: 0 0 0 5px #f7bd4c;
+  border: 0;
+}
+.pi-native {
+  display: grid;
+  gap: 4px;
+  margin: 4px;
+}
+.pi-native input {
+  min-width: 0;
+  cursor: text;
+  user-select: text;
+}
+.pi-native button {
+  cursor: ew-resize;
+  background: var(--blue);
+  color: white;
+}
+.pi-readout {
+  border: 1px solid var(--border);
+  border-radius: 0 0 16px 16px;
+  border-top: none;
+}
+.pi-readout dl {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 0.8fr 1.2fr 0.7fr;
+  margin: 0;
+  padding: 16px 20px;
+  gap: 12px;
+}
+.pi-readout dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pi-readout dd[aria-live] {
+  color: var(--blue);
+}
+.pi-trace {
+  border-top: 1px solid var(--border);
+  padding: 12px 20px;
+  color: var(--muted);
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+}
+.pi-capture {
+  padding: 12px 16px;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: #e9f1ff;
+  font-size: 14px;
+}
+.pi-capture strong {
+  display: block;
+  color: var(--blue);
+}
+.pi-lab ol {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  list-style: none;
+  padding: 0;
+  margin: 24px 0 0;
+  gap: 20px;
+  counter-reset: step;
+}
+.pi-lab li {
+  counter-increment: step;
+  display: flex;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.pi-lab li::before {
+  content: counter(step);
+  flex: none;
+  background: #e9f1ff;
+  color: var(--blue);
+  border-radius: 50%;
+  font-weight: 650;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+.pi-scroll {
+  padding: 40vh 0;
+  text-align: center;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .pi-lab ol {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    margin: 16px 0;
+  }
+  .pi-settings {
+    gap: 8px;
+  }
+  .pi-settings select {
+    min-width: 0;
+    padding: 0 6px;
+    font-size: 16px;
+  }
+  .pi-settings label {
+    flex: auto;
+  }
+  .pi-readout dl {
+    grid-template-columns: 1fr 1fr;
+    padding: 12px;
+    gap: 8px;
+  }
+  .pi-readout dd {
+    font-size: 14px;
+  }
+  .pi-trace {
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .pi-lab header {
+    margin-bottom: 14px;
+  }
+  .pi-scene {
+    height: clamp(300px, 38vh, 400px);
+  }
+}

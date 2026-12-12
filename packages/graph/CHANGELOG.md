@@ -2,6 +2,8 @@
 
 ## Unreleased (v2)
 
+- Scene drags now capture on the graph root. Replacing a card's HTML keeps a live drag and its pan-to-pinch handoff intact. Native events during capture and the browser's click may target the root. Use `gesture.target` for the scene target. [Pointer input](./docs/system/event-model.md#presses-and-drags)
+
 - The scene and minimap share gesture ownership. A scene drag claim retains the initial hover target, and cancellation discards the claim even when it only has an `end` callback. Use `press.signal` to clear pressed feedback on release or interruption. Associated HTML labels and controls in open shadow roots keep their native input. [Gesture delivery](./docs/system/event-model.md)
 
 - Component dragging is enabled by default. A mouse or pen can drag a block directly. A finger pans over unselected blocks and drags selected ones. Set `settings.canDrag` to `ECanDrag.NONE` for a fixed layout or override individual pointer types. [Drag settings](./docs/system/graph-settings.md#dragging-selected-blocks-on-touch)

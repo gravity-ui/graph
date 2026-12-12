@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { TBlock, TConnection } from "@gravity-ui/graph";
 
 import { GraphPageObject } from "../../page-objects/GraphPageObject";
+import { preventWebKitContextMenu } from "../preventWebKitContextMenu";
 
 import { ConnectionEditingPageObject } from "./ConnectionEditingPageObject";
 
@@ -50,6 +51,8 @@ const BLOCKS: TBlock[] = [
     anchors: [],
   },
 ];
+
+test.beforeEach(preventWebKitContextMenu);
 
 let graphPO: GraphPageObject;
 let layerPO: ConnectionEditingPageObject;
@@ -231,17 +234,66 @@ test.describe("ConnectionEditingLayer – anchors", () => {
     expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
   });
 
+  for (const mode of ["steal", "release"] as const) {
+    for (const next of ["move", "up"] as const) {
+      test(`pending capture: ${mode} before the next ${next} cancels the link`, async ({ page }) => {
+        const from = await layerPO.getAnchorPoint("block-a", "out-a");
+        const to = await layerPO.getAnchorPoint("block-b", "in-b");
+        const probe = await page.evaluateHandle((action) => {
+          const root = window.graph.layers.$root!;
+          const result = { interrupted: false, confirmed: false, releases: 0 };
+          root.addEventListener("gotpointercapture", () => (result.confirmed = true), { once: true });
+          window.graph.on("release", () => result.releases++);
+          // A DOM tool can replace pending capture during the same move that crossed the threshold.
+          function interrupt(event: PointerEvent) {
+            if (!root.hasPointerCapture(event.pointerId)) return;
+            document.body.removeEventListener("pointermove", interrupt);
+            if (action === "steal") document.body.setPointerCapture(event.pointerId);
+            else root.releasePointerCapture(event.pointerId);
+            result.interrupted = !root.hasPointerCapture(event.pointerId);
+          }
+          document.body.addEventListener("pointermove", interrupt);
+          return result;
+        }, mode);
+
+        if (next === "up") await layerPO.flick(from, to);
+        else {
+          await layerPO.pressAndMove(from, to);
+          expect(await layerPO.getEventTypes()).toContain("connection-create-cancel");
+          await page.mouse.up();
+        }
+
+        expect(await probe.jsonValue()).toEqual({ interrupted: true, confirmed: false, releases: 0 });
+        expect(await graphPO.getConnections()).toEqual([]);
+        const events = await layerPO.getEventTypes();
+        expect(events.filter((type) => type === "connection-create-start")).toHaveLength(1);
+        expect(events.filter((type) => type === "connection-create-cancel")).toHaveLength(1);
+        expect(events).not.toContain("connection-create-drop");
+        expect(events).not.toContain("connection-created");
+        expect(await isAnchorSelected("block-a", "out-a")).toBe(false);
+        expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
+        expect(await graphPO.evaluate((graph) => graph.cameraService.getCameraState().autoPanningEnabled)).toBe(false);
+
+        await graphPO.drag(from, to);
+        expect(await graphPO.getConnections()).toHaveLength(1);
+        expect(await probe.jsonValue()).toEqual({ interrupted: true, confirmed: true, releases: 1 });
+        expect((await layerPO.getEventTypes()).slice(-2)).toEqual(["connection-created", "connection-create-drop"]);
+        await probe.dispose();
+      });
+    }
+  }
+
   for (const reason of ["pointercancel", "lost capture", "graph stop", "window blur"] as const) {
     test(`${reason} cancels the port owner once and a later release saves nothing`, async ({ page }) => {
       const mouse = await page.evaluateHandle(() => {
         const held = { id: 0, element: null as Element | null };
-        window.graph.on(
-          "press",
-          ({ event }) => {
+        window.graph.layers.$root!.addEventListener(
+          "gotpointercapture",
+          (event) => {
             held.id = event.pointerId;
             if (event.target instanceof Element) held.element = event.target;
           },
-          { once: true }
+          { capture: true, once: true }
         );
         return held;
       });
@@ -249,6 +301,11 @@ test.describe("ConnectionEditingLayer – anchors", () => {
       const to = await layerPO.getAnchorPoint("block-b", "in-b");
       await layerPO.pressAndMove(from, to);
       expect(await isAnchorSelected("block-b", "in-b")).toBe(true);
+      await expect
+        .poll(() =>
+          mouse.evaluate(({ element, id }) => element === window.graph.layers.$root && element?.hasPointerCapture(id))
+        )
+        .toBe(true);
       await mouse.evaluate(({ element, id }, action) => {
         if (!element?.hasPointerCapture(id)) throw new Error("The port drag did not capture its mouse");
         if (action === "lost capture") element.releasePointerCapture(id);
@@ -879,6 +936,220 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
   async function dragAnchorBy(dx: number, dy: number): Promise<void> {
     const from = await layerPO.getAnchorPoint("block-b", "out-b");
     await graphPO.drag(from, { x: from.x + dx, y: from.y + dy });
+  }
+
+  for (const custom of [false, true]) {
+    test.describe(custom ? "non-draggable anchor" : "standard anchor", () => {
+      test.beforeEach(async () => {
+        await graphPO.evaluate(
+          (graph, blocks) => {
+            graph.addLayer(window.GraphModule.DuplicateBlockLayer, {});
+            if (!blocks) return;
+            const { CanvasBlock, Anchor } = window.GraphModule;
+            class FixedAnchor extends Anchor {
+              public override isDraggable(): boolean {
+                return false;
+              }
+            }
+            class Card extends CanvasBlock {
+              protected override getAnchorClass(): typeof FixedAnchor {
+                return FixedAnchor;
+              }
+            }
+            graph.updateSettings({ blockComponents: { Card } });
+            graph.setEntities({ blocks: blocks.map((block) => ({ ...block, is: "Card" })), connections: [] });
+          },
+          custom ? BLOCKS : null
+        );
+        await graphPO.waitForFrames(3);
+        expect(
+          await graphPO.evaluate((g) =>
+            g.blocks.getBlockState("block-a")?.getAnchorById("out-a")?.getViewComponent()?.isDraggable()
+          )
+        ).toBe(!custom);
+      });
+
+      for (const condition of [
+        "Control",
+        "Meta",
+        "Alt",
+        "Control+Shift",
+        "Meta+Shift",
+        "Alt+Shift",
+        "stop",
+        "reject",
+        "Shift",
+        "plain",
+      ] as const) {
+        test(`protects the anchor through ${condition}`, async ({ page }) => {
+          await layerPO.addLayer({ portSourcesOnly: condition === "reject" });
+          await layerPO.recordEvents();
+          const log = await page.evaluateHandle((stop) => {
+            const graph = window.graph;
+            const events: string[] = [];
+            const anchor = graph.blocks.getBlockState("block-a")!.getAnchorById("out-a")!.getViewComponent()!;
+            if (stop) anchor.on("dragstart", (event) => event.stopPropagation());
+            graph.on("block-drag-start", () => events.push("block"));
+            graph.on(
+              "dragstart",
+              (event) => {
+                events.push(event.target === anchor && event.defaultPrevented ? "protected" : "unprotected");
+              },
+              { afterDispatch: true }
+            );
+            return events;
+          }, condition === "stop");
+          const camera = await graphPO.camera().getState();
+          const keys = condition.match(/Control|Meta|Alt|Shift/g) ?? [];
+          for (const key of keys) await page.keyboard.down(key);
+          await layerPO.press(await layerPO.getAnchorPoint("block-a", "out-a"));
+          for (const key of keys) await page.keyboard.up(key);
+          await layerPO.moveTo(await layerPO.getAnchorPoint("block-b", "in-b"));
+          await layerPO.release();
+          const accepted = condition === "plain" || condition === "Shift";
+          expect(await graphPO.getConnections()).toHaveLength(accepted ? 1 : 0);
+          expect((await layerPO.getEventTypes()).filter((type) => type === "connection-create-start")).toHaveLength(
+            accepted ? 1 : 0
+          );
+          expect(await graphPO.block("block-a").getGeometry()).toMatchObject({ x: 0, y: 0 });
+          expect(await graphPO.evaluate((graph) => graph.blocks.toJSON().length)).toBe(BLOCKS.length);
+          expect(await graphPO.camera().getState()).toEqual(camera);
+          expect(await log.jsonValue()).toEqual(["protected"]);
+        });
+      }
+
+      test("keeps modified clicks, middle-button pan and unprotected drags independent", async ({ page }) => {
+        await layerPO.addLayer();
+        await layerPO.recordEvents();
+        const from = await layerPO.toViewport(await layerPO.getAnchorPoint("block-b", "out-b"));
+        for (const key of ["Control", "Meta"]) {
+          await page.keyboard.down(key);
+          await page.mouse.click(from.x, from.y);
+          await page.keyboard.up(key);
+          await graphPO.waitForFrames(2);
+          expect(await isAnchorSelected("block-b", "out-b")).toBe(key === "Control");
+        }
+        const camera = await graphPO.camera().getState();
+        await page.mouse.down({ button: "middle" });
+        await page.mouse.move(from.x + 30, from.y);
+        await page.mouse.up({ button: "middle" });
+        expect(await graphPO.camera().getState()).toMatchObject({ x: camera.x + 30, y: camera.y });
+        expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 0 });
+        await layerPO.removeLayer();
+        await layerPO.addLayer({ captureAnchors: false, portSourcesOnly: true });
+        await dragAnchorBy(0, 120);
+        expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 120 });
+        expect(await layerPO.getEventTypes()).toEqual([]);
+      });
+
+      for (const toolFirst of [true, false]) {
+        test(`respects explicit navigation in capture (tool first: ${toolFirst})`, async ({ page }) => {
+          if (!toolFirst) await layerPO.addLayer();
+          const log = await page.evaluateHandle(() => {
+            const events: string[] = [];
+            window.graph.on(
+              "dragstart",
+              (event) => {
+                event.claim({
+                  owner: "Pan",
+                  autopanning: false,
+                  start: () => events.push("start"),
+                  end: () => {
+                    events.push("end");
+                    window.graph.cameraService.move(30, 0);
+                  },
+                });
+                event.stopPropagation();
+              },
+              { capture: true }
+            );
+            return events;
+          });
+          if (toolFirst) await layerPO.addLayer();
+          await layerPO.recordEvents();
+          const camera = await graphPO.camera().getState();
+          await dragAnchorBy(0, 120);
+          expect(await log.jsonValue()).toEqual(["start", "end"]);
+          expect(await graphPO.camera().getState()).toMatchObject({ x: camera.x + 30, y: camera.y });
+          expect(await layerPO.getEventTypes()).toEqual([]);
+          expect(await graphPO.block("block-b").getGeometry()).toMatchObject({ x: 500, y: 0 });
+        });
+      }
+    });
+  }
+
+  for (const action of [
+    "disable",
+    "remove",
+    "disable in canStart",
+    "disable in target predicate",
+    "disable at drop",
+    "disable in start",
+  ] as const) {
+    test(`keeps the anchor veto on ${action} and admits one owner after reattachment`, async ({ page }) => {
+      const probe = await page.evaluateHandle((action) => {
+        const graph = window.graph;
+        const log: string[] = [];
+        let released = false;
+        graph.on("release", () => {
+          released = true;
+        });
+        const layer = graph.addLayer(window.GraphModule.ConnectionEditingLayer, {
+          canStart: () => {
+            if (action === "disable in canStart") layer.disable();
+            return true;
+          },
+          isConnectionAllowed: () => {
+            if (action === "disable in target predicate" || (action === "disable at drop" && released)) layer.disable();
+            return true;
+          },
+        });
+        graph.on("block-drag-start", () => log.push("block"));
+        graph.on("connection-create-start", () => {
+          log.push("start");
+          if (action === "disable in start") layer.disable();
+        });
+        graph.on("connection-create-drop", () => log.push("drop"));
+        graph.on("connection-create-cancel", () => log.push("cancel"));
+        graph.on("connection-create-hover", () => log.push("hover"));
+        graph.on(
+          "dragstart",
+          () => {
+            if (action === "disable") layer.disable();
+            if (action === "remove") graph.removeLayer(layer);
+          },
+          { capture: true, once: true }
+        );
+        return {
+          log,
+          remove: () => {
+            if (action !== "remove") graph.removeLayer(layer);
+          },
+        };
+      }, action);
+      await graphPO.waitForFrames(2);
+      const from = await layerPO.getAnchorPoint("block-a", "out-a");
+      const to = await layerPO.getAnchorPoint("block-b", "in-b");
+      await layerPO.pressAndMove(from, to);
+      await layerPO.release();
+      const expected =
+        action === "disable at drop"
+          ? ["start", "hover", "cancel"]
+          : action === "disable in start" || action === "disable in target predicate"
+            ? ["start", "cancel"]
+            : [];
+      expect(await probe.evaluate(({ log }) => log)).toEqual(expected);
+      expect(await graphPO.getConnections()).toEqual([]);
+      expect(await graphPO.block("block-a").getGeometry()).toMatchObject({ x: 0, y: 0 });
+      expect(await isAnchorSelected("block-b", "in-b")).toBe(false);
+      await probe.evaluate(({ remove }) => remove());
+      await layerPO.press(from);
+      await layerPO.addLayer({ captureAnchors: false });
+      await layerPO.moveTo(to);
+      await layerPO.release();
+      expect(await graphPO.getConnections()).toHaveLength(1);
+      expect(await probe.evaluate(({ log }) => log)).toEqual([...expected, "start", "hover", "drop"]);
+    });
   }
 
   test("without the layer, dragging an anchor moves its block", async () => {

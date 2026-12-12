@@ -40,8 +40,8 @@ export type TConnectionEditingLayerProps = LayerProps & {
   /** Turns connection creation on or off. Default: `true`. */
   enabled?: boolean;
   /**
-   * While enabled, a drag from an anchor never starts the default drag (moving the block),
-   * even when no connection starts from it. Default: `true`.
+   * Veto default primary-button drag and pan on anchors, even when no connection starts.
+   * Other tools may still claim the gesture. Default: `true`.
    */
   captureAnchors?: boolean;
   /** Filters the sources a connection may start from. */
@@ -142,6 +142,21 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   }
 
   protected afterInit(): void {
+    // Reserve the anchor even if a component stops delivery before the connection tool can claim.
+    this.onGraphEvent(
+      "dragstart",
+      (event) => {
+        if (
+          this.isEnabled() &&
+          this.props.captureAnchors !== false &&
+          event.pressEvent.button === 0 &&
+          event.target instanceof Anchor
+        ) {
+          event.preventDefault();
+        }
+      },
+      { capture: true }
+    );
     this.onGraphEvent("dragstart", this.onDragStart);
 
     this.onSignal(this.context.graph.connections.ports.$ports, () => {
@@ -162,7 +177,8 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   }
 
   public isEnabled(): boolean {
-    return this.props.enabled !== false;
+    // A listener can disable the layer between capture and the ordinary phase, before the next frame.
+    return (this.__data.nextProps ?? this.props).enabled !== false;
   }
 
   public enable = (): void => {
@@ -230,13 +246,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     )
       return;
     const source = this.resolveSource(target, pressEvent, start.world);
-    if (!source) {
-      if (target instanceof Anchor && this.props.captureAnchors !== false) {
-        // Anchors never move their block while connection editing is enabled.
-        gesture.preventDefault();
-      }
-      return;
-    }
+    if (!source || !this.isEnabled()) return;
 
     const { port, kind } = source;
     this.cancelClaim = gesture.claim({
@@ -386,7 +396,10 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       return;
     }
 
-    const { port: newTargetPort, snapPoint } = this.findTarget(point, this.sourcePort);
+    const source = this.sourcePort;
+    const { port: newTargetPort, snapPoint } = this.findTarget(point, source);
+    // A target predicate can synchronously disable or remove this layer.
+    if (this.sourcePort !== source) return;
 
     this.endState = snapPoint ? { x: snapPoint.x, y: snapPoint.y } : { x: point.x, y: point.y };
     this.performRender();
@@ -533,6 +546,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     }
 
     const { port: targetPort } = this.findTarget(point, sourcePort);
+    if (this.sourcePort !== sourcePort) return;
 
     this.selectPort(sourcePort, false);
     this.selectPort(this.targetPort, false);

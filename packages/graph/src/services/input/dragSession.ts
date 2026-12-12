@@ -17,7 +17,13 @@ export type DragEvents = {
 export type DragEmitter = Emitter<DragEvents>;
 
 /** The dispatched move owns pointer capture and browser defaults. Its first threshold crossing can be coalesced. */
-export type DragStartMove = { event: PointerEvent; crossing: PointerEvent; captureTarget?: EventTarget | null };
+export type DragStartMove = {
+  event: PointerEvent;
+  crossing: PointerEvent;
+  captureTarget?: EventTarget | null;
+  /** Scene recognition owns capture loss and can keep the contact across a pan-to-pinch handoff. */
+  acquireCapture?: () => (() => void) | undefined;
+};
 
 export type DragSessionOptions = {
   stopOnPointerLeave?: boolean;
@@ -156,14 +162,24 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     }
   }
 
-  function acquireResources(event: PointerEvent, captureTarget: EventTarget | null | undefined): void {
-    const id = event.pointerId;
-    const element = capturePointer(captureTarget, event, doc);
-    if (element) {
-      captured = element;
-      defer(() => {
-        if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
-      });
+  function acquireResources({ event, captureTarget = initialTarget, acquireCapture }: DragStartMove): void {
+    if (acquireCapture && event.isTrusted) {
+      const releaseCapture = event.buttons && acquireCapture();
+      if (!releaseCapture) {
+        cancel();
+        return;
+      }
+      defer(releaseCapture);
+    } else {
+      // Independent native surfaces keep their own element, including inside a closed shadow root.
+      const id = event.pointerId;
+      const element = capturePointer(captureTarget, event, doc);
+      if (element) {
+        captured = element;
+        defer(() => {
+          if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
+        });
+      }
     }
     if (suppressTextSelection && !finished) {
       defer(installTextSelectionSuppression(doc, graph));
@@ -195,10 +211,15 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
     }
   }
 
-  function start({ event, crossing, captureTarget = initialTarget }: DragStartMove): void {
+  function start(move: DragStartMove): void {
     if (finished || lastEvent) return;
+    const { event, crossing } = move;
     try {
-      acquireResources(event, captureTarget);
+      if (options.signals?.some((signal) => signal?.aborted) || !active()) {
+        cancel();
+        return;
+      }
+      acquireResources(move);
       if (active()) {
         lastEvent = crossing;
         emitter.emit(EVENTS.DRAG_START, crossing);

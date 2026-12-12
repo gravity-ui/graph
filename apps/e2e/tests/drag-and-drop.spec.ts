@@ -1,5 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { GraphPageObject } from "../page-objects/GraphPageObject";
+import { preventWebKitContextMenu } from "./preventWebKitContextMenu";
+
+test.beforeEach(preventWebKitContextMenu);
 
 test.describe("Drag and Drop", () => {
   let graphPO: GraphPageObject;

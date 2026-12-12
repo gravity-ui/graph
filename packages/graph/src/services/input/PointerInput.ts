@@ -179,7 +179,20 @@ export class PointerInput {
     root.addEventListener(
       "pointerleave",
       (event) => {
-        if (acceptsHover(event)) this.hover.leave(event);
+        if (!acceptsHover(event)) return;
+        // WebKit can send a boundary leave for the whole document when mouse capture ends
+        // over a replaced child. Keep the pending hover lookup only for an in-scene release.
+        const last = this.hover.pointerPosition;
+        if (
+          event.pointerType === "mouse" &&
+          !event.relatedTarget &&
+          last instanceof PointerEvent &&
+          last.type === "pointerup" &&
+          last.pointerId === event.pointerId &&
+          releasedOnScene(event, root)
+        )
+          return;
+        this.hover.leave(event);
       },
       { signal }
     );
@@ -187,9 +200,9 @@ export class PointerInput {
 
   private attachGestures(root: HTMLElement, signal: AbortSignal): void {
     root.addEventListener("pointerdown", this.press, { signal });
-
+    const doc = root.ownerDocument;
     watchPointers(
-      root.ownerDocument,
+      doc,
       (sample, event) => {
         if (!event) {
           if (sample === "cancel") this.cancelAll();
@@ -206,10 +219,15 @@ export class PointerInput {
         }
         if (sample === "up" || sample === "cancel" || sample === "down") this.ignoredContacts.delete(event.pointerId);
         const session = this.activePresses.get(event.pointerId);
-        if (!session) return;
-        if (sample === "move") this.move(session, event);
-        else if (sample === "up") this.release(session, event);
-        else if (sample === "cancel" || sample === "lostcapture" || sample === "down") this.cancel(session, event);
+        if (!session || sample === "leave") return;
+        // The old child can lose implicit capture while the root already holds this contact.
+        const captured = session.captureTarget?.hasPointerCapture(event.pointerId);
+        if (sample === "lostcapture" && captured) return;
+        // A pending request can be replaced without either capture notification. Only
+        // false means the scene expected capture and lost it. Before acquisition this is undefined.
+        if (sample === "move" && captured !== false) this.move(session, event, root, doc);
+        else if (sample === "up" && captured !== false) this.release(session, event);
+        else this.cancel(session, event);
       },
       signal
     );
@@ -297,15 +315,13 @@ export class PointerInput {
   }
 
   private startPinch(first: PressSession, second: PressSession): void {
+    // Transfer the pan's capture to the physical contact before disposing the pan executor.
+    first.phase = second.phase = "navigation";
     if (first.defaultDrag === "camera") {
       first.defaultDrag = undefined;
       first.dragLifetime.abort();
-      // Keep the first finger's implicit capture when the one-finger pan gives it up.
-      const target = first.captureTarget;
-      if (first.down.isTrusted && target instanceof Element && target.isConnected)
-        target.setPointerCapture(first.down.pointerId);
+      if (!this.current(first) || !this.current(second)) return;
     }
-    first.phase = second.phase = "navigation";
     first.clickEligible = second.clickEligible = false;
     this.pinch = new PinchSession(this.graph, this.eventDispatcher, first, second);
     this.deliverPinch("start", second);
@@ -326,7 +342,37 @@ export class PointerInput {
     }
   }
 
-  private move(session: PressSession, event: PointerEvent): void {
+  private captureScene(session: PressSession, root: HTMLElement, doc: Document): (() => void) | undefined {
+    const { pointerId } = session.down;
+    if (!this.current(session)) return undefined;
+    if (root === this.graph.layers.$root && root.isConnected && root.ownerDocument === doc) {
+      try {
+        root.setPointerCapture(pointerId);
+        if (root.hasPointerCapture(pointerId)) session.captureTarget = root;
+      } catch {
+        // The pointer or its document may have gone away during dragstart.
+      }
+    }
+    if (!session.captureTarget) {
+      if (this.current(session)) this.cancel(session);
+      return undefined;
+    }
+
+    const release = () => {
+      session.captureTarget = undefined;
+      const current = this.activePresses.get(pointerId);
+      if ((!current || current === session) && root.hasPointerCapture(pointerId)) root.releasePointerCapture(pointerId);
+    };
+    return () => {
+      if (session.phase === "navigation") {
+        session.pressLifetime.signal.addEventListener("abort", release, { once: true });
+      } else {
+        release();
+      }
+    };
+  }
+
+  private move(session: PressSession, event: PointerEvent, root: HTMLElement, doc: Document): void {
     const { down } = session;
     if (!holdsMouseButton(event, down.button)) {
       if (event.button === down.button) this.release(session, event);
@@ -354,7 +400,12 @@ export class PointerInput {
     const { resolveDragClaimConflict } = this.graph.rootStore.settings.getConfigFlag("input");
     if (!session.chooseOwner(result, resolveDragClaimConflict) || !this.live(session) || !session.allowDefaults) return;
     const { owner } = session;
-    const move = { event, crossing, captureTarget: session.captureTarget, hasLiveTarget: session.hasLiveTarget };
+    const move = {
+      event,
+      crossing,
+      acquireCapture: () => this.captureScene(session, root, doc),
+      hasLiveTarget: session.hasLiveTarget,
+    };
     if (owner) {
       this.graph.dragService.startClaimedDrag(
         owner.operation,

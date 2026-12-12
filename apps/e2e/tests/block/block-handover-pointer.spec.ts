@@ -147,3 +147,55 @@ test.describe("The handover under a still pointer on an anchor", () => {
     });
   }
 });
+
+for (const renderer of ["canvas", "webgl"] as const) {
+  test(`${renderer} and HTML keep the captured block until release over a new target`, async ({ page }) => {
+    const fixture = new ReactGraphPageObject(page);
+    await fixture.initialize({ blocks: BLOCKS, settings: { renderer } });
+    await expect.poll(() => fixture.evaluate((graph) => graph.scene.$renderer.peek())).toBe(renderer);
+    await fixture.evaluate((graph) => graph.cameraService.set({ x: 200, y: 150, scale: 1 }));
+    await fixture.waitForFrames(6);
+    await expect(page.getByTestId("block-block-1")).toBeVisible();
+    const log = await page.evaluateHandle(() => {
+      const graph = window.graph;
+      const source = graph.blocks.getBlockState("block-1")!.getViewComponent();
+      const events: string[] = [];
+      graph.on("dragstart", ({ claim }) =>
+        claim({
+          owner: "Tool",
+          start: () => events.push("start"),
+          end: () => events.push("end"),
+          cancel: () => events.push("cancel"),
+        })
+      );
+      for (const type of ["pointerenter", "pointerleave"] as const) {
+        graph.on(type, ({ target }) => {
+          if (target === source) events.push(type);
+        });
+      }
+      return { events, captured: () => graph.input.$hoveredComponent.peek() === source };
+    });
+    await page.mouse.move(350, 265);
+    await expect.poll(() => log.evaluate(({ captured }) => captured())).toBe(true);
+    await page.mouse.down();
+    await page.mouse.move(370, 270);
+    await page.mouse.move(390, 275);
+    for (const scale of [0.5, 1, 0.5]) {
+      await fixture.evaluate((graph, scale) => graph.cameraService.set({ x: 100, y: 100, scale }), scale);
+      await fixture.waitForFrames(6);
+      expect(await fixture.getRenderedHtmlBlockCount()).toBe(scale === 1 ? 1 : 0);
+      expect(await log.evaluate(({ captured }) => captured())).toBe(true);
+    }
+    await fixture.evaluate((graph) => {
+      graph.api.addBlock({ id: "cover", is: "Block", x: 480, y: 300, width: 200, height: 100, name: "Cover" });
+      graph.cameraService.set({ x: 110, y: 100 });
+    });
+    await fixture.waitForFrames(5);
+    expect(await log.evaluate(({ captured }) => captured())).toBe(true);
+    await page.mouse.up();
+    await expect
+      .poll(() => fixture.evaluate((graph) => graph.input.$hoveredComponent.peek()?.getEntityId()))
+      .toBe("cover");
+    expect(await log.evaluate(({ events }) => events)).toEqual(["pointerenter", "start", "end", "pointerleave"]);
+  });
+}

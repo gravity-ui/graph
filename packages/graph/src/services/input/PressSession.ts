@@ -4,7 +4,6 @@ import type { TInputSettings } from "../../store/settings";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragClaimContext } from "../events/GraphEvent";
 
-import { getCaptureTarget } from "./pointerStream";
 import type { GraphDragClaim, GraphDragOperation, GraphDragStartEvent, ResolveDragClaimConflict } from "./press";
 
 type Offer = { operation: GraphDragOperation; claim: GraphDragClaim; signals: readonly AbortSignal[] };
@@ -53,7 +52,8 @@ export class PressSession {
   public owner?: Offer;
   public defaultDrag?: "camera" | "component";
   public latest: PointerEvent;
-  public readonly captureTarget: EventTarget | null;
+  /** Assigned only after the winning scene operation has acquired native capture. */
+  public captureTarget?: HTMLElement;
   /** A keyed scene view can survive its backing model, including when the pressed child has no model of its own. */
   public readonly hasLiveTarget: () => boolean;
   public readonly livePathStart: ReturnType<typeof bindPath>;
@@ -65,7 +65,6 @@ export class PressSession {
     public readonly snapshot: PressSnapshot
   ) {
     this.latest = down;
-    this.captureTarget = getCaptureTarget(down);
     const { path } = snapshot;
     const livePathStart = bindPath(path);
     this.livePathStart = livePathStart;

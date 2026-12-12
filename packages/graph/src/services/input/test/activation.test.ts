@@ -384,6 +384,7 @@ describe("pointer activation", () => {
 
   it.each([
     [4, false],
+    [8, true],
     [15, true],
   ] as const)("accounts for a coalesced pen excursion of %i CSS px", (distance, drags) => {
     const pen = { pointerId: 3, pointerType: "pen", buttons: 1, clientY: 50 };
@@ -400,7 +401,7 @@ describe("pointer activation", () => {
     root.dispatchEvent(move);
     jest.advanceTimersByTime(500);
     send("pointerup", 50, { ...pen, buttons: 0 });
-    expect(events).toEqual(drags ? ["drag at 65"] : []);
+    expect(events).toEqual(drags ? [`drag at ${50 + distance}`] : []);
   });
 
   describe("coalesced drag start", () => {
@@ -619,6 +620,158 @@ describe("pointer activation", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it.each([false, true])("suppresses equal component claims and allows withdrawal in either order (%s)", (reverse) => {
+    const target = graph.blocks.getBlockState("a")?.getViewComponent();
+    if (!target) throw new Error("Missing drag target");
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const names = reverse ? ["B", "A"] : ["A", "B"];
+    let withdrawn = false;
+    try {
+      names.forEach((owner) => {
+        target.on("dragstart", ({ claim }) => {
+          const cancel = claim({ owner, start: () => events.push(owner), end: () => events.push("end") });
+          if (owner === "A" && withdrawn) cancel();
+        });
+      });
+      for (const second of [false, true]) {
+        withdrawn = second;
+        send("pointerdown", 50);
+        send("pointermove", 65);
+        send("pointerup", 65);
+        expect(events).toEqual(second ? ["B", "end"] : []);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("Conflicting graph drag claims:", "A, B");
+      expect(graph.blocks.getBlockState("a")?.x).toBe(10);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([false, true])(
+    "Escape aborts a pending press including hold and deferred activation (Shift: %s)",
+    (shiftKey) => {
+      graph.updateSettings({ input: { clickPolicy: "exclusive", touchPolicy: "editor" } });
+      click(50);
+      graph.on("press", ({ signal }) => signal.addEventListener("abort", () => events.push("abort")));
+      graph.on("release", () => events.push("release"));
+      graph.on("longpress", () => events.push("hold"));
+      const pen = { pointerType: "pen", shiftKey };
+      send("pointerdown", 50, pen);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      jest.advanceTimersByTime(800);
+      send("pointerup", 50, pen);
+      expect(events).toEqual(["abort"]);
+      send("pointerdown", 50, pen);
+      graph.dragService.cancel();
+      send("pointerup", 50, pen);
+      jest.advanceTimersByTime(800);
+      expect(events).toEqual(["abort", "release", "abort", "click"]);
+    }
+  );
+
+  it("keeps a held touch out of pinch until both contacts have lifted", () => {
+    graph.updateSettings({ input: { touchPolicy: "editor" } });
+    graph.on("longpress", () => events.push("hold"));
+    graph.on("pinch", ({ phase }) => events.push(phase));
+    graph.on("release", () => events.push("release"));
+    const first = { pointerType: "touch", pointerId: 5 };
+    const second = { ...first, pointerId: 6 };
+    send("pointerdown", 50, first);
+    jest.advanceTimersByTime(501);
+    send("pointerdown", 150, second);
+    send("pointermove", 170, second);
+    send("pointerup", 50, first);
+    send("pointerup", 170, second);
+    click(50, first);
+    expect(events).toEqual(["hold", "release", "release", "click"]);
+  });
+
+  it.each(["start", "unsubscribe", "Escape", "hidden", "replace", "invalid buttons", "same ID"] as const)(
+    "delivers one cancellation on %s and accepts the next contact",
+    (reason) => {
+      const unsubscribe = graph.on("dragstart", ({ claim }) => {
+        const withdraw = claim({
+          owner: "Handle",
+          cursor: "grabbing",
+          start: () => {
+            events.push("start");
+            if (reason === "start") withdraw();
+          },
+          move: () => events.push("move"),
+          cancel: () => {
+            events.push("cancel");
+            withdraw();
+          },
+          end: () => events.push("end"),
+        });
+      });
+      send("pointerdown", 50);
+      send("pointermove", 65);
+      if (reason === "unsubscribe") unsubscribe();
+      if (reason === "Escape") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      if (reason === "hidden") {
+        const visibility = jest.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        visibility.mockRestore();
+      }
+      if (reason === "replace") replaceBlockKeepingView();
+      if (reason === "invalid buttons") send("pointermove", 70, { buttons: 0, button: -1 });
+      if (reason === "same ID") send("pointerdown", 50);
+      send("pointermove", 67, { button: -1 });
+      // Late signals must never turn cancellation into a drop.
+      send("pointercancel", 70);
+      send("pointerup", 70);
+      const expected = reason === "start" ? ["start", "cancel"] : ["start", "move", "cancel"];
+      if (reason === "same ID") expected.push("start", "move", "cancel");
+      expect(events).toEqual(expected);
+      expect(graph.cameraService.isAutoPanningEnabled()).toBe(false);
+      expect(graph.getCursorLayer().isAuto()).toBe(true);
+      unsubscribe();
+      graph.on("dragstart", ({ claim }) => claim({ owner: "Next", end: () => events.push("next") }), { once: true });
+      send("pointerdown", 50);
+      send("pointermove", 65);
+      send("pointerup", 65);
+      expect(events.at(-1)).toBe("next");
+    }
+  );
+
+  it("a vetoed release closes the press before the claimed drop at its final coordinates", () => {
+    graph.on("press", ({ signal }) => signal.addEventListener("abort", () => events.push("abort")));
+    graph.on("release", (event) => {
+      event.preventDefault();
+      events.push("release");
+    });
+    graph.on(
+      "dragstart",
+      ({ claim }) => {
+        claim({ owner: "Handle", end: (_, [x]) => events.push(`end:${x}`) });
+      },
+      { once: true }
+    );
+    click(50);
+    send("pointerdown", 50);
+    send("pointermove", 58);
+    send("pointerup", 80);
+    expect(events).toEqual(["release", "abort", "release", "abort", "end:80"]);
+  });
+
+  it.each(["pointerup", "pointercancel"] as const)("publishes final component geometry on idle after %s", (end) => {
+    graph.updateSettings({ canDrag: ECanDrag.ALL });
+    graph.setConstants({ block: { SNAPPING_GRID_SIZE: 1 } });
+    let active = false;
+    graph.on("block-drag-end", () => events.push("component end"));
+    const stop = graph.dragService.$state.subscribe((state) => {
+      if (active && !state.isDragging) events.push(`idle:${state.cancelled}:${graph.blocks.getBlockState("a")?.x}`);
+      active = state.isDragging;
+    });
+    send("pointerdown", 50);
+    send("pointermove", 67);
+    send(end, 67);
+    stop();
+    expect(events).toEqual(["component end", `idle:${end === "pointercancel"}:27`]);
   });
 
   it("reports a resolver error and still releases the press", () => {
