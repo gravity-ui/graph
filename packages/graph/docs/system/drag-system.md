@@ -453,6 +453,8 @@ If a component, a scene claim or a `startDrag` operation throws during start or 
 
 An error in an end or cancellation callback still releases resources without dispatching a second outcome. Listeners attached to the returned drag handle observe the operation. Their errors do not cancel it. Tools remain responsible for reverting their own changes and handling rejected promises.
 
+Keep these guarantees when changing input dispatch or drag sessions. The [Playwright lifecycle suite](../../../../apps/e2e/tests/drag-lifecycle.spec.ts) exercises real pointer input, camera updates, multi-block cancellation, independent drags and observer failures in CI. The [session unit tests](../../src/services/input/test/dragSession.test.ts) also cover re-entry, terminal callbacks and nested cleanup failures.
+
 ## API Reference
 
 ### DragService
