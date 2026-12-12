@@ -4,7 +4,7 @@ import { Anchor, CanvasBlock } from "@gravity-ui/graph";
 import type { Graph } from "@gravity-ui/graph";
 import { flushSync } from "react-dom";
 
-import { claimCard, claimPan } from "./examples";
+import { claimCard, claimPan, interruptsCapture } from "./examples";
 import type { Example, Report, Settings } from "./examples";
 
 function describe(event: PointerEvent): string {
@@ -24,6 +24,7 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
   const [device, setDevice] = useState("Waiting for input");
   const [outcome, setOutcome] = useState("Ready");
   const [history, setHistory] = useState<string[]>([]);
+  const [interruption, setInterruption] = useState<string>();
   const [revision, setRevision] = useState(0);
   const [clicks, setClicks] = useState(0);
   const [holds, setHolds] = useState(0);
@@ -45,6 +46,11 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
     const contacts = new Set<number>();
     let pointer = 0;
     let moves = 0;
+    let confirmed = false;
+    const changeCapture = interruptsCapture(settings.change);
+    const afterConfirmation = settings.timing === "During drag";
+    let armed = changeCapture;
+    let interrupt = false;
     let dragging = false;
     let pinching = false;
     let pan = false;
@@ -58,6 +64,8 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
           terminal.current = false;
           pointer = event.pointerId;
           moves = 0;
+          confirmed = false;
+          interrupt = false;
           pan = false;
           setHistory([]);
         }
@@ -81,7 +89,10 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
     root.addEventListener(
       "gotpointercapture",
       (event) => {
-        if (event.target === root) report("Root capture");
+        if (event.pointerId === pointer && event.target === root) {
+          confirmed = true;
+          report("Root capture");
+        }
       },
       observe
     );
@@ -91,11 +102,6 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
       if (settings.change === "Remove source") {
         report("Source removed");
         graph.blocks.deleteBlocks(["A"]);
-      } else if (settings.change === "Release capture") {
-        if (root?.hasPointerCapture(pointer)) {
-          report("Capture released");
-          root.releasePointerCapture(pointer);
-        }
       } else if (settings.change !== "Keep HTML") {
         // Commit during the operation, before the next browser sample.
         flushSync(() => setRevision((value) => value + 1));
@@ -104,16 +110,37 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
     }
     function started(owner: string): void {
       report(owner + " · start");
-      if (settings.timing === "At start" && settings.change !== "Release capture") changeCard();
+      if (changeCapture) {
+        interrupt = armed && (example === "drag" || owner === "Link");
+      } else if (settings.timing === "At start") {
+        changeCard();
+      }
     }
-    root.addEventListener(
+
+    // Only the selected demonstration changes capture. Act like an outside tool
+    // on the crossing move, or wait for the real gotpointercapture notification.
+    const host = root.parentElement;
+    host?.addEventListener(
       "pointermove",
       (event) => {
-        if (example !== "drag" || event.pointerId !== pointer || !root.hasPointerCapture(pointer)) return;
-        moves++;
-        if (moves === 2 && (settings.timing === "During drag" || settings.change === "Release capture")) changeCard();
+        if (event.pointerId !== pointer || !root.hasPointerCapture(pointer)) return;
+        if (changeCapture) {
+          if (!interrupt || confirmed !== afterConfirmation) return;
+          const transfer = settings.change === "Transfer capture";
+          if (transfer) host.setPointerCapture(pointer);
+          else root.releasePointerCapture(pointer);
+          if (root.hasPointerCapture(pointer) || (transfer && !host.hasPointerCapture(pointer))) return;
+          armed = false;
+          interrupt = false;
+          const message = (confirmed ? "Confirmed" : "Pending") + (transfer ? " · transferred" : " · released");
+          setInterruption(message);
+          report(message);
+        } else if (example === "drag" && settings.timing === "During drag") {
+          moves++;
+          if (moves === 2) changeCard();
+        }
       },
-      observe
+      { signal, passive: true }
     );
 
     graph.on(
@@ -191,7 +218,7 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
       dragging = state.isDragging;
     });
     graph.on("block-drag-start", () => started("Block"), { signal });
-    graph.on("connection-create-start", () => report("Link · start"), { signal });
+    graph.on("connection-create-start", () => started("Link"), { signal });
     graph.on("connection-create-drop", () => report("Link · drop", true), { signal });
     graph.on("connection-create-cancel", () => report("Link · cancel", true), { signal });
     graph.on("connection-created", () => report("Link created"), { signal });
@@ -227,5 +254,5 @@ export function useInput(graph: Graph, example: Example, settings: Settings) {
     };
   }, [graph, example, settings, report]);
 
-  return { device, outcome, history, revision, clicks, holds, report };
+  return { device, outcome, history, interruption, revision, clicks, holds, report };
 }

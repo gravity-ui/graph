@@ -53,6 +53,10 @@ export const defaults = {
   clicks: "Immediate",
 };
 
+export function interruptsCapture(change: string): boolean {
+  return change === "Release capture" || change === "Transfer capture";
+}
+
 export type Settings = typeof defaults;
 export type Report = (message: string, outcome?: boolean) => void;
 

@@ -15,7 +15,7 @@ import {
 import { ArrowRotateLeft, Hand, Link, Target, Thunderbolt } from "@gravity-ui/icons";
 import type { Meta } from "@storybook/react-webpack5";
 
-import { Card, cards, defaults, examples } from "./examples";
+import { Card, cards, defaults, examples, interruptsCapture } from "./examples";
 import type { Example, Report, Settings } from "./examples";
 import { useInput } from "./useInput";
 
@@ -214,12 +214,26 @@ function Scene({ example, settings }: { example: Example; settings: Settings }):
         <GraphCanvas graph={graph} renderBlock={render} />
       </div>
       <Readout trace={trace} graph={graph} example={example} />
+      {interruptsCapture(settings.change) && (
+        <div className="pi-capture" role="status">
+          <strong>{trace.interruption ?? "Armed"}</strong>
+          {trace.interruption
+            ? "Only the first drag should cancel. Repeat to finish normally. Reset to arm again."
+            : `Drag ${example === "ports" ? "OUT to IN with Connect" : "the title"}. ` +
+              (settings.timing === "At start"
+                ? "Capture changes before confirmation. Try releasing immediately."
+                : "Keep moving until the root confirms capture, then expect cancellation.")}
+        </div>
+      )}
     </>
   );
 }
 
 function Lab({ example }: { example: Example }): React.JSX.Element {
-  const [settings, setSettings] = useState(defaults);
+  const [settings, setSettings] = useState({
+    ...defaults,
+    change: example === "ports" ? "Keep capture" : defaults.change,
+  });
   const [reset, setReset] = useState(0);
   const { title, number, steps } = examples[example];
   function select(key: keyof Settings, label: string, choices: string[]): React.JSX.Element {
@@ -255,11 +269,10 @@ function Lab({ example }: { example: Example }): React.JSX.Element {
               "Reorder title",
               "Keep HTML",
               "Release capture",
+              "Transfer capture",
               "Remove source",
             ])}
-            {settings.change !== "Keep HTML" &&
-              settings.change !== "Release capture" &&
-              select("timing", "Timing", ["During drag", "At start"])}
+            {settings.change !== "Keep HTML" && select("timing", "Timing", ["During drag", "At start"])}
           </>
         )}
         {example === "ports" && (
@@ -274,6 +287,8 @@ function Lab({ example }: { example: Example }): React.JSX.Element {
               "Compete · link wins",
             ])}
             {select("protection", "Anchor protection", ["On", "Off", "Layer disabled"])}
+            {select("change", "Link capture", ["Keep capture", "Release capture", "Transfer capture"])}
+            {interruptsCapture(settings.change) && select("timing", "Timing", ["During drag", "At start"])}
           </>
         )}
         {example === "navigation" && (

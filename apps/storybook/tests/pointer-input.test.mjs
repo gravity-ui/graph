@@ -164,3 +164,52 @@ test("touch connects stacked cards and longpress does not activate a click", asy
   await activation.locator(".pi-title").tap();
   await expect(activation.locator(".pi-readout dd").last()).toHaveText("1 / 1");
 });
+
+test("lost link capture distinguishes the pending request from a confirmed owner and allows retry", async (t) => {
+  const page = await open(t, "connection-tools", true);
+  const indicator = page.locator(".pi-capture strong");
+  const trace = page.locator(".pi-trace");
+  const outcome = page.locator("[aria-live=polite]");
+  const count = page.locator(".pi-readout dd").last();
+  for (const change of ["Release capture", "Transfer capture"]) {
+    await page.getByLabel("Link capture").selectOption(change);
+    for (const early of [true, false]) {
+      await page.getByLabel("Timing").selectOption(early ? "At start" : "During drag");
+      await expect(indicator).toHaveText("Armed");
+      const source = await center(page.getByText("OUT", { exact: true }));
+      const target = await center(page.getByText("IN", { exact: true }));
+      await page.mouse.move(source.x, source.y);
+      await page.mouse.down();
+      await page.mouse.move(target.x, target.y, { steps: early ? 1 : 6 });
+      await page.mouse.up();
+      await expect(indicator).toHaveText(
+        (early ? "Pending" : "Confirmed") + (change === "Release capture" ? " · released" : " · transferred")
+      );
+      await expect(outcome).toHaveText("Link · cancel");
+      assert.equal((await trace.innerText()).includes("Root capture"), !early);
+      await expect(trace).not.toContainText("Release");
+      await expect(count).toHaveText("0");
+      await drag(page, source, target);
+      await expect(outcome).toHaveText("Link · drop");
+      await expect(count).toHaveText("1");
+      await reset(page);
+      await expect(indicator).toHaveText("Armed");
+      await expect(count).toHaveText("0");
+    }
+  }
+});
+
+test("a claimed card can lose capture before confirmation and finish the next drag", async (t) => {
+  const page = await open(t, "card-drag");
+  await page.getByLabel("Drag owner").selectOption("Claim");
+  await page.getByLabel("During the gesture").selectOption("Transfer capture");
+  await page.getByLabel("Timing").selectOption("At start");
+  for (const outcome of ["cancel", "end"]) {
+    const start = await center(page.locator(".pi-title"));
+    await drag(page, start, { x: start.x + 60, y: start.y });
+    await expect(page.locator("[aria-live=polite]")).toHaveText("Card tool · " + outcome);
+    await expect(page.locator(".pi-capture strong")).toHaveText("Pending · transferred");
+  }
+  await reset(page);
+  await expect(page.locator(".pi-capture strong")).toHaveText("Armed");
+});

@@ -215,6 +215,17 @@
     13px/1.5 ui-monospace,
     monospace;
 }
+.pi-capture {
+  padding: 12px 16px;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: #e9f1ff;
+  font-size: 14px;
+}
+.pi-capture strong {
+  display: block;
+  color: var(--blue);
+}
 .pi-lab ol {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
