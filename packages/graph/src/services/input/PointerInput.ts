@@ -220,8 +220,19 @@ export class PointerInput {
         if (sample === "up" || sample === "cancel" || sample === "down") this.ignoredContacts.delete(event.pointerId);
         const session = this.activePresses.get(event.pointerId);
         if (!session) return;
-        // During implicit-to-explicit transfer the old child loses capture before the root gets its notification.
-        if (sample === "lostcapture" && session.captureTarget?.hasPointerCapture(event.pointerId)) return;
+        const { captureTarget } = session;
+        // The old child can lose implicit capture while the root already holds this contact.
+        if (sample === "lostcapture" && captureTarget?.hasPointerCapture(event.pointerId)) return;
+        // Another listener can replace pending capture on the threshold move. The root
+        // then receives neither gotpointercapture nor lostpointercapture.
+        if (
+          (sample === "move" || sample === "up") &&
+          captureTarget &&
+          !captureTarget.hasPointerCapture(event.pointerId)
+        ) {
+          this.cancel(session, event);
+          return;
+        }
         if (sample === "move") this.move(session, event, root, doc);
         else if (sample === "up") this.release(session, event);
         else if (sample === "cancel" || sample === "lostcapture" || sample === "down") this.cancel(session, event);
