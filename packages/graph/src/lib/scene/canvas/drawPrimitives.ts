@@ -7,6 +7,7 @@ import { readColorRgba } from "../utils/colorAlpha";
 import { cutPathGaps } from "../utils/cutPathGaps";
 
 import { appendSegments, applyStroke, drawShape, strokeKey } from "./drawShapes";
+import type { TPaint } from "./drawShapes";
 
 type TCanvasSceneElement = TSceneElement<HTMLImageElement | HTMLCanvasElement>;
 type TCanvasPrimitives = TCanvasSceneElement["primitives"];
@@ -43,8 +44,6 @@ function isPrimitiveDrawn(primitive: TScenePrimitive, scale: number, options: TD
   if (options.skipText && primitive.kind === "text") return false;
   return isPrimitiveVisible(primitive, scale, options.level);
 }
-
-type TPaint = { source: TScenePrimitive; primitive: TScenePrimitive };
 
 type TPaints = {
   style?: TSceneStyle;
@@ -86,7 +85,13 @@ function paintsOf(
           primitive: { ...primitive, kind: "polygon", points, fill: stroke.color, stroke: undefined },
         });
       }
-    } else if (primitive) paints.push({ source, primitive });
+    } else if (primitive) {
+      // Hidden parts can shift paint indices. Only the same immutable rect can reuse its paths.
+      const prior = cached?.paints[paints.length];
+      if (primitive.kind === "rect" && prior?.source === source && prior.paths) {
+        paints.push({ source, primitive, paths: prior.paths });
+      } else paints.push({ source, primitive });
+    }
   }
   elementPaints.set(primitives, { style, dimColor, paints });
   return paints;
@@ -273,7 +278,8 @@ export function drawElements(
     const style = options.styles?.[element.styleId];
     const paints = paintsOf(element.primitives, style, options.dimColor);
     for (let p = 0; p < paints.length; p++) {
-      const { source, primitive } = paints[p];
+      const paint = paints[p];
+      const { primitive } = paint;
       if (!isPrimitiveDrawn(primitive, scale, options)) continue;
       drawn++;
       if (primitive.kind === "path") {
@@ -281,7 +287,7 @@ export function drawElements(
         continue;
       }
       flush();
-      drawShape(ctx, primitive, source, element.x, element.y, scale, options.textPolicy);
+      drawShape(ctx, paint, element.x, element.y, scale, options.textPolicy);
     }
   }
   flush();

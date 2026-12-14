@@ -9,8 +9,8 @@ type TRectPrimitive = Extract<TScenePrimitive, { kind: "rect" }>;
 
 type TRectPaths = { x: number; y: number; face?: Path2D; inset?: number; border?: Path2D };
 
-// A primitive is immutable. Keep just its latest position and resolved border inset.
-const rectPaths = new WeakMap<TScenePrimitive, TRectPaths>();
+// Keep the last world-space geometry with the resolved paint, never on a shared scene primitive.
+export type TPaint = { source: TScenePrimitive; primitive: TScenePrimitive; paths?: TRectPaths };
 
 /** How far a stroke's centre line moves inwards from the shape's edge; an unset width draws no stroke. */
 function strokeInset(stroke: TSceneStroke, scale: number): number {
@@ -53,7 +53,7 @@ function drawSquareRect(
 function drawRect(
   ctx: CanvasRenderingContext2D,
   rect: TRectPrimitive,
-  source: TScenePrimitive,
+  paint: TPaint,
   x: number,
   y: number,
   scale: number
@@ -61,10 +61,15 @@ function drawRect(
   if (drawSquareRect(ctx, rect, x, y, scale)) return;
   let paths: TRectPaths | undefined;
   if (typeof Path2D.prototype.roundRect === "function") {
-    paths = rectPaths.get(source);
-    if (!paths || paths.x !== x || paths.y !== y) {
+    paths = paint.paths;
+    if (!paths) {
       paths = { x, y };
-      rectPaths.set(source, paths);
+      paint.paths = paths;
+    } else if (paths.x !== x || paths.y !== y) {
+      paths.x = x;
+      paths.y = y;
+      paths.face = undefined;
+      paths.border = undefined;
     }
   }
   if (rect.fill) {
@@ -195,16 +200,16 @@ function drawText(
  */
 export function drawShape(
   ctx: CanvasRenderingContext2D,
-  primitive: TScenePrimitive,
-  source: TScenePrimitive,
+  paint: TPaint,
   ox: number,
   oy: number,
   scale: number,
   policy: TSceneTextPolicy | undefined
 ): void {
+  const { primitive, source } = paint;
   switch (primitive.kind) {
     case "rect":
-      drawRect(ctx, primitive, source, ox + primitive.x, oy + primitive.y, scale);
+      drawRect(ctx, primitive, paint, ox + primitive.x, oy + primitive.y, scale);
       return;
     case "polygon": {
       const path = new Path2D();
