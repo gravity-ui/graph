@@ -450,14 +450,17 @@ without an element, and `graph.scene.$styleGeneration` changes when rules or the
 
 | Change | What the renderer does |
 | --- | --- |
-| a tag, a rule or the theme changes a `color`, `visible` or `dim` | rewrites style table rows; no element is re-encoded |
+| a tag, a rule or the theme changes a `color`, `visible` or `dim` | rewrites style table rows without re-encoding elements whose part slots stay the same |
 | the theme changes the dim colour (`canvas.layerBackground`) | redraws; no row is rewritten and no element is re-encoded |
 | `width`, `scale`, `cameraAware`, or a colour with alpha < 1 | re-encodes one element (a translucent colour moves its primitive into the translucent pass) |
 | `opacity` below 1 (element or part), or a colour of a part under it | re-encodes one element: its faded primitives get their colours baked and move into the translucent pass. Opacity 1 or none changes nothing |
 | `raise` | updates the owner's depth key and its children's order without re-encoding geometry. Moving between buckets can also renumber other owners in the affected depth bands. |
 | `scope` with `minScale` / `maxScale` | adds a threshold; crossing it re-resolves the affected rows |
 
-Rows are shared: a thousand blocks with the same class and tags use one row.
+A thousand blocks with the same class and tags share one row. When rules change, WebGL keeps the local slot
+of a part even if its rule temporarily disappears. If the old and new names no longer fit together, WebGL
+rebuilds the mapping from the current rules. Only elements whose primitives change slots need re-encoding
+for this remapping.
 
 ## Limits
 
@@ -468,7 +471,7 @@ Rows are shared: a thousand blocks with the same class and tags use one row.
   [Bounds and styles](scene.md#bounds-and-styles)).
 - A primitive's paint colour and stroke width are optional: with no value of its own and none from a style, the paint
   or the stroke draws nothing.
-- At most 15 distinct part names in the scene (see [Limits](scene.md#limits)).
+- WebGL supports up to 15 distinct part names per resolved style across base and state rules. See [Limits](scene.md#limits).
 
 ## Migration
 

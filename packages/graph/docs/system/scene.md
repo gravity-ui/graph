@@ -648,8 +648,8 @@ Set `process.env.NODE_ENV` to `"production"` in the application build to omit th
 Direct browser ESM also skips them when `process` is absent. In every build the scene switches
 `$renderer` to `"webgl-fallback"` if the WebGL backend fails.
 
-- **Parts:** at most 15 distinct part names in the scene, plus `"none"`, which is reserved for primitives without a
-  part.
+- **Parts:** at most 15 distinct part names per resolved style (base and state rules combined).
+  Unstyled primitive names consume no slots. The name `"none"` is reserved for primitives without a part.
 - **Depth** uses 2^23 indices across all bands. There is no separate limit on the number of zIndex bands.
   Each owner needs at least 32 indices or its primitive count
   including children, whichever is larger. The renderer keeps a shared power-of-two stride while it fits,

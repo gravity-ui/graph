@@ -7,13 +7,12 @@ const MAX_PARTS = PART_SLOTS - 1;
 
 /**
  * Development errors for the scene limits, once per limit and store, so a limit is named before the WebGL
- * renderer falls back: distinct parts in the scene (named by primitives or by style rows) and
+ * renderer falls back: distinct parts in one composed style and
  * the total depth budget including children and a minimum reservation per root.
  * Production builds watch nothing.
  */
 export function watchSceneLimits(store: SceneStore): () => void {
   const reported = new Set<string>();
-  const parts = new Set<string>();
   /** Primitives per root, its children's included, and their combined minimum reservation. */
   const totals = new Map<string, number>();
   let required = 0;
@@ -59,18 +58,6 @@ export function watchSceneLimits(store: SceneStore): () => void {
     for (const child of store.childrenOf(root.id)) total += child.primitives.length;
     setTotal(root.id, total);
   };
-  const reportParts = (): void => {
-    if (parts.size > MAX_PARTS) {
-      report("parts", `The scene has ${parts.size} distinct parts; the limit is ${MAX_PARTS}`);
-    }
-  };
-  const checkParts = (element: TSceneElement): void => {
-    for (const primitive of element.primitives) {
-      if (primitive.part !== undefined && primitive.part !== "none") parts.add(primitive.part);
-    }
-    reportParts();
-  };
-  // The WebGL style table also gives a slot to every part a style row names (`StyleTable.setStyles`), drawn or not.
   const seenStyles = new WeakSet<TSceneStyle>();
   let lastStyles: readonly TSceneStyle[] | undefined;
   const checkStyles = (): void => {
@@ -80,11 +67,15 @@ export function watchSceneLimits(store: SceneStore): () => void {
     for (const style of styles) {
       if (seenStyles.has(style)) continue;
       seenStyles.add(style);
+      const parts = new Set<string>();
       for (const rules of [style.parts, style.base]) {
         for (const part of Object.keys(rules ?? {})) if (part !== "none") parts.add(part);
       }
+      if (parts.size > MAX_PARTS) {
+        report("parts", `A scene style has ${parts.size} distinct parts; the limit is ${MAX_PARTS}`);
+        break;
+      }
     }
-    reportParts();
   };
   checkStyles();
   const stopStyles = store.subscribeStyles(checkStyles);
@@ -102,7 +93,6 @@ export function watchSceneLimits(store: SceneStore): () => void {
     }
     const every = change.type === "add" || change.fields === undefined;
     if (every || change.fields?.has("primitives")) {
-      checkParts(element);
       checkRoot(store.rootOf(element));
       // An added owner takes a key, a grown root may need a wider sub-order.
       checkDepth();

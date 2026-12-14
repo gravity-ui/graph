@@ -110,6 +110,7 @@ import {
   float32ProjectionPadding,
 } from "./contract";
 import { InstanceRanges } from "./instances/InstanceRanges";
+import { PartSlotUsers } from "./instances/PartSlotUsers";
 import {
   NO_LIMIT,
   checkSub,
@@ -400,7 +401,7 @@ class WebGLSceneBackend implements ISceneBackend {
       const batch = encode.translucent?.[at] ? this.glyphs.translucent : this.glyphs.opaque;
       const target = {
         elementIndex: encode.index,
-        slot: this.slotOf(text.part),
+        slot: this.slotsOf(this.relayoutId)(text.part),
         policy: this.textFrame.textPolicy,
         atlas: this.atlas,
       };
@@ -614,11 +615,30 @@ class WebGLSceneBackend implements ISceneBackend {
     this.stats.lastApplyMs = performance.now() - start;
   }
 
+  /** A pure row replacement can arrive without any element update. Recheck only its users. */
+  private refreshPartSlots(previous: readonly StyleTable["slotOf"][]): void {
+    if (!this.store || !this.elements.size) return;
+    const next = this.styles.slotsByRow;
+    for (let row = 0; row < Math.min(previous.length, next.length); row++) {
+      if (previous[row] === next[row]) continue;
+      // A first move out of the shared slots has no local index yet.
+      const users =
+        previous[row] === this.styles.slotOf
+          ? this.store.elementsWithStyle(row)
+          : this.localSlots.changed(row, previous[row], next[row]);
+      for (const element of users) {
+        if (this.elements.has(element.id) && this.remapped(element, next[row])) this.encode(element);
+      }
+    }
+  }
+
   public setStyles(styles: readonly TSceneStyle[]): void {
+    const previousSlots = this.styles.slotsByRow;
     this.overlapStyles = styles;
     const previous = this.styles.hiddenParts;
     const previousOrder = this.styles.orderHiddenParts;
     this.styles.setStyles(styles);
+    this.refreshPartSlots(previousSlots);
     const next = this.styles.hiddenParts;
     const order = this.styles.orderHiddenParts;
     let visibilityChanged = false;
@@ -1026,7 +1046,10 @@ class WebGLSceneBackend implements ISceneBackend {
     }
     // Also when the primitives are the same array: the element properties of the style (widths, translucent colours,
     // opacity) changed.
-    if (changed("primitives")) this.primitivesChanged(element);
+    const remapped =
+      (changed("styleId") || changed("primitives")) &&
+      this.remapped(element, this.styles.slotsFor(element.styleId, this.styleOf(element)));
+    if (changed("primitives") || remapped) this.primitivesChanged(element);
     if (parent !== undefined && changed("childOrder")) this.rebase.add(parent);
     const hiddenChanged = changed("hidden");
     const restyled = changed("styleId");
@@ -1235,6 +1258,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.setSkipped(id, { polygon: 0, icon: 0 });
     this.textEncodes.delete(id);
     this.forgetCameraTexts(id);
+    this.localSlots.delete(id);
     this.encodedCounts.delete(id);
     this.translucentIds.delete(id);
     this.effectOverlapPrimitives.delete(id);
@@ -1308,6 +1332,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.cameraTexts.clear();
     this.textEpochs.reset();
     this.translucentWrites.clear();
+    this.localSlots.clear();
     this.encodedCounts.clear();
     this.translucentIds.clear();
     this.effectOverlapPrimitives.clear();
@@ -1352,7 +1377,7 @@ class WebGLSceneBackend implements ISceneBackend {
       checkSub(sub, maxSub);
       let instances = groups.get(batch);
       if (!instances) groups.set(batch, (instances = []));
-      appendSprite(instances, sprite, index, sub, this.slotOf(sprite.part), opacity);
+      appendSprite(instances, sprite, index, sub, this.slotsOf(id)(sprite.part), opacity);
     }
     for (const batch of this.spritesOf.get(id) ?? []) {
       if (!groups.has(batch)) {
@@ -1466,7 +1491,25 @@ class WebGLSceneBackend implements ISceneBackend {
     }
   }
 
-  private readonly slotOf = (part: string | undefined): number => this.styles.slotOf(part);
+  /** Only rows outside the common palette need a per-element record. */
+  private readonly localSlots = new PartSlotUsers();
+
+  private slotsOf(id: string): StyleTable["slotOf"] {
+    return this.localSlots.get(id) ?? this.styles.slotOf;
+  }
+
+  private remapped(element: TSceneElement, next: StyleTable["slotOf"]): boolean {
+    const before = this.slotsOf(element.id);
+    // A rebind with identical numbers still moves the element between row indexes.
+    this.localSlots.bind(element, next, this.styles.slotOf);
+    if (before === next || !element.primitives.some(({ part }) => before(part) !== next(part))) return false;
+    this.textEncodes.delete(element.id);
+    this.invalidateOverlap(element.id);
+    this.invalidatePathPlans();
+    this.visibilityStateRevision++;
+    this.scheduleRevision++;
+    return true;
+  }
 
   private readonly pathScratch = createPathScratch();
   private readonly curveScratch = createCurveBins();
@@ -1482,14 +1525,17 @@ class WebGLSceneBackend implements ISceneBackend {
     const { id } = element;
     if (this.effectDepthUsers.size) this.effectDepthUsers.delete(id);
     const before = this.mixedPlan || this.stockOrder ? this.pathInputsOf(id) : undefined;
-    const primitives = bakeElementStyle(element.primitives, this.styleOf(element));
+    const style = this.styleOf(element);
+    const slotOf = this.styles.slotsFor(element.styleId, style);
+    this.localSlots.bind(element, slotOf, this.styles.slotOf);
+    const primitives = bakeElementStyle(element.primitives, style);
     const index = this.table.indexOf(id);
     const subBase = this.subBases.get(id) ?? 0;
     const { maxSub } = this.depth;
-    const rects = encodeRects(primitives, index, this.slotOf, subBase, maxSub);
+    const rects = encodeRects(primitives, index, slotOf, subBase, maxSub);
     // The opaque rects are a view of the encoder's list (`TInstanceView`): written before any other encode runs.
     setInstances(this.rects.opaque, id, rects.opaque);
-    const triangles = encodeTriangles(primitives, index, this.slotOf, subBase, maxSub);
+    const triangles = encodeTriangles(primitives, index, slotOf, subBase, maxSub);
     setInstances(this.triangles.opaque, id, triangles.opaque);
     const glyphs = this.encodeGlyphs(id, primitives, index, subBase, maxSub);
     const translucent = this.encodePathsOf(id, primitives, index, subBase, maxSub);
@@ -1600,7 +1646,7 @@ class WebGLSceneBackend implements ISceneBackend {
     const placedScratch = this.glyphPlaced;
     placedScratch.length = 0;
     const places: TTextGlyphPlaces = { counts: [], translucent: passes, placed: placedScratch };
-    const glyphs = encodeText(primitives, index, this.slotOf, this.atlas, input, subBase, maxSub, places);
+    const glyphs = encodeText(primitives, index, this.slotsOf(id), this.atlas, input, subBase, maxSub, places);
     // The opaque glyphs and their subs are views of the encoder's lists (`TInstanceView`): written at once. The
     // translucent ones returned below are copies, which `translucentWrites` may keep.
     setInstances(this.glyphs.opaque, id, glyphs.opaque, glyphs.subs.opaque);
@@ -1875,7 +1921,7 @@ class WebGLSceneBackend implements ISceneBackend {
         this.elements.get(id)?.entityType === "connection" &&
         !group.fallback &&
         (!group.effect || (MIXED_EFFECT_PROGRAMS.has(group.effect.programKey) && (group.minScale ?? 0) > 0));
-      const encoded = encodePaths(primitives, index, PATH_BUCKET, this.slotOf, select, subBase, maxSub, {
+      const encoded = encodePaths(primitives, index, PATH_BUCKET, this.slotsOf(id), select, subBase, maxSub, {
         scratch: this.pathScratch,
         retain: group.pass === "translucent",
         overviewChords: overview ? (group.coarseCurves ? 8 : 16) : undefined,
@@ -3620,14 +3666,18 @@ class WebGLSceneBackend implements ISceneBackend {
       const dirty = this.table.takeDirtyRows();
       if (dirty) this.writeElementRows(dirty[0], dirty[1]);
     }
-    if (this.styles.takeDirty() && this.styles.rows > 0) {
+    const styleRows = this.styles.takeDirtyRows();
+    if (styleRows) {
       if (this.styles.rows > this.styleTexture.height) {
         this.styleTexture.destroy();
         this.styleTexture = createTableTexture(this.device, STYLE_ROW_TEXELS, this.styles.rows);
         this.rebind();
       }
-      this.styleTexture.writeData(this.styles.data, { width: STYLE_ROW_TEXELS, height: this.styles.rows });
-      this.countUpload(STYLE_ROW_TEXELS * this.styles.rows * TABLE_TEXEL_BYTES);
+      const [from, to] = styleRows;
+      const stride = STYLE_ROW_TEXELS * 4;
+      const data = this.styles.data.subarray(from * stride, to * stride);
+      this.styleTexture.writeData(data, { y: from, width: STYLE_ROW_TEXELS, height: to - from });
+      this.countUpload(data.byteLength);
     }
     const atlasRows = this.atlas.takeDirtyRows();
     if (atlasRows) {

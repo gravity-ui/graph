@@ -99,7 +99,19 @@ describe("StyleTable", () => {
     expect(texel(0, border)).toEqual([0, 0, 0, -1]);
     expect(texel(1, border)).toEqual([1, 0, 0, 1]);
     expect(texel(2, table.slotOf("title"))[3]).toBe(-2);
-    expect(table.takeDirty()).toBe(true);
+    expect(table.takeDirtyRows()).toEqual([0, 3]);
+  });
+
+  it("only dirties replaced rows and clears old paints", () => {
+    const table = new StyleTable();
+    const stable = {};
+    table.setStyles([stable, { parts: { body: { color: "#f00" } } }, stable]);
+    expect(table.takeDirtyRows()).toEqual([0, 3]);
+    table.setStyles([stable, stable, stable]);
+    expect(table.takeDirtyRows()).toEqual([1, 2]);
+    expect(table.data[(STYLE_ROW_TEXELS + 1) * 4 + 3]).toBe(-1);
+    table.setStyles([stable, stable, stable]);
+    expect(table.takeDirtyRows()).toBeNull();
   });
 
   it("keeps slot 0 for primitives without a part", () => {
@@ -242,7 +254,111 @@ describe("StyleTable", () => {
   it("has 15 part slots after none", () => {
     const table = new StyleTable();
     for (let i = 1; i <= 15; i++) expect(table.slotOf(`part${i}`)).toBe(i);
-    expect(() => table.slotOf("part16")).toThrow(/at most 15 distinct parts/);
+    expect(table.slotOf("part16")).toBe(0);
+    const parts = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`local${i}`, {}]));
+    table.setStyles([{ parts }]);
+    expect(() => table.setStyles([{ parts, base: { extra: {} } }])).toThrow(/at most 15 distinct parts/);
     expect(STYLE_ROW_TEXELS).toBe(48);
+  });
+
+  it("reuses one row across unrelated schemas and never aliases an unstyled part", () => {
+    const table = new StyleTable();
+    for (let i = 0; i < 100; i++) {
+      const part = `name${i}`;
+      const style = { parts: { [part]: { color: "#ff0000" } } };
+      table.setStyles([style]);
+      const slot = table.slotsByRow[0];
+      expect(slot(part)).toBeGreaterThan(0);
+      expect(slot("name0") === slot(part)).toBe(i === 0);
+      expect(table.data[slot(part) * 4]).toBe(1);
+      expect(table.data.byteLength).toBe(768);
+    }
+  });
+
+  it("keeps local slots across replacement and resets absent rules to the row defaults", () => {
+    const table = new StyleTable();
+    for (let i = 0; i < 15; i++) table.slotOf(`p${i}`);
+    const first = { base: { z: { color: "#ff0000", visible: false, dim: 0.9 } } };
+    table.setStyles([first]);
+    const original = table.slotsByRow[0];
+    const z = original("z");
+    const replacement = { dim: 0.25, parts: { p14: { color: "#00ff00" } } };
+    // A pending element update must use the same schema the texture will publish.
+    const pending = table.slotsFor(0, replacement);
+    expect(table.slotsByRow[0]).toBe(original);
+    expect(pending("z")).toBe(z);
+    expect(pending("p14")).not.toBe(z);
+    expect(original("p14")).toBe(0);
+    table.setStyles([replacement]);
+    expect(table.slotsByRow[0]).toBe(pending);
+    expect(table.data[z * 4 + 3]).toBe(-1);
+    expect(table.data[(PART_SLOTS + z) * 4 + 3]).toBe(-1);
+    expect(table.data[(DIM_TEXEL + z) * 4]).toBe(0.25);
+    expect(table.hiddenForOrder(0, "z")).toBe(false);
+    table.setStyles([first]);
+    expect(table.slotsByRow[0]).toBe(pending);
+    expect(table.hiddenForOrder(0, "z")).toBe(true);
+    expect(table.data[(PART_SLOTS + z) * 4]).toBe(1);
+  });
+
+  it("keeps independent histories when two rows switch to the same style object", () => {
+    const table = new StyleTable();
+    for (let i = 0; i < 15; i++) table.slotOf(`p${i}`);
+    const shared = { parts: { z: { visible: false } } };
+    table.setStyles([{ parts: { z: {} } }, { base: { a: {}, z: {} } }]);
+    const previous = table.slotsByRow;
+    table.setStyles([shared, shared]);
+    expect(table.slotsByRow).toEqual(previous);
+    expect(table.slotsByRow[0]("z")).toBe(1);
+    expect(table.slotsByRow[1]("z")).toBe(2);
+    expect(Array.from(table.hiddenParts)).toEqual([2, 4]);
+    expect(table.hiddenForOrder(1, "a")).toBe(false);
+    table.setStyles([shared]);
+    table.setStyles([shared, shared]);
+    expect(table.slotsByRow[1]("z")).toBe(1);
+  });
+
+  it("preserves existing parts when a shared row first needs local slots", () => {
+    const table = new StyleTable();
+    table.setStyles([{ parts: { z: {} } }]);
+    const original = table.slotsByRow[0]("z");
+    for (let i = 0; i < 14; i++) table.slotOf(`p${i}`);
+    table.setStyles([{ parts: { a: {}, z: {} } }]);
+    expect(table.slotsByRow[0]("z")).toBe(original);
+    expect(table.slotsByRow[0]("a")).toBe(2);
+  });
+
+  it("compacts a full local history without mutating the old mapping", () => {
+    const table = new StyleTable();
+    for (let i = 0; i < 15; i++) table.slotOf(`p${i}`);
+    for (let i = 0; i < 15; i++) table.setStyles([{ parts: { [`local${i}`]: {} } }]);
+    const full = table.slotsByRow[0];
+    expect(full("local14")).toBe(15);
+    table.setStyles([{ parts: { extra: {}, local14: {} } }]);
+    const compact = table.slotsByRow[0];
+    expect(compact("local0")).toBe(0);
+    expect(compact("local14")).toBe(15);
+    table.setStyles([{ parts: { extra: {}, local14: {}, next: {} } }]);
+    expect(table.slotsByRow[0]("next")).toBe(2);
+    expect(table.slotsByRow[0]("local14")).toBe(15);
+    expect(compact("extra")).toBe(1);
+    expect(full("extra")).toBe(0);
+    expect(full("local14")).toBe(15);
+    expect(() => table.setStyles([{ parts: { none: {} } }])).toThrow(/reserved/);
+  });
+
+  it("intersects hidden names across states even when the same name changes slot", () => {
+    const table = new StyleTable();
+    const base = { glow: { visible: false }, z: { visible: false } };
+    const resting = { base };
+    const running = { base, parts: { a: {}, glow: { visible: true } } };
+    const other = { base: { b: { visible: false }, y: { visible: false } } };
+    table.setStyles([...Array.from({ length: 15 }, (_, i) => ({ parts: { [`p${i}`]: {} } })), resting, running, other]);
+    expect(table.slotsByRow[15]("z")).not.toBe(table.slotsByRow[16]("z"));
+    for (const row of [15, 16]) {
+      expect(table.hiddenForOrder(row, "glow")).toBe(false);
+      expect(table.hiddenForOrder(row, "z")).toBe(true);
+    }
+    expect(table.hiddenForOrder(17, "b")).toBe(true);
   });
 });

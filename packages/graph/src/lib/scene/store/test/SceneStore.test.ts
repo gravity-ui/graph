@@ -23,6 +23,27 @@ function element(id: string, zIndex: number): TSceneElementInput {
 const ALL = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 };
 
 describe("SceneStore", () => {
+  it("only revisits child bindings when a row starts or stops passing style to children", () => {
+    const store = new SceneStore();
+    store.add(input("owner"));
+    const child = store.add(input("child", { parent: "owner" }));
+    const row = store.defineStyle({});
+    store.setStyle("owner", row);
+    const children = jest.spyOn(store, "childrenOf");
+    store.replaceStyles(new Map([[row, { parts: { body: { color: "#fff" } } }]]));
+    expect(children).not.toHaveBeenCalled();
+    store.replaceStyles(new Map([[row, { dim: 0.1 }]]));
+    const composed = child.styleId;
+    expect(composed).not.toBe(0);
+    children.mockClear();
+    store.replaceStyles(new Map([[row, { dim: 0.5 }]]));
+    expect(store.getStyles()[composed].dim).toBe(0.5);
+    expect(children).not.toHaveBeenCalled();
+    store.replaceStyles(new Map([[row, {}]]));
+    expect(child.styleId).toBe(0);
+    children.mockRestore();
+  });
+
   it("rejects invalid literal effect scale bounds before replacing scene primitives or styles", () => {
     const effect = defineSceneEffect({
       kind: "path",
