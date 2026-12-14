@@ -29,6 +29,7 @@ import { DEFAULT_TEXT_POLICY, resolveTextSize } from "../text/textPlacement";
 import type { TSceneChange, TSceneElement, TScenePrimitive, TSceneStyle, TSceneTextPolicy } from "../types";
 import { readColorRgba } from "../utils/colorAlpha";
 
+import { InstanceStaging } from "./InstanceStaging";
 import { FrameExecutor } from "./backend/FrameExecutor";
 import { FramePlan } from "./backend/FramePlan";
 import type { TFramePlanSnapshot } from "./backend/FramePlan";
@@ -222,8 +223,16 @@ function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
+// Keep the public backend contract in logical destination writes. These WebGL diagnostics count
+// physical CPU transfers for instance lists (including full uploads) and their additional GPU copies.
+type TWebGLStats = TSceneBackendStats & {
+  lastInstanceTransfers: number;
+  lastInstanceCopies: number;
+  lastInstanceCopyBytes: number;
+};
+
 class WebGLSceneBackend implements ISceneBackend {
-  public readonly stats: TSceneBackendStats = {
+  public readonly stats: TWebGLStats = {
     encodes: 0,
     lastEncodeMs: 0,
     uploads: 0,
@@ -251,6 +260,9 @@ class WebGLSceneBackend implements ISceneBackend {
     uploadBytes: 0,
     lastUploadBytes: 0,
     lastUploadWrites: 0,
+    lastInstanceTransfers: 0,
+    lastInstanceCopies: 0,
+    lastInstanceCopyBytes: 0,
     subBits: SCENE_DEPTH.MIN_SUB_BITS,
   };
 
@@ -462,6 +474,7 @@ class WebGLSceneBackend implements ISceneBackend {
   private dimColor: string | undefined;
   private dimFloats: readonly number[] = NO_DIM_COLOR;
   private disposed = false;
+  private readonly staging: InstanceStaging;
   /** Set once the context is lost: its GL objects are gone for good, a restore included. */
   private objectsLost = false;
 
@@ -473,6 +486,7 @@ class WebGLSceneBackend implements ISceneBackend {
     createdAt: number,
     private readonly events: TSceneBackendEvents
   ) {
+    this.staging = new InstanceStaging(gl);
     this.defaultMultisampled = gl.getParameter(gl.SAMPLES) > 1;
     this.quadTemplate = createTemplate(this.device, QUAD_TEMPLATE);
     this.lineTemplate = createTemplate(this.device, createLineTemplate());
@@ -744,6 +758,7 @@ class WebGLSceneBackend implements ISceneBackend {
     const previous = this.previousPathFrame;
     this.stablePathView = previous !== undefined && sameViewport(previous, frame);
     this.previousPathFrame = frame;
+    this.staging.beginFrame();
     this.frameUploadBytes = this.spriteUploadBytes;
     this.frameUploadWrites = this.spriteUploadWrites;
     this.spriteUploadBytes = this.spriteUploadWrites = 0;
@@ -848,6 +863,9 @@ class WebGLSceneBackend implements ISceneBackend {
     this.stats.lastUploadKind = uploadKind;
     this.stats.lastUploadBytes = this.frameUploadBytes;
     this.stats.lastUploadWrites = this.frameUploadWrites;
+    this.stats.lastInstanceTransfers = this.staging.transfers;
+    this.stats.lastInstanceCopies = this.staging.copies;
+    this.stats.lastInstanceCopyBytes = this.staging.copyBytes;
     this.stats.uploadBytes += this.frameUploadBytes;
     this.planPasses(frame, mixed, nativeRuns, upperOpaque, upperTranslucent, stock, stockNativeRuns);
     return directTranslucent;
@@ -936,6 +954,7 @@ class WebGLSceneBackend implements ISceneBackend {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.staging.dispose(this.ownsObjects());
     this.mixedBands.clear();
     this.gatheredDraws.clear();
     this.executor.clear();
@@ -3629,18 +3648,20 @@ class WebGLSceneBackend implements ISceneBackend {
       upload = { kind: "full" };
     }
     culling?.invalidate(upload, ranges.floats);
-    if (upload.kind === "full") {
-      if (data.byteLength > 0) {
-        buffer.write(data);
+    try {
+      if (upload.kind === "full" && data.byteLength) {
+        this.staging.uploadFull(buffer, data);
         this.countUpload(data.byteLength);
+      } else if (upload.kind === "range") {
+        this.staging.upload(buffer, upload.spans);
+        for (const span of upload.spans) {
+          if (span.data.byteLength) this.countUpload(span.data.byteLength);
+        }
       }
-    } else if (upload.kind === "range") {
-      // Each dirty span on its own (`instanceUploadPolicy` merged them within the byte budget).
-      for (const span of upload.spans) {
-        if (span.data.byteLength === 0) continue;
-        buffer.write(span.data, span.byteOffset);
-        this.countUpload(span.data.byteLength);
-      }
+    } catch (error) {
+      // takeUpload consumed the dirty list. A failed copy may have committed only its prefix.
+      ranges.invalidateUpload();
+      throw error;
     }
     return upload.kind;
   }

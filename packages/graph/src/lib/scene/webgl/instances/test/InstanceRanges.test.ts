@@ -1107,3 +1107,14 @@ describe("InstanceRanges lazy removal", () => {
     expect(lists.map((ranges) => ranges.data.buffer.byteLength)).toEqual(initialBuffers);
   });
 });
+
+test("retries the live prefix after a partial upload failed", () => {
+  const ranges = new InstanceRanges(1);
+  ranges.set("a", inst(1, 2, 3));
+  ranges.takeUpload();
+  ranges.set("a", inst(4, 5, 6));
+  expect(ranges.takeUpload().kind).toBe("range");
+  ranges.invalidateUpload();
+  expect(ranges.takeUpload().kind).toBe("full");
+  expect(ranges.takeUpload().kind).toBe("none");
+});
