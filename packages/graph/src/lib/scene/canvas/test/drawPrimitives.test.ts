@@ -274,6 +274,101 @@ describe("scene primitives", () => {
     expect(stroke.mock.calls[3][0]).not.toBe(stroke.mock.calls[2][0]);
   });
 
+  describe("rounded rectangle paint cache", () => {
+    const rect = Object.freeze({
+      kind: "rect" as const,
+      part: "body",
+      x: 2,
+      y: 3,
+      width: 40,
+      height: 20,
+      radius: 8,
+      fill: "#000000",
+    });
+
+    it("keeps independent paths for two lists sharing one primitive", () => {
+      const ctx = createContext();
+      const fill = jest.spyOn(ctx, "fill");
+      const owners = [element({ id: "a", primitives: [rect] }), element({ id: "b", x: 20, primitives: [rect] })];
+      drawElements(ctx, owners, 1);
+      drawElements(ctx, owners, 1);
+      const [a, b, nextA, nextB] = fill.mock.calls;
+      expect(a[0]).not.toBe(b[0]);
+      expect(nextA[0]).toBe(a[0]);
+      expect(nextB[0]).toBe(b[0]);
+    });
+
+    it("moves both outlines when alternating owners share a list and change stroke width", () => {
+      const ctx = createContext();
+      const primitives = [{ ...rect, border: { color: "#123", align: "inside" as const, width: { px: 4 } } }];
+      const a = element({ id: "a", primitives });
+      const b = element({ id: "b", primitives, x: 10, y: 5, styleId: 1 });
+      const styles = [{}, { parts: { body: { width: 6 } } }];
+      const rounded = jest.spyOn(Path2D.prototype, "roundRect");
+      try {
+        drawElements(ctx, [a, b], 1, { styles });
+        drawElements(ctx, [a], 2, { styles });
+        expect(rounded.mock.calls).toEqual([
+          [2, 3, 40, 20, 8],
+          [4, 5, 36, 16, 6],
+          [12, 8, 40, 20, 8],
+          [15, 11, 34, 14, 5],
+          [2, 3, 40, 20, 8],
+          [3, 4, 38, 18, 7],
+        ]);
+      } finally {
+        rounded.mockRestore();
+      }
+    });
+
+    it("updates a styled inset without replacing the face at a fixed origin", () => {
+      const ctx = createContext();
+      const fill = jest.spyOn(ctx, "fill");
+      const stroke = jest.spyOn(ctx, "stroke");
+      const border = { color: "#123", align: "outside" as const, width: 2 };
+      const layer = element({ primitives: [{ ...rect, border }] });
+      drawElements(ctx, [layer], 1);
+      drawElements(ctx, [layer], 1, { styles: [{ parts: { body: { width: 6 } } }] });
+      drawElements(ctx, [layer], 1, { styles: [{ parts: { body: { width: 6, color: "#ff0000" } } }] });
+      expect(fill.mock.calls[2][0]).toBe(fill.mock.calls[0][0]);
+      expect(stroke.mock.calls[1][0]).not.toBe(stroke.mock.calls[0][0]);
+      expect(stroke.mock.calls[2][0]).toBe(stroke.mock.calls[1][0]);
+    });
+
+    it("does not transfer geometry between different parts at the same paint index", () => {
+      const ctx = createContext();
+      const fill = jest.spyOn(ctx, "fill");
+      const layer = element({ primitives: [rect, { ...rect, part: "badge", width: 12 }] });
+      const rounded = jest.spyOn(Path2D.prototype, "roundRect");
+      try {
+        drawElements(ctx, [layer], 1);
+        drawElements(ctx, [layer], 1, { styles: [{ parts: { body: { visible: false } } }] });
+        drawElements(ctx, [layer], 1);
+        const widths = new Map(rounded.mock.contexts.map((path, i) => [path, rounded.mock.calls[i][2]]));
+        expect(fill.mock.calls.map(([path]) => widths.get(path as Path2D))).toEqual([40, 12, 12, 40, 12]);
+      } finally {
+        rounded.mockRestore();
+      }
+    });
+
+    it("reuses geometry while theme, dim colour and opacity change", () => {
+      const ctx = createContext();
+      const fill = jest.spyOn(ctx, "fill");
+      const layer = element({ primitives: [rect] });
+      const styles = [{ dim: 0.5 }];
+      drawElements(ctx, [layer], 1, { styles, dimColor: "#ffffff" });
+      drawElements(ctx, [layer], 1, { styles, dimColor: "#000000" });
+      drawElements(ctx, [layer], 1, { styles: [{ parts: { body: { color: "#ff0000" } }, opacity: 0.5 }] });
+      expect(fill.mock.calls[1][0]).toBe(fill.mock.calls[0][0]);
+      expect(fill.mock.calls[2][0]).toBe(fill.mock.calls[0][0]);
+      const colors = ctx
+        .__getEvents()
+        .filter((event) => event.type === "fillStyle")
+        .map((event) => event.props.value);
+      expect(colors).toEqual(["#808080", "#000000", "rgba(255, 0, 0, 0.5)"]);
+    });
+  });
+
   it("strokes consecutive paths of one stroke style with one call", () => {
     const ctx = createContext();
     const stroke = jest.spyOn(ctx, "stroke");
