@@ -650,12 +650,16 @@ Direct browser ESM also skips them when `process` is absent. In every build the 
 
 - **Parts:** at most 15 distinct part names per resolved style (base and state rules combined).
   Unstyled primitive names consume no slots. The name `"none"` is reserved for primitives without a part.
-- **zIndex bands:** at most 16, raised buckets included: a block in bucket 200 that the theme raises while selected
-  draws in band 201.
-- **Depth:** every owner element takes one depth key with 2^b sub-orders, where b is at least 5 and fits the owner with
-  the most primitives, its child elements' included. Keys × 2^b must stay within 2^23. With 10,000 owners an owner can
-  have 512 primitives with its children; with 262,144 owners, 32. All bands share this capacity; there is no separate
-  owner limit per band. The width follows the widest owner and re-encodes nothing when it changes.
+- **Depth** uses 2^23 indices across all bands. There is no separate limit on the number of zIndex bands.
+  Each owner needs at least 32 indices or its primitive count
+  including children, whichever is larger. The renderer keeps a shared power-of-two stride while it fits,
+  then uses a whole stride that fits existing keys or compact ranks (838 at 10,000 dense owners). Stride changes leave
+  local primitive indices intact. For larger owners, the renderer keeps variable ranges until every owner fits
+  the minimum stride again. On replay at the shared limit or above, it spreads spare indices between owners.
+  For a single resize with stable order, binary search finds the next owner in the band. Only neighbours
+  reached by the growing range need to move. Crossing a band boundary, changing multiple ranges or exhausting
+  the remaining space can require a full layout.
+  Custom shaders that require contiguous ranks support only the shared stride.
 
 ## Renderer differences
 

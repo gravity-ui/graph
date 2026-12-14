@@ -15,7 +15,7 @@ uniform vec2 scene_viewport;            // CSS pixels
 uniform vec3 scene_camera;              // x, y, scale: screen = world * scale + (x, y)
 uniform float scene_time;               // seconds on the graph clock
 uniform float scene_level;              // the current level's bit (1, 2 or 4); 0 draws every level
-uniform float scene_subs;               // 2^subBits: the depth's sub-orders per element key (SceneDepth.subBits)
+uniform float scene_subs;               // Root key multiplier (SceneDepth.stride)
 uniform highp sampler2D scene_elements; // per element: origin x, y, depth key (-1: hidden), style id
 // A row per style: texels 0..15 override a part slot (rgba; a = -1: no override, -2: hidden), texels 16..31 are the
 // slot's base colour (a = -1: none), texels 32..47 hold the slot's dim in r.

@@ -175,11 +175,24 @@ describe("TranslucentLevels", () => {
     }
   });
 
-  it("keeps exact painter keys and deltas across repeated band insertions, dense fallback and undo", () => {
+  it.each([16, 64, 65, 256])("inserts between %i stable bands without moving other owners", (count) => {
     const levels = new TranslucentLevels();
     const element = placed(0, 0, 0, 0);
     const update = () => levels.update(Number, () => element, Number);
-    const inserted = Array.from({ length: 16 }, (_, i) => String(2 ** -(i + 1)));
+    for (let i = 0; i < count; i++) levels.set(String(i), undefined);
+    update();
+    levels.set("0.5", undefined);
+    expect(update()).toBe(true);
+    expect(levels.changedLevelIds).toEqual(["0.5"]);
+    expect(levels.orderLevelOf("0.5")).toBeGreaterThan(levels.orderLevelOf("0"));
+    expect(levels.orderLevelOf("0.5")).toBeLessThan(levels.orderLevelOf("1"));
+  });
+
+  it("keeps exact painter keys and deltas across repeated band insertions, gap exhaustion and undo", () => {
+    const levels = new TranslucentLevels();
+    const element = placed(0, 0, 0, 0);
+    const update = () => levels.update(Number, () => element, Number);
+    const inserted = Array.from({ length: 65 }, (_, i) => String(2 ** -(i + 1)));
     const resident = new Set(["0", "1"]);
     for (const id of resident) levels.set(id, undefined);
     update();
@@ -200,6 +213,77 @@ describe("TranslucentLevels", () => {
       const delta = [...owners].filter((owner) => before.get(owner) !== levels.orderLevelOf(owner));
       expect(changed).toBe(delta.length > 0);
       if (changed) expect(new Set(levels.changedLevelIds)).toEqual(new Set(delta));
+    }
+  });
+
+  it("keeps a growing band disjoint after exhausting a narrow gap and reuses space on regrowth", () => {
+    const levels = new TranslucentLevels();
+    const element = placed(0, 0, 0, 0);
+    const band = (id: string) => Math.floor(Number(id));
+    const update = () => levels.update(Number, () => element, band);
+    for (const id of ["-1", "0", String(2 ** 26), String(2 ** 27)]) levels.set(id, undefined);
+    update();
+    // Insert progressively closer to zero, leaving only a few spare levels on its right.
+    for (let i = 25; i >= 0; i--) {
+      levels.set(String(2 ** i), undefined);
+      update();
+    }
+    const first = levels.orderLevelOf(String(2 ** 26));
+    const grow = () => {
+      for (let i = 1; i <= 32; i++) {
+        const id = String(i / 100);
+        levels.set(id, undefined);
+        update();
+        expect(levels.orderLevelOf(id)).toBe(levels.orderLevelOf("0") + i);
+        expect(levels.orderLevelOf(id)).toBeLessThan(levels.orderLevelOf("1"));
+        expect(levels.orderLevelOf(String(2 ** 26))).toBe(first);
+      }
+    };
+    grow();
+    const after = levels.orderLevelOf("1");
+    for (let i = 1; i <= 32; i++) levels.delete(String(i / 100));
+    update();
+    grow();
+    expect(levels.orderLevelOf("1")).toBe(after);
+  });
+
+  it("borrows from smaller bands before moving a large neighbour on the right", () => {
+    const levels = new TranslucentLevels();
+    const element = placed(0, 0, 0, 0);
+    const update = () =>
+      levels.update(
+        Number,
+        () => element,
+        (id) => Math.floor(Number(id))
+      );
+    const right = 2 ** 26;
+    levels.set("0", undefined);
+    for (let i = 0; i < 128; i++) levels.set(String(right + i / 256), undefined);
+    update();
+    const original = levels.orderLevelOf(String(right));
+    for (let i = 25; i >= 0; i--) {
+      levels.set(String(right - 2 ** i), undefined);
+      update();
+    }
+    for (let i = 1; i <= 32; i++) {
+      const id = String(right - 1 + i / 64);
+      levels.set(id, undefined);
+      update();
+      expect(levels.orderLevelOf(id)).toBeLessThan(original);
+      expect(levels.orderLevelOf(String(right))).toBe(original);
+    }
+  });
+
+  it("keeps the largest primitive step exact after repeated appends exhaust the tail", () => {
+    const levels = new TranslucentLevels();
+    const element = placed(0, 0, 0, 0);
+    for (let i = 0; i < 128; i++) {
+      const id = String(i);
+      levels.set(id, undefined);
+      levels.update(Number, () => element, Number);
+      const level = levels.orderLevelOf(id);
+      if (i > 0) expect(level).toBeGreaterThan(levels.orderLevelOf(String(i - 1)));
+      expect(Number.isSafeInteger(level * 2 ** 24 + (2 ** 24 - 1))).toBe(true);
     }
   });
 

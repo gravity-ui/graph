@@ -27,7 +27,7 @@ describe("watchSceneLimits", () => {
 
   const messages = (): string[] => error.mock.calls.map(([message]) => String(message));
 
-  it("names each exceeded limit once in development builds", () => {
+  it("reports the part limit once and allows more than 16 zIndex values", () => {
     const store = new SceneStore();
     const stop = watchSceneLimits(store);
     store.add(
@@ -50,9 +50,8 @@ describe("watchSceneLimits", () => {
         Array.from({ length: 17 }, (_, i) => rect(`q${i}`))
       )
     );
-    expect(messages()).toHaveLength(2);
+    expect(messages()).toHaveLength(1);
     expect(messages()[0]).toContain("16 distinct parts; the limit is 15");
-    expect(messages()[1]).toContain("zIndex bands, raised buckets included; the limit is 16");
     stop();
   });
 
@@ -77,19 +76,24 @@ describe("watchSceneLimits", () => {
   it("reports a key space overflow once, naming the root with the most primitives", () => {
     const store = new SceneStore();
     const stop = watchSceneLimits(store);
-    // 4097 primitives with its children need 2^13 sub-orders: 1024 owners fill the 2^23 depth indices.
+    // Even when the former power-of-two budget is exhausted, sparse roots still fit.
     store.add(element("wide", 200, rects(97)));
     for (let i = 0; i < 40; i++) store.add(element(`kid${i}`, 0, rects(100), "wide"));
     store.add(element("narrow", 200, rects(5)));
     for (let i = 0; i < 1022; i++) store.add(element(`r${i}`, 200));
-    // 1024 owners x 2^13 is exactly 2^23.
+
     expect(messages()).toEqual([]);
     // A child that grows "narrow" past "wide" makes it the widest root, at the same width.
     store.add(element("narrow-kid", 0, rects(4500), "narrow"));
     expect(messages()).toEqual([]);
     store.add(element("r1022", 200));
+    expect(messages()).toEqual([]);
+    const shared = rects(8192);
+    for (let i = 0; i < 1022; i++) store.update(`r${i}`, { primitives: shared });
+    expect(messages()).toEqual([]);
+    store.update("narrow", { primitives: shared });
     expect(messages()).toHaveLength(1);
-    expect(messages()[0]).toContain("Scene element narrow has 4505 primitives with its child elements");
+    expect(messages()[0]).toContain("Scene element narrow has 12692 primitives with its child elements");
     expect(messages()[0]).toContain("1025 owner elements");
     expect(messages()[0]).toContain("8388608 depth indices");
     store.add(element("r1023", 200));
