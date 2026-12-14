@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cases, grids } from "./workload.mjs";
 import { hash, provenance, sourceRoot } from "./provenance.mjs";
-import { expectedFrames, checkReference, visibilitySummary } from "./protocol.mjs";
+import { device, expectedFrames, checkReference, visibilitySummary } from "./protocol.mjs";
 import { visibilityCase } from "./visibility.mjs";
 import { windows, validateGpu, validateCanvas } from "./metrics.mjs";
 
@@ -64,8 +64,6 @@ async function traceGC(cdp, run) {
   return { rows, gc };
 }
 
-// Chromium can redact the driver version in the page while CDP reports it.
-const device = (name) => name.replace(/, (Unspecified Version|Version .*)\)$/, "");
 const suite = args.visibility !== undefined ? [visibilityCase(args)] : [...cases(args)];
 if (!args.visibility && (args.motion || args.view || args.route)) throw Error("Supply --visibility");
 if (!args.out) throw Error("Supply --out DIR");

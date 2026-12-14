@@ -370,12 +370,47 @@ function crossingRun(args = {}) {
       ? { glyphLive: 12, glyphSlots: 12, glyphCapacity: 16, bufferBytes: 1, copyBytes: 1, copyCalls: 1 }
       : {}),
   }));
+  const lifecycle = {
+    width: 1280,
+    height: 800,
+    dpr: 1,
+    elements: 4000,
+    actual: "webgl",
+    states: ["canvas", "loading", "webgl"],
+    visible: true,
+    error: 0,
+    draws: 1,
+    renderMs: 2,
+    encodedPrimitives: 88000,
+    ...(options.diagnostic
+      ? {
+          encodedElements: 4000,
+          glyphLive: 12,
+          glyphSlots: 12,
+          glyphCapacity: 16,
+          dirtySpans: 1,
+          dirtyBytes: 12,
+          bufferWrites: 1,
+          bufferBytes: 12,
+          bufferDataWithData: 0,
+          bufferDataSizeOnly: 0,
+          copyCalls: 0,
+          copyBytes: 0,
+          resizes: 0,
+          stagingBytes: 0,
+          workingBytes: 64,
+          capacityBytes: 64,
+        }
+      : {}),
+  };
   const digest = hash("test");
   return {
     options,
     grid: grids[4000],
     rows,
-    initial: { width: 1280, height: 800, dpr: 1, elements: 4000, actual: "webgl", scale: 7.6 / 80 },
+    initial: { ...lifecycle, scale: 7.6 / 80, builds: 4000, firstMs: 5, gpu: "hardware" },
+    replay: { ...lifecycle, scale: rows.at(-1).scale, builds: 0, editMs: 2, wallMs: 4 },
+    memory: { empty: { usedSize: 1, backingStorageSize: 0 }, post: { usedSize: 2, backingStorageSize: 1 } },
     metadata: {
       revision: "a".repeat(40),
       dirty: false,
@@ -509,4 +544,112 @@ test("visual checkpoints reject missing files, stale hashes and a missing text p
   assert.throws(() => validateRun(run, dir), /ENOENT/);
   writeFileSync(join(dir, "199-overview.png"), blank);
   assert.throws(() => validateRun(run, dir), /Stale checkpoint/);
+});
+
+test("every visibility mode requires valid memory, initial render and replay", () => {
+  for (const mode of [{}, { diagnostic: true }, { "visual-only": true }]) {
+    const run = crossingRun(mode);
+    for (const key of ["memory", "initial", "replay"]) {
+      const copy = { ...run };
+      delete copy[key];
+      assert.throws(() => validateRun(copy), new RegExp(key, "i"));
+    }
+    for (const stage of ["empty", "post"]) {
+      for (const field of ["usedSize", "backingStorageSize"]) {
+        for (const value of [undefined, null, -1, Infinity, 1.5]) {
+          const sample = { ...run.memory[stage], [field]: value };
+          assert.throws(() => validateRun({ ...run, memory: { ...run.memory, [stage]: sample } }), /memory/);
+        }
+      }
+    }
+    for (const stage of ["initial", "replay"]) {
+      const bad = [
+        { visible: false },
+        { actual: "canvas" },
+        { error: 1282 },
+        { error: undefined },
+        { states: [] },
+        { states: ["canvas", "webgl-fallback", "webgl"] },
+        { states: ["webgl", "canvas"] },
+        { elements: 2 },
+        { dpr: 2 },
+        { width: 1 },
+        { height: 1 },
+        { draws: 0 },
+        { builds: 42 },
+        { encodedPrimitives: 0 },
+        { scale: 0.5 },
+        { renderMs: NaN },
+        { renderMs: -1 },
+        ...(stage === "initial"
+          ? [{ firstMs: -30 }, { gpu: "other" }]
+          : [{ editMs: Infinity }, { wallMs: 1 }, { wallMs: null }]),
+        ...(mode.diagnostic
+          ? [{ copyBytes: -1 }, { bufferWrites: undefined }, { glyphSlots: 99 }, { capacityBytes: 0 }]
+          : []),
+      ];
+      for (const change of bad) {
+        const mutated = { ...run, [stage]: { ...run[stage], ...change } };
+        assert.throws(() => validateRun(mutated), new RegExp(stage, "i"), JSON.stringify(change));
+      }
+    }
+  }
+});
+
+test("suite pins each build across clean, diagnostic, visual and repeated pairs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "visibility-suite-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dirs = [];
+  const ink = new PNG({ width: 20, height: 20 });
+  ink.data[0] = 255;
+  const bytes = PNG.sync.write(ink);
+  for (const args of [{}, { diagnostic: true }, { "visual-only": true }, {}]) {
+    for (const side of ["a", "b"]) {
+      const d = join(dir, String(dirs.length));
+      mkdirSync(d);
+      dirs.push(d);
+      const run = crossingRun(args);
+      Object.assign(run.metadata, { sourceHash: hash(side), bundleHash: hash(side + " bundle") });
+      for (const { capture, frame, marker } of expectedFrames(run.options)) {
+        if (!capture) continue;
+        const row = run.rows[frame];
+        row.image = hash(bytes);
+        writeFileSync(join(d, frame + "-" + row.phase + ".png"), bytes);
+        if (marker) {
+          row.marker = marker;
+          row.reference = hash(bytes);
+          writeFileSync(join(d, frame + "-reference.png"), bytes);
+        }
+      }
+      writeFileSync(join(d, "visibility.json"), JSON.stringify(run));
+    }
+  }
+  const compare = () =>
+    spawnSync(process.execPath, [join(import.meta.dirname, "check-visibility.mjs"), "--suite", ...dirs], {
+      encoding: "utf8",
+    });
+  const result = compare();
+  assert.equal(result.status, 0, result.stderr);
+  for (const [index, key] of [
+    [5, "sourceHash"],
+    [3, "bundleHash"],
+    [6, "sourceHash"],
+    [7, "bundleHash"],
+  ]) {
+    const file = join(dirs[index], "visibility.json");
+    const saved = readFileSync(file);
+    const other = JSON.parse(saved);
+    other.metadata[key] = hash("different");
+    writeFileSync(file, JSON.stringify(other));
+    assert.match(compare().stderr, new RegExp((index % 2 ? "candidate" : "baseline") + ".*" + key, "i"));
+    writeFileSync(file, saved);
+  }
+  // A pair can agree internally while both runs differ from the other modes.
+  for (const d of dirs.slice(2, 4)) {
+    const file = join(d, "visibility.json");
+    const run = JSON.parse(readFileSync(file));
+    run.metadata.features["2d_canvas"] = "disabled_software";
+    writeFileSync(file, JSON.stringify(run));
+  }
+  assert.match(compare().stderr, /Different Canvas2D status/);
 });

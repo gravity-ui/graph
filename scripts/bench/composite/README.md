@@ -244,13 +244,32 @@ pnpm bench:composite --visibility plain --motion both --out "$out/$side-tour"
 pnpm bench:composite --visibility lod --motion update --view detail --out "$out/$side-detail"
 ```
 
-Check every pair before reading timings. A mismatch exits nonzero.
+Use one suite per workload when reporting results together. Supply alternating
+baseline and candidate directories, keeping each pair in the same mode.
+Append more pairs in the same order for repeats. A mismatch exits nonzero.
 
 ```sh
-for key in camera-clean camera-diagnostic camera-visual both-clean both-diagnostic both-visual hold tour detail; do
-  node scripts/bench/composite/check-visibility.mjs "$out/A-$key" "$out/B-$key" || exit 1
+check=scripts/bench/composite/check-visibility.mjs
+for motion in camera both; do
+  node "$check" --suite \
+    "$out/A-$motion-clean" "$out/B-$motion-clean" \
+    "$out/A-$motion-diagnostic" "$out/B-$motion-diagnostic" \
+    "$out/A-$motion-visual" "$out/B-$motion-visual" || exit 1
+done
+for key in hold tour detail; do
+  node "$check" "$out/A-$key" "$out/B-$key" || exit 1
 done
 ```
+
+A single pair checks only those two runs. Separate invocations cannot
+establish that images and timings came from the same implementation.
+`--suite` checks two or more pairs and pins both sourceHash and bundleHash
+for each side independently across the supplied modes and repeats. It
+requires the same workload, protocol and environment throughout. Only the
+visual mode may differ in Canvas2D acceleration. The checker reports the
+number of pairs per mode and cannot verify omitted runs. Keep each side
+in one checkout. Build paths can affect bundleHash even for identical
+sources. Rerun a moved build instead of mixing its results into a suite.
 
 The checker accepts only 200 frames per long phase. Custom lengths such
 as `--frames 60` are exploratory. Use `--smoke` on both the runner and the
@@ -259,8 +278,13 @@ Clean, diagnostic and visual runs must each be paired with the same mode.
 The checker reconstructs each trajectory and verifies every pose, frame
 index, phase, ordered edit fingerprint (32-bit, IDs and ticks), build and
 primitive counts, options, environment, protocol hashes and checkpoint PNGs.
-It recomputes summaries from rows. Different implementations may have
-different Git revisions, source hashes and bundle hashes.
+It recomputes summaries from rows and validates the empty and post-run
+memory samples, initial WebGL render and full replay, including renderer
+history, GL status, visibility, dimensions, timings and scene counts.
+The current profile requires one build per edited owner and 22 encoded
+primitives per build. A change to scene construction that skips such work
+needs its own workload profile with explicit invariants.
+The two sides may use different Git revisions, source hashes and bundle hashes.
 
 The runner resolves Git and esbuild from the script checkout, independent
 of the launch directory. A Git checkout is required. The sourceHash covers

@@ -67,7 +67,88 @@ export function checkReference(row, actual, reference) {
   assert.ok(actual.equals(reference), "Visible rebuild differs at frame " + row.frame);
 }
 
-export function validateRun({ metadata, options, grid, initial, rows, gc, summary }, dir, { smoke = false } = {}) {
+// Chromium can redact the driver version in the page while CDP reports it.
+export const device = (name) => name.replace(/, (Unspecified Version|Version .*)\)$/, "");
+
+function count(value, label) {
+  assert.ok(Number.isSafeInteger(value) && value >= 0, "Invalid " + label);
+}
+
+function validateMemory(memory) {
+  for (const stage of ["empty", "post"]) {
+    const sample = memory?.[stage];
+    for (const key of ["usedSize", "backingStorageSize"]) count(sample?.[key], `memory.${stage}.${key}`);
+    assert.ok(sample.usedSize > 0, `Empty memory.${stage}.usedSize`);
+  }
+}
+
+function validateLifecycle(stage, sample, options, scale, gpu) {
+  assert.ok(sample, "Missing " + stage);
+  const expect = (key, value) => assert.equal(sample[key], value, stage + "." + key);
+  expect("actual", "webgl");
+  expect("visible", true);
+  expect("error", 0);
+  expect("width", 1280);
+  expect("height", 800);
+  expect("dpr", 1);
+  expect("scale", scale);
+  expect("elements", options.size);
+  expect("encodedPrimitives", options.size * 22);
+  const { states } = sample;
+  assert.ok(
+    Array.isArray(states) &&
+      states.at(-1) === "webgl" &&
+      states.every((s) => ["canvas", "loading", "webgl"].includes(s)),
+    stage + ".states"
+  );
+  count(sample.draws, stage + ".draws");
+  assert.ok(sample.draws > 0, stage + ".draws");
+  const initial = stage === "initial";
+  for (const key of initial ? ["firstMs", "renderMs"] : ["editMs", "wallMs", "renderMs"])
+    assert.ok(Number.isFinite(sample[key]) && sample[key] >= 0, stage + "." + key);
+  if (initial) {
+    expect("builds", options.size);
+    assert.ok(
+      typeof sample.gpu === "string" && device(sample.gpu) === device(gpu),
+      "Different environment: initial.gpu"
+    );
+  } else {
+    expect("builds", 0);
+    assert.ok(sample.wallMs >= sample.editMs, "replay.wallMs precedes edit");
+  }
+  if (options.diagnostic) {
+    for (const key of [
+      "glyphLive",
+      "glyphSlots",
+      "glyphCapacity",
+      "encodedElements",
+      "dirtySpans",
+      "dirtyBytes",
+      "bufferWrites",
+      "bufferBytes",
+      "bufferDataWithData",
+      "bufferDataSizeOnly",
+      "copyCalls",
+      "copyBytes",
+      "resizes",
+      "stagingBytes",
+      "workingBytes",
+      "capacityBytes",
+    ])
+      count(sample[key], stage + "." + key);
+    assert.ok(
+      sample.glyphLive <= sample.glyphSlots && sample.glyphSlots <= sample.glyphCapacity,
+      stage + ".glyphSlots"
+    );
+    expect("capacityBytes", sample.stagingBytes + sample.workingBytes);
+  }
+}
+
+export function validateRun(
+  { metadata, options, grid, initial, replay, memory, rows, gc, summary },
+  dir,
+  { smoke = false } = {}
+) {
   const { revision, dirty, bundleHash, sourceHash, ...environment } = metadata;
   assert.match(revision, /^[a-f0-9]{40}$/);
   assert.equal(typeof dirty, "boolean");
@@ -76,6 +157,7 @@ export function validateRun({ metadata, options, grid, initial, rows, gc, summar
   for (const key of ["browser", "gpu", "node", "platform", "arch", "osRelease"])
     assert.ok(metadata[key], "Missing " + key);
   validateGpu({ auxAttributes: { glRenderer: metadata.gpu }, featureStatus: metadata.features });
+  assert.ok(metadata.features["2d_canvas"], "Missing Canvas2D status");
   if (options.visualOnly) assert.equal(metadata.features["2d_canvas"], "disabled_software");
   assert.deepEqual(
     options,
@@ -84,14 +166,11 @@ export function validateRun({ metadata, options, grid, initial, rows, gc, summar
   assert.equal(options.smoke, smoke, "Smoke and final runs are separate");
   assert.equal(options.frames, smoke ? 8 : 200, "Unexpected hold length");
   assert.deepEqual(grid, grids[options.size]);
-  assert.equal(initial.dpr, 1);
-  assert.equal(initial.width, 1280);
-  assert.equal(initial.height, 800);
-  assert.equal(initial.elements, options.size);
-  assert.equal(initial.actual, "webgl");
   assert.equal(Array.isArray(gc), options.diagnostic);
-  assert.equal(initial.scale, options.view === "detail" ? 1 : 7.6 / grid.columns);
   assert.equal(rows.length, trajectory(options).length, "Wrong trajectory length");
+  validateMemory(memory);
+  validateLifecycle("initial", initial, options, options.view === "detail" ? 1 : 7.6 / grid.columns, metadata.gpu);
+  validateLifecycle("replay", replay, options, rows.at(-1).scale, metadata.gpu);
   const checkpoints = [];
   for (const { frame, step, edits, capture, marker } of expectedFrames(options)) {
     const row = rows[frame];
