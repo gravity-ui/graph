@@ -1,0 +1,253 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PNG } from "pngjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cases, grids, counts, distributions, primitives, selection } from "./workload.mjs";
+import { windows, validateGpu, validateCanvas } from "./metrics.mjs";
+import { instrument } from "./diagnostics.mjs";
+import { InstanceRanges } from "../../../packages/graph/src/lib/scene/webgl/instances/InstanceRanges.ts";
+
+test("large grid is opt-in and keeps the reference workload", () => {
+  const sizes = (args) => [...new Set([...cases(args)].map((c) => c.size))];
+  assert.deepEqual(sizes({}), [4000]);
+  assert.deepEqual(sizes({ smoke: true }), [1000]);
+  assert.deepEqual(sizes({ matrix: true }), [1000, 4000]);
+  assert.deepEqual(sizes({ matrix: true, size: "9000" }), [9000]);
+  assert.equal([...cases({ matrix: true })].length, 236);
+  assert.equal([...cases({ matrix: true, size: "9000" })].length, 118);
+  assert.deepEqual(grids[9000], { columns: 120, stride: 548 });
+  const large = [...cases({ size: "9000" })];
+  assert.equal(large.length, 4);
+  for (const c of large) {
+    assert.equal(c.count, 200);
+    assert.equal(c.frames, 200);
+    assert.equal(c.distribution, "scattered");
+    assert.equal(c.seed, 42);
+  }
+  assert.throws(() => [...cases({ size: "8000" })], /Invalid size/);
+});
+
+test("scattered IDs cover every large-grid owner in the measured window and tail", () => {
+  const counts = new Uint16Array(9000);
+  for (let f = 223; f >= 24; f--) {
+    const ids = selection(9000, 200, "scattered", f, 42);
+    assert.equal(new Set(ids).size, 200);
+    for (const id of ids) counts[id]++;
+    if (f === 124) assert.deepEqual([Math.min(...counts), Math.max(...counts)], [2, 3]);
+  }
+  assert.deepEqual([Math.min(...counts), Math.max(...counts)], [4, 6]);
+});
+
+test("visual runs require software Canvas and cannot be timed as hardware", () => {
+  const options = { "visual-only": true, size: "9000" };
+  assert.deepEqual(
+    [...cases(options)].map((c) => [c.renderer, c.api]),
+    [
+      ["canvas", "store"],
+      ["canvas", "block"],
+    ]
+  );
+  assert.throws(() => [...cases({ ...options, renderer: "webgl" })]);
+  assert.throws(() => [...cases({ ...options, diagnostic: true })]);
+  validateCanvas("disabled_software", true);
+  validateCanvas("enabled", false);
+  assert.throws(() => validateCanvas("disabled_software", false));
+  assert.throws(() => validateCanvas("enabled", true));
+});
+
+test("each distribution updates exactly the requested number of distinct owners", () => {
+  for (const size of [1000, 4000, 9000])
+    for (const count of counts)
+      for (const kind of distributions)
+        for (const frame of [0, 23, 24, 223]) {
+          const ids = selection(size, count, kind, frame, 42);
+          assert.equal(new Set(ids).size, count);
+          assert.ok(ids.every((id) => id >= 0 && id < size));
+          assert.deepEqual(ids, selection(size, count, kind, frame, 42));
+          if (kind === "scattered" && size >= 4000)
+            ids.forEach((id, j) => assert.equal(id, (47 * frame + 548 * j) % size));
+        }
+  assert.notDeepEqual(selection(4000, 20, "random", 1, 1), selection(4000, 20, "random", 1, 2));
+});
+test("composite preserves paint order and changes only progress and label", () => {
+  const a = primitives(9, 0);
+  assert.deepEqual(
+    a.map((p) => p.kind),
+    [...Array(4).fill("rect"), ...Array(12).fill("circle"), ...Array(4).fill("rect"), "text", "text"]
+  );
+  assert.ok(a.filter((p) => p.kind === "rect").every((p) => p.radius === 3));
+  assert.equal(new Set(a.map((p) => p.part)).size, 12);
+  assert.equal(a[21].text, "Done 9%");
+  a[3].width++;
+  assert.deepEqual(a, primitives(9, 1, "geometry"));
+  a[21].text = "Done 10%";
+  assert.deepEqual(a, primitives(9, 1, "content"));
+  a[3].width--;
+  assert.deepEqual(a, primitives(9, 1, "text"));
+});
+test("frame sequence and nearest-rank tail reject dropped or repeated work", () => {
+  const rows = [10, 10, 20, 60].map((dt, i) => ({ frame: 24 + i, dt, draws: 1 }));
+  const { all, early, steady } = windows(rows, 24);
+  assert.equal(all.fps, 40);
+  assert.equal(early.fps, 100);
+  assert.equal(steady.fps, 25);
+  assert.equal(steady.p95, 60);
+  assert.equal(all.over50, 1);
+  assert.equal(all.over33, 1);
+  assert.equal(steady.over33Fraction, 0.5);
+  assert.equal(early.over33Fraction, 0);
+  assert.throws(() => windows(rows, 0));
+  rows[2].draws = 0;
+  assert.throws(() => windows(rows, 24));
+});
+test("software rendering and disabled acceleration are rejected", () => {
+  const gpu = {
+    auxAttributes: { glRenderer: "ANGLE (SwiftShader)" },
+    featureStatus: { webgl: "enabled", gpu_compositing: "enabled_on" },
+  };
+  assert.throws(() => validateGpu(gpu));
+  gpu.auxAttributes.glRenderer = "ANGLE (Metal)";
+  validateGpu(gpu);
+  gpu.featureStatus.webgl = "disabled";
+  assert.throws(() => validateGpu(gpu));
+});
+test("diagnostics separate dirty bytes before merging from submitted bytes and live capacity", () => {
+  class Backend {
+    encode() {}
+  }
+  const gl = {
+    ARRAY_BUFFER: 1,
+    COPY_READ_BUFFER: 2,
+    bindBuffer() {},
+    bindVertexArray() {},
+    bufferData() {},
+    bufferSubData() {},
+    deleteBuffer() {},
+    copyBufferSubData() {},
+  };
+  class Buffer {
+    byteLength = 64;
+    resize() {}
+  }
+  const snapshot = instrument(InstanceRanges, Backend, Buffer, gl);
+  const ranges = new InstanceRanges(2);
+  for (let i = 0; i < 8; i++) ranges.set(String(i), [0, 0]);
+  ranges.takeUpload();
+  const working = {},
+    staging = {};
+  gl.bindBuffer(1, working);
+  gl.bufferData(1, 64);
+  const initial = snapshot();
+  assert.equal(initial.capacityBytes, 64);
+  assert.equal(initial.bufferDataSizeOnly, 1);
+  assert.equal(initial.bufferWrites, 0);
+  gl.bindBuffer(2, staging);
+  gl.bufferData(2, new Float32Array(10), 0, 1, 6);
+  gl.copyBufferSubData(2, 1, 0, 0, 8);
+  gl.copyBufferSubData(2, 1, 8, 8, 16);
+  const copies = snapshot();
+  assert.equal(copies.copyCalls, 2);
+  assert.equal(copies.copyBytes, 24);
+  assert.equal(copies.bufferDataWithData, 1);
+  assert.equal(copies.bufferBytes, 24);
+  assert.equal(copies.stagingBytes, 24);
+  assert.equal(copies.workingBytes, 64);
+  assert.equal(copies.capacityBytes, 88);
+  gl.deleteBuffer(staging);
+  assert.equal(snapshot().copyCalls, 0);
+  for (const id of ["1", "3", "1"]) ranges.set(id, [1, 2]);
+  const upload = ranges.takeUpload();
+  assert.equal(upload.kind, "range");
+  for (const span of upload.spans) gl.bufferSubData(1, span.byteOffset, span.data);
+  const result = snapshot();
+  assert.equal(result.dirtySpans, 2);
+  assert.equal(result.dirtyBytes, 16);
+  assert.equal(result.bufferBytes, upload.bytes);
+  assert.equal(result.bufferWrites, upload.spans.length);
+  new Buffer().resize({ byteLength: 128 });
+  assert.equal(snapshot().resizes, 1);
+  gl.deleteBuffer(working);
+  assert.equal(snapshot().capacityBytes, 0);
+});
+
+test("comparison gates methodology, keeps exactness distinct from tolerance and pairs repeats", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "composite-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = ["A1", "B1", "A2", "B2"];
+  function fixture(dir, dt, overrides = {}, visualOnly = false) {
+    const path = join(root, dir);
+    mkdirSync(path, { recursive: true });
+    const images = {};
+    for (const view of ["overview", "detail"]) {
+      const image = new PNG({ width: 2, height: 1 });
+      image.data.fill(255);
+      if (dir === "B1" && view === "overview") image.data[0]--;
+      const data = PNG.sync.write(image);
+      images[view] = createHash("sha256").update(data).digest("hex");
+      writeFileSync(join(path, "case-" + view + ".png"), data);
+    }
+    const rows = [0, 1].map((frame) => ({ frame, draws: 1, dt }));
+    const result = {
+      images,
+      options: { frames: 2, visualOnly, renderer: "canvas" },
+      memory: { post: { usedSize: 1, backingStorageSize: 0 }, empty: { usedSize: 0, backingStorageSize: 0 } },
+      summary: windows(rows, 0),
+      metadata: {
+        browser: "browser",
+        features: { "2d_canvas": visualOnly ? "disabled_software" : "enabled" },
+        gpu: "gpu",
+        harnessHash: "same",
+        workloadHash: "same",
+        bundleHash: dir[0],
+        ...overrides,
+      },
+    };
+    if (visualOnly) {
+      delete result.summary;
+      delete result.memory;
+    }
+    writeFileSync(join(path, "case.json"), JSON.stringify(result));
+  }
+  dirs.forEach((dir, i) => fixture(dir, [10, 20, 20, 40][i]));
+  const compare = (...args) =>
+    spawnSync(process.execPath, [join(import.meta.dirname, "compare.mjs"), ...dirs, ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const strict = compare();
+  assert.equal(strict.status, 1, strict.stderr);
+  const { pairs, medians } = JSON.parse(strict.stdout);
+  assert.deepEqual(
+    medians.map((m) => m.fps),
+    [75, 37.5]
+  );
+  const { artifact, ...diff } = pairs[0].images.overview;
+  assert.deepEqual(diff, { exact: false, accepted: false, pixels: 1, maxChannel: 1, total: 1 });
+  assert.deepEqual([...PNG.sync.read(readFileSync(join(root, artifact))).data], [255, 0, 255, 255, 0, 0, 0, 255]);
+  assert.equal(pairs[0].images.detail.exact, true);
+  const tolerant = compare("--tolerance", "1,1,1");
+  assert.equal(tolerant.status, 0, tolerant.stderr);
+  const result = JSON.parse(tolerant.stdout).pairs[0].images.overview;
+  assert.equal(result.exact, false);
+  assert.equal(result.accepted, true);
+  assert.equal(compare("--tolerance", "1,1,0").status, 1);
+  for (const key of ["harnessHash", "workloadHash", "bundleHash"]) {
+    fixture("B2", 40, { [key]: "changed" });
+    assert.match(compare("--tolerance", "1,1,1").stderr, /Different|Build changed/);
+  }
+  fixture("B2", 40, {}, true);
+  assert.match(compare().stderr, /Different workload or instrumentation/);
+  dirs.forEach((dir) => fixture(dir, 10, {}, true));
+  const visual = compare("--tolerance", "1,1,1");
+  assert.equal(visual.status, 0, visual.stderr);
+  const report = JSON.parse(visual.stdout);
+  assert.equal(report.medians, undefined);
+  assert.equal(report.pairs[0].pair[0].steady, undefined);
+  assert.equal(report.pairs[0].images.overview.exact, false);
+  fixture("B2", 40, { features: { "2d_canvas": "enabled" } }, true);
+  assert.match(compare().stderr, /Different Canvas2D acceleration/);
+});

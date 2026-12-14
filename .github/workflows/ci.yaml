@@ -46,6 +46,8 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install Packages
         run: pnpm install --frozen-lockfile
+      - name: Composite benchmark invariants
+        run: node --test scripts/bench/composite/composite.test.mjs
       - name: Unit Tests
         run: pnpm run test
       # - name: ESBuild compatability
