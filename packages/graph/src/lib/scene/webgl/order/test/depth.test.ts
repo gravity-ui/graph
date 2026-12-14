@@ -37,15 +37,18 @@ describe("SceneDepth", () => {
 });
 
 describe("SceneDepth atomicity and bulk load", () => {
-  it("leaves the previous key unchanged when a set fails", () => {
+  it("moves only the raised owner across sparse bands and restores its place", () => {
     const depth = new SceneDepth();
-    for (let z = 0; z < 16; z++) depth.set(`e${z}`, z, z);
-    depth.set("x", 3, 100);
-    const before = depth.keyOf("x");
-    expect(() => depth.set("x", 99, 101)).toThrow(RangeError);
-    expect(depth.keyOf("x")).toBe(before);
-    depth.set("y", 3, 102);
-    expect(depth.keyOf("y")).toBeGreaterThan(depth.keyOf("x"));
+    for (let z = -8; z < 8; z++) depth.set(String(z), z * 1e6, z);
+    depth.set("x", -1e6, 100);
+    depth.takeChanged();
+    for (const z of [1e9, -1e6]) {
+      depth.set("x", z, 100);
+      expect(depth.takeChanged()).toEqual(["x"]);
+      expect(depth.keyOf("x")).toBeGreaterThan(depth.keyOf("-1"));
+      if (z > 0) expect(depth.keyOf("x")).toBeGreaterThan(depth.keyOf("7"));
+      else expect(depth.keyOf("x")).toBeLessThan(depth.keyOf("0"));
+    }
   });
 
   it("keeps a large band ordered between its neighbouring bands and moves just the raised key", () => {

@@ -270,43 +270,54 @@ export class TranslucentLevels {
     );
   }
 
-  private bandSlots(): number[] | undefined {
-    if (!this.orderedBands || this.indexOf.size > DEPTH_INDICES || this.bands.length > 2 ** SCENE_DEPTH.BAND_BITS)
-      return undefined;
-    // With 23 bits for a local level and up to 24 for its primitive step, six bits remain exactly representable.
-    const limit = 2 ** (52 - 2 * SCENE_DEPTH.INDEX_BITS);
-    const slots = this.bands.map(({ orderBase }) => {
-      const slot = orderBase / DEPTH_INDICES;
-      return Number.isInteger(slot) && slot < limit ? slot : -1;
+  /**
+   * Reserve each band's actual size, then distribute unused levels between bands. Subtracting the
+   * compact prefix turns non-overlapping ranges into non-decreasing offsets. Keep existing bases
+   * wherever possible, including when a band shrinks. The lowest band must still start at zero.
+   */
+  private bandOffsets(): number[] | undefined {
+    if (!this.orderedBands || this.indexOf.size > DEPTH_INDICES) return undefined;
+    // A level times a primitive step (up to 24 bits) must remain an exact 53-bit integer.
+    const spare = 2 ** (52 - SCENE_DEPTH.INDEX_BITS) - this.indexOf.size;
+    let prefix = 0;
+    const offsets = this.bands.map(({ orderBase, size }) => {
+      const offset = orderBase - prefix;
+      prefix += size;
+      return offset <= spare ? offset : -1;
     });
-    // Unplaced owners share level zero with the lowest band's first level.
-    if (slots.length) slots[0] = 0;
-    for (let i = 1; i < slots.length; ) {
-      const left = slots[i - 1];
-      let end = i;
-      while (end < slots.length && slots[end] <= left) end++;
-      if (end === i) {
+    if (offsets.length) offsets[0] = 0;
+    for (let i = 1; i < offsets.length; ) {
+      if (offsets[i] >= offsets[i - 1]) {
         i++;
         continue;
       }
-      // Place only the new groups between surviving labels. Relabel on the rare exhausted gap.
-      const step = Math.floor(((slots[end] ?? limit) - left) / (end - i + 1));
-      if (step === 0) return slots.map((_, rank) => Math.floor((rank * limit) / slots.length));
-      let slot = left;
+
+      // Expand the repair interval towards the smaller neighbour until each band gets
+      // at least one spare level. A negative offset cannot anchor the right boundary.
+      let end = i;
+      while ((offsets[end] ?? spare) - offsets[i - 1] < end - i + 1) {
+        const borrowLeft =
+          end === offsets.length || (offsets[end] >= 0 && this.bands[i - 1].size < this.bands[end].size);
+        if (i > 1 && borrowLeft) i--;
+        else end++;
+      }
+      const left = offsets[i - 1];
+      const step = Math.floor(((offsets[end] ?? spare) - left) / (end - i + 1));
+      let offset = left;
       while (i < end) {
-        slot += step;
-        slots[i++] = slot;
+        offset += step;
+        offsets[i++] = offset;
       }
     }
-    return slots;
+    return offsets;
   }
 
   private assignBandBases(before?: Map<string, number | undefined>): void {
-    const slots = this.bandSlots();
+    const offsets = this.bandOffsets();
     let first = 0;
     for (let i = 0; i < this.bands.length; i++) {
       const band = this.bands[i];
-      const base = slots ? slots[i] * DEPTH_INDICES : first;
+      const base = first + (offsets?.[i] ?? 0);
       if (before && band.orderBase !== base) this.rememberLevels(band, before);
       band.orderBase = base;
       band.first = first;

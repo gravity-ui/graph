@@ -599,8 +599,7 @@ class WebGLSceneBackend implements ISceneBackend {
     if (text) this.textFrame = text;
     // Replacing many owners is cheaper to plan once than to certify their individual record rewrites.
     if (changes.length > 64 && changes.some((change) => change.fields?.has("primitives"))) this.invalidatePathPlans();
-    // The elements the frame deletes or moves give up their depth places before any element takes one: the frame then
-    // fits the depth limits whenever its changes one by one did, whatever the order of different elements' changes.
+    // Release outgoing owners before encoding replacements so maxSub accounts for the freed keys.
     for (const change of changes) {
       if (change.type === "delete" || movesInDepth(change)) this.depth.release(change.element.id);
     }

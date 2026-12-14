@@ -4,12 +4,11 @@ import { PART_SLOTS } from "../webgl/instances/tables";
 import { DEPTH_INDICES, SCENE_DEPTH, subBitsFor } from "../webgl/order/depth";
 
 const MAX_PARTS = PART_SLOTS - 1;
-const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
 
 /**
  * Development errors for the scene limits, once per limit and store, so a limit is named before the WebGL
- * renderer falls back: distinct parts in the scene (named by primitives or by style rows), zIndex bands with raised
- * buckets, and the shared depth indices: every owner element (root) takes a depth key with
+ * renderer falls back: distinct parts in the scene (named by primitives or by style rows) and
+ * the shared depth indices: every owner element (root) takes a depth key with
  * 2^subBits sub-orders, where the width fits the root with the most primitives, its child elements' included
  * (`subBitsFor`), and keys x 2^subBits must stay within 2^23.
  * Production builds watch nothing.
@@ -17,8 +16,6 @@ const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
 export function watchSceneLimits(store: SceneStore): () => void {
   const reported = new Set<string>();
   const parts = new Set<string>();
-  const bandOf = new Map<string, number>();
-  const owners = new Map<number, number>();
   /** Primitives per root, its children's included, and roots per needed sub-order width. */
   const totals = new Map<string, number>();
   const widths: number[] = [];
@@ -26,25 +23,6 @@ export function watchSceneLimits(store: SceneStore): () => void {
     if (reported.has(limit)) return;
     reported.add(limit);
     console.error(`${message} (the WebGL renderer falls back to Canvas2D)`);
-  };
-  const moveBand = (id: string, band: number | undefined): void => {
-    const previous = bandOf.get(id);
-    if (previous === band) return;
-    if (previous !== undefined) {
-      const left = (owners.get(previous) ?? 1) - 1;
-      if (left > 0) owners.set(previous, left);
-      else owners.delete(previous);
-    }
-    if (band === undefined) {
-      bandOf.delete(id);
-      return;
-    }
-    bandOf.set(id, band);
-    const count = (owners.get(band) ?? 0) + 1;
-    owners.set(band, count);
-    if (owners.size > MAX_BANDS) {
-      report("bands", `The scene has ${owners.size} zIndex bands, raised buckets included; the limit is ${MAX_BANDS}`);
-    }
   };
   const setTotal = (rootId: string, total: number | undefined): void => {
     const before = totals.get(rootId);
@@ -121,7 +99,6 @@ export function watchSceneLimits(store: SceneStore): () => void {
     const { element } = change;
     if (change.type === "delete") {
       if (element.parent === undefined) {
-        moveBand(element.id, undefined);
         setTotal(element.id, undefined);
       } else {
         // Its children are deleted before an owner, so the owner is still there for a child's delete.
@@ -136,9 +113,6 @@ export function watchSceneLimits(store: SceneStore): () => void {
       checkRoot(store.rootOf(element));
       // An added owner takes a key, a grown root may need a wider sub-order.
       checkDepth();
-    }
-    if (element.parent === undefined && (every || change.fields?.has("zIndex"))) {
-      moveBand(element.id, store.zIndexOf(element));
     }
   });
   return (): void => {
