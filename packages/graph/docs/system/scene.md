@@ -650,9 +650,8 @@ Direct browser ESM also skips them when `process` is absent. In every build the 
 
 - **Parts:** at most 15 distinct part names in the scene, plus `"none"`, which is reserved for primitives without a
   part.
-- **zIndex bands:** at most 16, raised buckets included: a block in bucket 200 that the theme raises while selected
-  draws in band 201.
-- **Depth** uses 2^23 indices across all bands. Each owner needs at least 32 indices or its primitive count
+- **Depth** uses 2^23 indices across all bands. There is no separate limit on the number of zIndex bands.
+  Each owner needs at least 32 indices or its primitive count
   including children, whichever is larger. The renderer keeps a shared power-of-two stride while it fits,
   then uses a whole stride that fits existing keys or compact ranks (838 at 10,000 dense owners). Stride changes leave
   local primitive indices intact. For larger owners, the renderer keeps variable ranges until every owner fits

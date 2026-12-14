@@ -27,7 +27,7 @@ describe("watchSceneLimits", () => {
 
   const messages = (): string[] => error.mock.calls.map(([message]) => String(message));
 
-  it("names each exceeded limit once in development builds", () => {
+  it("reports the part limit once and allows more than 16 zIndex values", () => {
     const store = new SceneStore();
     const stop = watchSceneLimits(store);
     store.add(
@@ -48,9 +48,8 @@ describe("watchSceneLimits", () => {
         Array.from({ length: 17 }, (_, i) => rect(`q${i}`))
       )
     );
-    expect(messages()).toHaveLength(2);
+    expect(messages()).toHaveLength(1);
     expect(messages()[0]).toContain("16 distinct parts; the limit is 15");
-    expect(messages()[1]).toContain("zIndex bands, raised buckets included; the limit is 16");
     stop();
   });
 

@@ -2,13 +2,11 @@
 import type { TSceneChange } from "../../types";
 
 /**
- * The depth layout. Owner elements (roots) take ordered keys over at most 2^BAND_BITS zIndex bands, sharing the depth
+ * The depth layout. Owner elements (roots) take ordered keys across all zIndex bands, sharing the depth
  * budget regardless of their band. The shader computes key * stride + sub, always below 2^23 for a 24-bit buffer.
  * subBits bounds local indices for translucent ordering, independently of the physical stride.
  */
-export const SCENE_DEPTH = { BAND_BITS: 4, MIN_SUB_BITS: 5, INDEX_BITS: 23 } as const;
-
-const MAX_BANDS = 2 ** SCENE_DEPTH.BAND_BITS;
+export const SCENE_DEPTH = { MIN_SUB_BITS: 5, INDEX_BITS: 23 } as const;
 
 /** Number of distinct depth indices available to all bands. */
 export const DEPTH_INDICES = 2 ** SCENE_DEPTH.INDEX_BITS;
@@ -51,8 +49,6 @@ export class SceneDepth {
   /** The current entry and zIndex of every element. */
   private readonly entryOf = new Map<string, TEntry>();
   private readonly zIndexOf = new Map<string, number>();
-  /** Elements per zIndex now, for the capacity checks. */
-  private readonly counts = new Map<number, number>();
   /** Entries set since the last renumber, by zIndex. */
   private readonly added = new Map<number, TEntry[]>();
   private readonly dirtyBands = new Set<number>();
@@ -107,15 +103,10 @@ export class SceneDepth {
 
   public set(id: string, zIndex: number, order: number): void {
     const previous = this.zIndexOf.get(id);
-    this.assertFits(zIndex, previous);
-    if (previous !== undefined) {
-      this.uncount(previous);
-      this.dirtyBands.add(previous);
-    }
+    if (previous !== undefined) this.dirtyBands.add(previous);
     const entry: TEntry = { id, order, key: UNASSIGNED_KEY };
     this.entryOf.set(id, entry);
     this.zIndexOf.set(id, zIndex);
-    this.counts.set(zIndex, (this.counts.get(zIndex) ?? 0) + 1);
     const list = this.added.get(zIndex);
     if (list) list.push(entry);
     else this.added.set(zIndex, [entry]);
@@ -148,14 +139,11 @@ export class SceneDepth {
 
   /**
    * Gives up the element's place in its band until its next `set`, keeping its key, so the key comparison of the next
-   * renumber still sees whether it moved. A frame releases every element it moves, and deletes, before it sets any
-   * (see `movesInDepth`): each state it passes through is then part of its start or of its end state, so it fits the
-   * band limit whenever applying its changes one by one did (review C1).
+   * renumber still sees whether it moved.
    */
   public release(id: string): void {
     const zIndex = this.zIndexOf.get(id);
     if (zIndex === undefined) return;
-    this.uncount(zIndex);
     this.entryOf.delete(id);
     this.zIndexOf.delete(id);
     this.dirtyBands.add(zIndex);
@@ -469,20 +457,5 @@ export class SceneDepth {
     }
     if (merged.length > 0) this.bands.set(zIndex, merged);
     else this.bands.delete(zIndex);
-  }
-
-  /** Throws before anything is modified, so a failing set leaves the element where it was. */
-  private assertFits(zIndex: number, previous: number | undefined): void {
-    if (this.counts.has(zIndex)) return;
-    const freesBand = previous !== undefined && this.counts.get(previous) === 1;
-    if (this.counts.size - (freesBand ? 1 : 0) >= MAX_BANDS) {
-      throw new RangeError(`Scene depth supports at most ${MAX_BANDS} zIndex bands`);
-    }
-  }
-
-  private uncount(zIndex: number): void {
-    const count = (this.counts.get(zIndex) ?? 0) - 1;
-    if (count > 0) this.counts.set(zIndex, count);
-    else this.counts.delete(zIndex);
   }
 }
