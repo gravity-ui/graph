@@ -116,31 +116,42 @@ function validateLifecycle(stage, sample, options, scale, gpu) {
     expect("builds", 0);
     assert.ok(sample.wallMs >= sample.editMs, "replay.wallMs precedes edit");
   }
-  if (options.diagnostic) {
-    for (const key of [
-      "glyphLive",
-      "glyphSlots",
-      "glyphCapacity",
-      "encodedElements",
-      "dirtySpans",
-      "dirtyBytes",
-      "bufferWrites",
-      "bufferBytes",
-      "bufferDataWithData",
-      "bufferDataSizeOnly",
-      "copyCalls",
-      "copyBytes",
-      "resizes",
-      "stagingBytes",
-      "workingBytes",
-      "capacityBytes",
-    ])
-      count(sample[key], stage + "." + key);
-    assert.ok(
-      sample.glyphLive <= sample.glyphSlots && sample.glyphSlots <= sample.glyphCapacity,
-      stage + ".glyphSlots"
-    );
-    expect("capacityBytes", sample.stagingBytes + sample.workingBytes);
+  if (options.diagnostic) validateDiagnostics(stage, sample);
+}
+
+function validateDiagnostics(stage, sample) {
+  for (const key of [
+    "glyphLive",
+    "glyphSlots",
+    "glyphCapacity",
+    "encodedElements",
+    "dirtySpans",
+    "dirtyBytes",
+    "bufferWrites",
+    "bufferBytes",
+    "bufferDataWithData",
+    "bufferDataSizeOnly",
+    "copyCalls",
+    "copyBytes",
+    "resizes",
+    "stagingBytes",
+    "workingBytes",
+    "capacityBytes",
+  ])
+    count(sample[key], stage + "." + key);
+  assert.ok(sample.glyphLive <= sample.glyphSlots && sample.glyphSlots <= sample.glyphCapacity, stage + ".glyphSlots");
+  assert.equal(sample.capacityBytes, sample.stagingBytes + sample.workingBytes, stage + ".capacityBytes");
+}
+
+function validateGC(gc) {
+  assert.ok(Array.isArray(gc), "Missing GC trace");
+  for (const [index, event] of gc.entries()) {
+    const label = "gc[" + index + "]";
+    assert.ok(event?.name === "MinorGC" || event?.name === "MajorGC", label + ".name");
+    assert.ok(Number.isFinite(event.offsetUs) && event.offsetUs >= 0, label + ".offsetUs");
+    // A trace begin event has no duration.
+    if (event.durationUs !== undefined)
+      assert.ok(Number.isFinite(event.durationUs) && event.durationUs >= 0, label + ".durationUs");
   }
 }
 
@@ -166,7 +177,8 @@ export function validateRun(
   assert.equal(options.smoke, smoke, "Smoke and final runs are separate");
   assert.equal(options.frames, smoke ? 8 : 200, "Unexpected hold length");
   assert.deepEqual(grid, grids[options.size]);
-  assert.equal(Array.isArray(gc), options.diagnostic);
+  if (options.diagnostic) validateGC(gc);
+  else assert.equal(gc, undefined, "Unexpected GC trace");
   assert.equal(rows.length, trajectory(options).length, "Wrong trajectory length");
   validateMemory(memory);
   validateLifecycle("initial", initial, options, options.view === "detail" ? 1 : 7.6 / grid.columns, metadata.gpu);
@@ -181,23 +193,13 @@ export function validateRun(
     assert.equal(row.draws, 1);
     assert.equal(row.builds, step.update ? options.count : 0);
     assert.equal(row.encodedPrimitives, row.builds * 22);
-    for (const key of [
-      "dt",
-      "editMs",
-      "cameraMs",
-      "renderMs",
-      "toDrawMs",
-      "wallMs",
-      "uploadBytes",
-      "uploadWrites",
-      ...(options.diagnostic
-        ? ["glyphLive", "glyphSlots", "glyphCapacity", "bufferBytes", "copyBytes", "copyCalls"]
-        : []),
-    ])
-      assert.ok(Number.isFinite(row[key]) && row[key] >= 0, "Invalid " + key);
+    const label = "rows[" + frame + "]";
+    for (const key of ["dt", "editMs", "cameraMs", "renderMs", "toDrawMs", "wallMs"])
+      assert.ok(Number.isFinite(row[key]) && row[key] >= 0, "Invalid " + label + "." + key);
     assert.ok(row.dt > 0);
-    if (options.diagnostic) assert.ok(row.glyphLive <= row.glyphSlots && row.glyphSlots <= row.glyphCapacity);
-    assert.equal("bufferBytes" in row, options.diagnostic);
+    for (const key of ["drawCalls", "uploadBytes", "uploadWrites"]) count(row[key], label + "." + key);
+    if (options.diagnostic) validateDiagnostics(label, row);
+    else assert.ok(!("bufferBytes" in row), "Unexpected diagnostics at frame " + frame);
     if (phase === "fit") {
       const width = grid.columns * 160 - 16,
         height = (options.size / grid.columns) * 100 - 8;

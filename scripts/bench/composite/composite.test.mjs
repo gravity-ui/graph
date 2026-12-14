@@ -348,6 +348,27 @@ test("tour, crossings and sustained threshold have fixed schedules", () => {
 
 function crossingRun(args = {}) {
   const options = visibilityCase({ visibility: "lod", route: "waves", ...args });
+  const diagnostics = (encodedElements) =>
+    options.diagnostic
+      ? {
+          encodedElements,
+          glyphLive: 12,
+          glyphSlots: 12,
+          glyphCapacity: 16,
+          dirtySpans: 1,
+          dirtyBytes: 12,
+          bufferWrites: 1,
+          bufferBytes: 12,
+          bufferDataWithData: 0,
+          bufferDataSizeOnly: 0,
+          copyCalls: 0,
+          copyBytes: 0,
+          resizes: 0,
+          stagingBytes: 0,
+          workingBytes: 64,
+          capacityBytes: 64,
+        }
+      : {};
   const rows = Array.from(expectedFrames(options), ({ frame, edits, step: { phase, x, y, scale } }) => ({
     frame,
     edits,
@@ -366,9 +387,8 @@ function crossingRun(args = {}) {
     cameraMs: 0,
     uploadBytes: frame,
     uploadWrites: 1,
-    ...(options.diagnostic
-      ? { glyphLive: 12, glyphSlots: 12, glyphCapacity: 16, bufferBytes: 1, copyBytes: 1, copyCalls: 1 }
-      : {}),
+    drawCalls: 3,
+    ...diagnostics(200),
   }));
   const lifecycle = {
     width: 1280,
@@ -382,26 +402,7 @@ function crossingRun(args = {}) {
     draws: 1,
     renderMs: 2,
     encodedPrimitives: 88000,
-    ...(options.diagnostic
-      ? {
-          encodedElements: 4000,
-          glyphLive: 12,
-          glyphSlots: 12,
-          glyphCapacity: 16,
-          dirtySpans: 1,
-          dirtyBytes: 12,
-          bufferWrites: 1,
-          bufferBytes: 12,
-          bufferDataWithData: 0,
-          bufferDataSizeOnly: 0,
-          copyCalls: 0,
-          copyBytes: 0,
-          resizes: 0,
-          stagingBytes: 0,
-          workingBytes: 64,
-          capacityBytes: 64,
-        }
-      : {}),
+    ...diagnostics(4000),
   };
   const digest = hash("test");
   return {
@@ -596,6 +597,63 @@ test("every visibility mode requires valid memory, initial render and replay", (
   }
 });
 
+test("frame counters are safe nonnegative integers even outside the summary window", () => {
+  for (const options of [{}, { diagnostic: true }, { "visual-only": true }]) {
+    const run = crossingRun(options);
+    const row = run.rows[0];
+    for (const key of ["drawCalls", "uploadBytes", "uploadWrites"]) {
+      const original = row[key];
+      for (const value of [undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+        row[key] = value;
+        assert.throws(() => validateRun(run), new RegExp(key));
+      }
+      row[key] = original;
+    }
+  }
+});
+
+test("diagnostic rows require all counters and consistent capacities before the steady tail", () => {
+  const run = crossingRun({ diagnostic: true });
+  const row = run.rows[0];
+  const clean = crossingRun().rows[0];
+  assert.ok(run.summary.overview.steady.first > row.frame);
+  for (const key of Object.keys(row).filter((k) => !(k in clean))) {
+    const original = row[key];
+    delete row[key];
+    assert.throws(() => validateRun(run), new RegExp(key));
+    for (const value of [-77, 0.5]) {
+      row[key] = value;
+      assert.throws(() => validateRun(run), new RegExp(key));
+    }
+    row[key] = original;
+  }
+  for (const change of [{ capacityBytes: 65 }, { glyphLive: 13 }, { glyphCapacity: 11 }]) {
+    run.rows[0] = { ...row, ...change };
+    assert.throws(() => validateRun(run), /capacityBytes|glyphSlots/);
+  }
+  run.rows[0] = row;
+  validateRun(run);
+});
+
+test("GC traces allow empty arrays and events without duration, and check every event", () => {
+  const run = crossingRun({ diagnostic: true });
+  validateRun(run);
+  const event = { name: "MinorGC", offsetUs: 0 };
+  validateRun({ ...run, gc: [event, { name: "MajorGC", offsetUs: 1.5, durationUs: 0 }] });
+  for (const invalid of [
+    null,
+    {},
+    { ...event, name: "Other" },
+    { name: "MinorGC" },
+    ...[-1, null, "1", Infinity, NaN].flatMap((value) => [
+      { ...event, offsetUs: value },
+      { ...event, durationUs: value },
+    ]),
+  ]) {
+    assert.throws(() => validateRun({ ...run, gc: [event, invalid] }), /gc/i);
+  }
+});
+
 test("suite pins each build across clean, diagnostic, visual and repeated pairs", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "visibility-suite-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -644,6 +702,13 @@ test("suite pins each build across clean, diagnostic, visual and repeated pairs"
     assert.match(compare().stderr, new RegExp((index % 2 ? "candidate" : "baseline") + ".*" + key, "i"));
     writeFileSync(file, saved);
   }
+  const diagnostic = join(dirs[3], "visibility.json");
+  const saved = readFileSync(diagnostic);
+  const broken = JSON.parse(saved);
+  delete broken.rows[0].capacityBytes;
+  writeFileSync(diagnostic, JSON.stringify(broken));
+  assert.match(compare().stderr, /capacityBytes/);
+  writeFileSync(diagnostic, saved);
   // A pair can agree internally while both runs differ from the other modes.
   for (const d of dirs.slice(2, 4)) {
     const file = join(d, "visibility.json");
