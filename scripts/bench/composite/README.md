@@ -158,7 +158,7 @@ FPS threshold.
 
 ## Reading a case JSON
 
-- `metadata` includes HEAD, dirty status of packages/graph, bundle digest,
+- `metadata` includes HEAD, dirty status of graph and benchmark sources, bundle digest,
   browser, GPU and feature flags. `initial` records renderer history, device,
   dimensions and wall time through the first populated render on the requested
   renderer. After screenshots the overview is restored. WebGL `replay`
@@ -190,3 +190,108 @@ FPS threshold.
   workingBytes counts the rest. This target-based estimate can miss staging
   buffers populated via other bindings. Texture and driver overhead are excluded.
   Instrumentation and tracing perturb timing. Use the clean runs for performance claims.
+
+## Visibility experiment
+
+This opt-in suite uses WebGL and a composite Block with 22 primitives.
+Every content edit goes through Graph.updateEntities. The workload changes
+200 scattered owners per step, including the variable-width percentage.
+Seed 42 is recorded. Scattered selection uses a deterministic stride of 548
+without a random generator. Choose 4000 (default) or 9000 owners.
+
+The plain profile keeps both original labels. The lod profile adds
+minScale 0.125 to both labels for this experiment only. Keep the profile
+fixed between implementations. All owners stay in the scene.
+
+### Routes and controls
+
+| Route | Full length | Motion | Schedule |
+| --- | ---: | --- | --- |
+| tour (default) | 644 | both (default) or camera | Overview, threshold in both directions, fast zoom, Fit, 1:1, pan, jump, offscreen hold, return, hide and reenter |
+| tour | 200 | update | Stationary manual overview or 1:1 with `--view detail` |
+| waves | 249 | both or camera | 200 overview frames, then 12 cycles of 0.124 → 0.125 → 0.126 → 0.1245 at the origin, then 0.124 |
+| hold | 403 | both | 200 overview frames, 0.124, first entry at 0.125, 200 stationary edits at 0.125, then 0.124 |
+
+Camera skips content edits. Both applies edits throughout the route.
+Moving overview, near and away phases each use 200 frames with horizontal
+motion of 1–32 pixels. Manual overview uses 7.6 / columns. Fit calls
+graph.zoomTo("center") and verifies the actual camera against the grid.
+
+### Reproduce a comparison
+
+Use the same benchmark code and environment in the baseline and candidate
+checkouts. Run each command once per implementation with a fresh output
+directory. Use a single browser at a time. For example, run the following
+with side=A in the baseline and side=B in the candidate, using a common
+output parent outside both checkouts.
+
+```sh
+side=A
+out=../results
+mkdir -p "$out"
+for motion in camera both; do
+  for mode in clean diagnostic visual; do
+    case "$mode" in
+      clean) flag="" ;;
+      diagnostic) flag=--diagnostic ;;
+      visual) flag=--visual-only ;;
+    esac
+    pnpm bench:composite --visibility lod --size 9000 --route waves --motion "$motion" $flag --out "$out/$side-$motion-$mode"
+  done
+done
+pnpm bench:composite --visibility lod --size 9000 --route hold --out "$out/$side-hold"
+pnpm bench:composite --visibility plain --motion both --out "$out/$side-tour"
+pnpm bench:composite --visibility lod --motion update --view detail --out "$out/$side-detail"
+```
+
+Check every pair before reading timings. A mismatch exits nonzero.
+
+```sh
+for key in camera-clean camera-diagnostic camera-visual both-clean both-diagnostic both-visual hold tour detail; do
+  node scripts/bench/composite/check-visibility.mjs "$out/A-$key" "$out/B-$key" || exit 1
+done
+```
+
+The checker accepts only 200 frames per long phase. Custom lengths such
+as `--frames 60` are exploratory. Use `--smoke` on both the runner and the
+checker for eight-frame phases. Smoke is excluded from final comparisons.
+Clean, diagnostic and visual runs must each be paired with the same mode.
+The checker reconstructs each trajectory and verifies every pose, frame
+index, phase, ordered edit fingerprint (32-bit, IDs and ticks), build and
+primitive counts, options, environment, protocol hashes and checkpoint PNGs.
+It recomputes summaries from rows. Different implementations may have
+different Git revisions, source hashes and bundle hashes.
+
+The runner resolves Git and esbuild from the script checkout, independent
+of the launch directory. A Git checkout is required. The sourceHash covers
+relative names and file contents in packages/graph and scripts/bench/composite,
+including non-ignored untracked files. Keep outputs outside these trees.
+The workloadHash and harnessHash identify the scenario and measurement code.
+The bundleHash identifies the generated browser script. Record dependency
+and display settings separately and keep the checkout stable during a run.
+
+### Interpret visibility.json
+
+- Use clean runs for timings. Steady numbers cover the last half of each
+  long phase. In summary.entries, first is the first entry after overview.
+  Repeats and their median cover entries 2–12 on waves. Each entry includes
+  renderMs (layer render call), toDrawMs (edit start through render return),
+  nextDt (the following rAF timestamp interval) and logical uploadBytes.
+  These include scheduling or driver waits where applicable. Neither a
+  render return nor an rAF timestamp establishes display presentation.
+- Diagnostic runs add GL buffer writes, copies, tracing and glyph counts.
+  The two main glyph arrays report live instances, slots including holes,
+  and CPU capacity. Empty and post-run JS heap and backing values are
+  post-GC samples before replay. They exclude peak usage and do not measure
+  VRAM. Initial render and replay are recorded separately.
+- Visual runs capture the WebGL canvas synchronously at the first render
+  of each checkpoint. Canvas2D acceleration is disabled for these runs.
+  Ignore their timings. Compare all PNGs against a known good baseline.
+  At each entry, the end of hold and origin 1:1 checkpoints, the runner
+  reconstructs the latest ticks from the schedule and edits every owner
+  again at the visible scale after replay. Adding multiples of 2800 ticks preserves
+  percentage and progress geometry. The rebuilt PNG must match exactly.
+  At 1:1 a crop also checks the Done label of block 1. Percentages repeat
+  modulo 100 and cannot identify every revision. At 0.125 a brightness
+  check detects a missing text pass for this palette. Tiny digits cannot
+  be decoded reliably, and common rendering defects may affect both images.

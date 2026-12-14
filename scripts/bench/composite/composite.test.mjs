@@ -8,6 +8,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cases, grids, counts, distributions, primitives, selection } from "./workload.mjs";
 import { windows, validateGpu, validateCanvas } from "./metrics.mjs";
+import { visibilityCase, trajectory, glyphStats, editStamp } from "./visibility.mjs";
+import { checkMarker } from "./markers.mjs";
+import { expectedFrames, visibilitySummary, validateRun, checkReference } from "./protocol.mjs";
+import { provenance, hash } from "./provenance.mjs";
 import { instrument } from "./diagnostics.mjs";
 import { InstanceRanges } from "../../../packages/graph/src/lib/scene/webgl/instances/InstanceRanges.ts";
 
@@ -250,4 +254,259 @@ test("comparison gates methodology, keeps exactness distinct from tolerance and 
   assert.equal(report.pairs[0].images.overview.exact, false);
   fixture("B2", 40, { features: { "2d_canvas": "enabled" } }, true);
   assert.match(compare().stderr, /Different Canvas2D acceleration/);
+});
+
+test("only the test profile gates both labels", () => {
+  for (const i of [0, 3999, 8999]) {
+    const original = primitives(i, 9, "content");
+    assert.deepEqual(original, primitives(i, 9, "content", "plain"));
+    const lod = primitives(i, 9, "content", "lod");
+    assert.equal(lod.length, 22);
+    assert.deepEqual(
+      lod,
+      original.map((p) => (p.kind === "text" ? { ...p, minScale: 0.125 } : p))
+    );
+  }
+  assert.notEqual(primitives(0, 9, "content")[21].text.length, primitives(0, 10, "content")[21].text.length);
+});
+test("camera and content isolation, boundary order and offscreen updates", () => {
+  for (const size of [4000, 9000]) {
+    const opts = visibilityCase({ size, visibility: "lod" });
+    const plan = trajectory(opts);
+    assert.deepEqual(
+      plan.slice(200, 208).map((s) => s.scale),
+      [0.124, 0.125, 0.126, 0.124, 1, 7.6 / grids[size].columns, null, 1]
+    );
+    assert.deepEqual(
+      trajectory({ ...opts, motion: "camera" }),
+      plan.map((s) => ({ ...s, update: false }))
+    );
+    assert.ok(trajectory({ ...opts, motion: "update" }).every((s) => s.x === 0 && s.y === 0 && s.update));
+    assert.ok(
+      plan.some((s, f) => s.phase === "away" && s.x < -1280 && selection(size, 200, "scattered", f, 42).includes(0))
+    );
+  }
+  assert.throws(() => visibilityCase({ visibility: "plain", motion: "camera", view: "detail" }));
+});
+test("marker rejects stale or missing percentage pixels", () => {
+  const img = new PNG({ width: 1280, height: 800 });
+  const set = (x, v) => (img.data[(35 * 1280 + x) * 4] = v);
+
+  set(180, 255);
+  const good = PNG.sync.write(img);
+  checkMarker(good, good, 1);
+  set(181, 230);
+  assert.throws(() => checkMarker(PNG.sync.write(img), good, 1), /Stale/);
+  set(180, 0);
+  set(181, 0);
+  assert.throws(() => checkMarker(PNG.sync.write(img), good, 1), /Missing/);
+});
+test("glyph holes and spare slots are separate", () => {
+  const batch = { ranges: { liveCount: 5, count: 8, buffer: { length: 40 }, floats: 4 } };
+  assert.deepEqual(glyphStats({ opaque: batch, translucent: batch }), {
+    glyphLive: 10,
+    glyphSlots: 16,
+    glyphCapacity: 20,
+  });
+});
+
+test("tour, crossings and sustained threshold have fixed schedules", () => {
+  const options = visibilityCase({ visibility: "plain" });
+  assert.equal(trajectory(options).length, 644);
+  const waves = trajectory({ ...options, route: "waves" });
+  assert.equal(waves.length, 249);
+  assert.deepEqual(waves.slice(0, 200), trajectory(options).slice(0, 200));
+  for (let i = 0; i < 12; i++) {
+    const cycle = waves.slice(200 + i * 4, 204 + i * 4);
+    assert.deepEqual(
+      cycle.map((s) => s.scale),
+      [0.124, 0.125, 0.126, 0.1245]
+    );
+    assert.ok(cycle.every((s) => s.capture && s.update && s.x === 0 && s.y === 0));
+  }
+  assert.equal(waves.at(-1).scale, 0.124);
+  assert.deepEqual(
+    trajectory({ ...options, route: "waves", motion: "camera" }),
+    waves.map((s) => ({ ...s, update: false }))
+  );
+  const hold = trajectory({ ...options, route: "hold" });
+  assert.equal(hold.length, 403);
+  assert.ok(
+    hold
+      .slice(202, 402)
+      .every((s) => s.phase === "threshold" && s.scale === 0.125 && s.update && s.x === 0 && s.y === 0)
+  );
+  assert.throws(() => visibilityCase({ visibility: "lod", motion: "camera", route: "hold" }));
+  assert.throws(() => visibilityCase({ visibility: "lod", motion: "update", route: "waves" }));
+  const blocks = [
+    { id: "1", meta: { tick: 1 } },
+    { id: "2", meta: { tick: 1 } },
+  ];
+  assert.notEqual(editStamp(blocks), editStamp([...blocks].reverse()));
+  assert.notEqual(editStamp(blocks), editStamp([...blocks, { id: "2", meta: { tick: 2 } }]));
+});
+
+function crossingRun(args = {}) {
+  const options = visibilityCase({ visibility: "lod", route: "waves", ...args });
+  const rows = Array.from(expectedFrames(options), ({ frame, edits, step: { phase, x, y, scale } }) => ({
+    frame,
+    edits,
+    phase,
+    x,
+    y,
+    scale,
+    draws: 1,
+    builds: 200,
+    encodedPrimitives: 4400,
+    dt: frame + 1,
+    renderMs: frame,
+    toDrawMs: frame + 1,
+    wallMs: frame + 2,
+    editMs: 1,
+    cameraMs: 0,
+    uploadBytes: frame,
+    uploadWrites: 1,
+    ...(options.diagnostic
+      ? { glyphLive: 12, glyphSlots: 12, glyphCapacity: 16, bufferBytes: 1, copyBytes: 1, copyCalls: 1 }
+      : {}),
+  }));
+  const digest = hash("test");
+  return {
+    options,
+    grid: grids[4000],
+    rows,
+    initial: { width: 1280, height: 800, dpr: 1, elements: 4000, actual: "webgl", scale: 7.6 / 80 },
+    metadata: {
+      revision: "a".repeat(40),
+      dirty: false,
+      sourceHash: digest,
+      bundleHash: digest,
+      workloadHash: digest,
+      harnessHash: digest,
+      gpu: "hardware",
+      browser: "Chromium",
+      node: "24",
+      platform: "test",
+      arch: "test",
+      osRelease: "test",
+      features: {
+        webgl: "enabled",
+        gpu_compositing: "enabled",
+        "2d_canvas": options.visualOnly ? "disabled_software" : "enabled",
+      },
+    },
+    gc: options.diagnostic ? [] : undefined,
+    summary: options.visualOnly ? undefined : visibilitySummary(rows),
+  };
+}
+
+test("first entry, repeat median and next interval are separate", () => {
+  const {
+    summary: { entries },
+  } = crossingRun();
+  assert.deepEqual(entries.first, { frame: 201, renderMs: 201, toDrawMs: 202, nextDt: 203, uploadBytes: 201 });
+  assert.equal(entries.repeats.length, 11);
+  assert.deepEqual(entries.median, { renderMs: 225, toDrawMs: 226, nextDt: 227, uploadBytes: 225 });
+});
+
+test("reject malformed runs even when both sides have the same defect", () => {
+  for (const frames of [60, 120]) assert.throws(() => validateRun(crossingRun({ frames })), /length/);
+  const quick = crossingRun({ smoke: true });
+  assert.throws(() => validateRun(quick), /Smoke/);
+  validateRun(quick, undefined, { smoke: true });
+  for (const change of [
+    (r) => r.rows.pop(),
+    (r) => (r.rows[204].phase = "exit"),
+    (r) => (r.rows[201].x = 5),
+    (r) => (r.rows[203].scale = 0.124),
+    (r) => r.rows[10].edits++,
+    (r) => r.rows[33].builds--,
+    (r) => (r.rows[8].encodedPrimitives = 0),
+    (r) => (r.rows[0].draws = 2),
+    (r) => (r.rows[20].dt = 0),
+    (r) => r.summary.entries.first.nextDt++,
+    (r) => delete r.metadata.sourceHash,
+    (r) => (r.options.count = 1),
+    (r) => (r.initial.dpr = 2),
+    (r) => (r.options.diagnostic = true),
+    (r) => (r.rows[0].image = "unexpected"),
+  ]) {
+    const run = crossingRun();
+    change(run);
+    assert.throws(() => validateRun(run));
+  }
+  const diag = crossingRun({ diagnostic: true });
+  validateRun(diag);
+  delete diag.rows[100].bufferBytes;
+  assert.throws(() => validateRun(diag), /bufferBytes/);
+  const visual = crossingRun({ "visual-only": true });
+  assert.throws(() => validateRun(visual), /checkpoint/);
+});
+
+test("CLI allows implementation changes but gates methodology, modes and environment", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "visibility-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dirs = ["A", "B"].map((key) => join(dir, key));
+  for (const d of dirs) mkdirSync(d);
+  function save(i, r) {
+    writeFileSync(join(dirs[i], "visibility.json"), JSON.stringify(r));
+  }
+  function compare(r) {
+    save(1, r);
+    return spawnSync(process.execPath, [join(import.meta.dirname, "check-visibility.mjs"), ...dirs], {
+      encoding: "utf8",
+    });
+  }
+  save(0, crossingRun());
+  const other = crossingRun();
+  Object.assign(other.metadata, {
+    revision: "b".repeat(40),
+    sourceHash: hash("different"),
+    dirty: true,
+    bundleHash: hash("B"),
+  });
+  const result = compare(other);
+  assert.equal(result.status, 0, result.stderr);
+  for (const key of ["workloadHash", "harnessHash", "browser", "gpu", "node", "osRelease"]) {
+    const run = crossingRun();
+    run.metadata[key] = hash("different");
+    assert.match(compare(run).stderr, /Different environment/);
+  }
+  assert.match(compare(crossingRun({ diagnostic: true })).stderr, /Different visibility options/);
+  assert.match(compare(crossingRun({ visibility: "plain" })).stderr, /Different visibility options/);
+  assert.match(compare(crossingRun({ smoke: true })).stderr, /Smoke/);
+});
+
+test("provenance follows the script even when launched outside the checkout", () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      "import {provenance} from " +
+        JSON.stringify(new URL("./provenance.mjs", import.meta.url).href) +
+        ";console.log(JSON.stringify(provenance()))",
+    ],
+    { cwd: tmpdir(), encoding: "utf8" }
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), provenance());
+  assert.throws(() => provenance(import.meta.dirname), /checkout/);
+});
+
+test("visual checkpoints reject missing files, stale hashes and a missing text pass", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "checkpoints-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = crossingRun({ "visual-only": true });
+  const checkpoint = run.rows[199];
+  const img = new PNG({ width: 20, height: 20 });
+  const blank = PNG.sync.write(img);
+  assert.throws(() => checkReference(run.rows[201], blank, blank), /Missing text/);
+  img.data[0] = 255;
+  const ink = PNG.sync.write(img);
+  assert.throws(() => checkReference(run.rows[201], ink, blank), /rebuild/);
+  checkpoint.image = hash(ink);
+  assert.throws(() => validateRun(run, dir), /ENOENT/);
+  writeFileSync(join(dir, "199-overview.png"), blank);
+  assert.throws(() => validateRun(run, dir), /Stale checkpoint/);
 });

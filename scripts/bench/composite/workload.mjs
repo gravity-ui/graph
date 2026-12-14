@@ -75,7 +75,7 @@ export function position(i, cols) {
   return { x: (i % cols) * 160 + 6, y: Math.floor(i / cols) * 100 + 4 };
 }
 
-export function primitives(i, tick, scenario) {
+export function primitives(i, tick, scenario, profile) {
   const rect = (x, y, width, height, k, fill) => ({
     kind: "rect",
     x,
@@ -107,6 +107,7 @@ export function primitives(i, tick, scenario) {
   for (const [j, text] of ["Task " + i, "Done " + percent + "%"].entries()) {
     parts.push({
       kind: "text",
+      ...(profile === "lod" ? { minScale: 0.125 } : {}),
       x: 10,
       y: 6 + 24 * j,
       width: 122,
