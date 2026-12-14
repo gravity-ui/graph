@@ -1,4 +1,4 @@
-import { SCENE_DEPTH, SceneDepth, depthOf, maxSubBitsFor, subBitsFor } from "../depth";
+import { DEPTH_INDICES, SceneDepth, depthOf, subBitsFor } from "../depth";
 
 function expectOrdered(depth: SceneDepth, ids: string[]): void {
   const keys = ids.map((id) => depth.keyOf(id));
@@ -198,41 +198,195 @@ describe("SceneDepth keys and sub-order width", () => {
     expect(compute).toHaveBeenCalledTimes(1);
   });
 
-  it("throws, naming the widest root, once the owners times the width exceed the depth index space", () => {
+  it.each([8192, 8193, 10000])("retains keys across port and LOD changes at %i roots", (size) => {
     const depth = new SceneDepth();
-    // 2^16 + 1 primitives need 17 bits: 64 keys x 2^17 fill the 2^23 depth indices.
-    depth.set("big", 200, 0);
-    depth.setSubCount("big", 2 ** 16 + 1);
-    for (let i = 0; i < 63; i++) depth.set(`k${i}`, 200, i + 1);
-    expect(depth.maxSub).toBe(2 ** 17 - 1);
-    expect(() => depth.takeChanged()).not.toThrow();
-    expect(depth.subBits).toBe(17);
-    depth.set("k63", 200, 100);
-    expect(depth.maxSub).toBe(2 ** 16 - 1);
-    expect(() => depth.takeChanged()).toThrow(RangeError);
-    expect(() => depth.keyOf("k63")).toThrow(/big has 65537 primitives/);
-    depth.delete("k63");
-    // maxSub follows the owner count down again, and a release counts as one owner fewer.
-    expect(depth.maxSub).toBe(2 ** 17 - 1);
-    expect(() => depth.takeChanged()).not.toThrow();
-    depth.set("k63", 200, 100);
-    expect(depth.maxSub).toBe(2 ** 16 - 1);
-    depth.release("k63");
-    expect(depth.maxSub).toBe(2 ** 17 - 1);
+    for (let i = 0; i < size; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("1", 512);
+    depth.takeChanged();
+    for (const count of [513, 512, 513]) {
+      depth.setSubCount("1", count);
+      expect(depth.takeChanged()).toEqual([]);
+      expect(depth.stride).toBeGreaterThanOrEqual(count);
+      expect((depth.keyOf(String(size - 1)) + 1) * depth.stride).toBeLessThanOrEqual(DEPTH_INDICES);
+    }
+    depth.set("new", 0, 1.5);
+    depth.takeChanged();
+    expect(depth.keyOf("1") * depth.stride + 512).toBeLessThan(depth.keyOf("new") * depth.stride);
+    depth.delete("new");
+    depth.setSubCount("1", 1);
+    expectOrdered(depth, ["0", "1", "2"]);
+    expect(depth.stride).toBe(32);
   });
 
-  it("enforces the shared depth capacity with more than 16384 owners in one band", () => {
+  it("keeps an insertion gap when the rounded stride would force compaction", () => {
     const depth = new SceneDepth();
-    // 129 primitives need 256 sub-orders: 32768 owners fill the 2^23 depth indices.
-    for (let i = 0; i < 32768; i++) depth.set(`e${i}`, 100, i);
-    depth.setSubCount("e0", 129);
-    expect(depth.takeChanged()).toHaveLength(32768);
-    expect(depth.subBits).toBe(8);
-    expect(depth.keyOf("e32767")).toBe(32767);
-    depth.set("overflow", 100, 32768);
-    expect(() => depth.takeChanged()).toThrow(/32769 owner elements.*e0 has 129 primitives/);
-    depth.delete("overflow");
-    expect(() => depth.takeChanged()).not.toThrow();
+    for (let i = 0; i < 8192; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("0", 512);
+    depth.takeChanged();
+    depth.set("first", -1, 0);
+    depth.takeChanged();
+    depth.delete("first");
+    depth.takeChanged();
+    depth.setSubCount("0", 513);
+    expect(depth.takeChanged()).toEqual([]);
+    expect(depth.stride).toBe(1023);
+    expect(depth.keyOf("8191") * depth.stride + 512).toBeLessThan(DEPTH_INDICES);
+  });
+
+  it.each([838, 1100, 2048])("keeps spare space around a replayed owner of size %i", (count) => {
+    const depth = new SceneDepth();
+    for (let i = 0; i < 10000; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("0", count);
+    depth.takeChanged();
+    for (const size of [count + 1, count, count + 1]) {
+      depth.setSubCount("0", size);
+      expect(depth.takeChanged()).toEqual([]);
+      expect((depth.keyOf("1") - depth.keyOf("0")) * depth.stride).toBeGreaterThanOrEqual(size);
+    }
+    depth.set("first", -1, 0);
+    expect(depth.takeChanged()).toEqual(["first"]);
+    depth.delete("first");
+    depth.set("0", 1, 0);
+    expect(depth.takeChanged()).toEqual(["0"]);
+    expect(depth.keyOf("0") * depth.stride + count + 1).toBeLessThanOrEqual(DEPTH_INDICES);
+    depth.delete("0");
+    depth.renumber();
+    expect(depth.stride).toBe(32);
+  });
+
+  it.each([0, 4999, 9998])("moves just the colliding neighbour when root %i grows in an existing scene", (i) => {
+    const depth = new SceneDepth();
+    for (let j = 0; j < 10000; j++) depth.set(String(j), 0, j);
+    const id = String(i);
+    depth.setSubCount(id, 512);
+    depth.takeChanged();
+    depth.setSubCount(id, 838);
+    expect(depth.takeChanged()).toEqual([]);
+    expect(depth.stride).toBe(838);
+    depth.setSubCount(id, 839);
+    expect(depth.takeChanged()).toEqual([String(i + 1)]);
+    const base = (j: number) => Math.fround(Math.fround(depth.keyOf(String(j))) * depth.stride);
+    expect(base(i + 1)).toBe(base(i) + 839);
+    if (i < 9998) expect(base(i + 2)).toBeGreaterThanOrEqual(base(i + 1) + 32);
+    expect(base(9999) + 32).toBeLessThanOrEqual(DEPTH_INDICES);
+    depth.setSubCount(id, 838);
+    expect(depth.takeChanged()).toEqual([]);
+    depth.setSubCount(id, 839);
+    expect(depth.takeChanged()).toEqual([]);
+    depth.setSubCount(id, 838);
+    depth.setDenseKeysRequired(true);
+    expect(depth.keyOf(String(i + 1))).toBe(i + 1);
+    expect(depth.stride).toBe(838);
+  });
+
+  it("resizes one root without scanning all wide owners or rebuilding the order", () => {
+    const depth = new SceneDepth();
+    for (let i = 0; i < 10000; i++) {
+      depth.set(String(i), 0, 0);
+      depth.setSubCount(String(i), 33);
+    }
+    depth.setSubCount("5000", 2048);
+    depth.takeChanged();
+    const choose = jest.spyOn(depth as unknown as { chooseStride(): number | undefined }, "chooseStride");
+    for (const count of [2049, 2048, 2050]) {
+      depth.setSubCount("5000", count);
+      expect(depth.takeChanged()).toEqual([]);
+    }
+    depth.setSubCount("5000", 4000);
+    expect(depth.takeChanged()).toEqual(["5001", "5002"]);
+    expect(depth.keyOf("5001") - depth.keyOf("5000")).toBe(4000);
+    expect(depth.keyOf("5002") - depth.keyOf("5001")).toBe(33);
+    expect(choose).not.toHaveBeenCalled();
+    depth.setSubCount("5000", 4200);
+    depth.setSubCount("5001", 1300);
+    depth.renumber();
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(depth.keyOf("5002") - depth.keyOf("5001")).toBeGreaterThanOrEqual(1300);
+  });
+
+  it("rechecks the next band before committing a local growth", () => {
+    const depth = new SceneDepth();
+    depth.set("a", 0, 0);
+    depth.set("b", 0, 0);
+    depth.set("c", 1, 0);
+    depth.setSubCount("a", 2 ** 22);
+    depth.takeChanged();
+    const before = depth.keyOf("c");
+    depth.setSubCount("a", DEPTH_INDICES - 64);
+    expect(depth.keyOf("c")).toBeGreaterThan(before);
+    expect(depth.keyOf("c")).toBe(DEPTH_INDICES - 32);
+    expect(depth.keyOf("b")).toBe(DEPTH_INDICES - 64);
+    depth.setSubCount("a", DEPTH_INDICES - 63);
+    expect(() => depth.renumber()).toThrow(RangeError);
+    depth.setSubCount("a", 2 ** 22);
+    expectOrdered(depth, ["a", "b", "c"]);
+  });
+
+  it("keeps other large roots separate when rounding the previous multiplier down", () => {
+    const depth = new SceneDepth();
+    for (let i = 0; i < 10000; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("0", 700);
+    depth.setSubCount("9000", 800);
+    depth.takeChanged();
+    expect(depth.stride).toBe(838);
+    depth.setSubCount("0", 839);
+    depth.renumber();
+    for (const [i, count] of [
+      [0, 839],
+      [9000, 800],
+    ]) {
+      expect((depth.keyOf(String(i + 1)) - depth.keyOf(String(i))) * depth.stride).toBeGreaterThanOrEqual(count);
+    }
+  });
+
+  it("leaves room for the suffix when the last range grows to fill the budget", () => {
+    const depth = new SceneDepth();
+    for (const id of ["a", "b", "c"]) depth.set(id, 0, 0);
+    depth.setSubCount("c", 2 ** 22);
+    depth.takeChanged();
+    depth.setSubCount("c", DEPTH_INDICES - 64);
+    expect(["a", "b", "c"].map((id) => depth.keyOf(id) * depth.stride)).toEqual([0, 32, 64]);
+  });
+
+  it("packs exceptional owners up to the exact budget and restores ranks on shader opt-in", () => {
+    const depth = new SceneDepth();
+    for (const id of ["a", "b", "c"]) depth.set(id, 1, 0);
+    depth.setSubCount("b", DEPTH_INDICES - 64);
+    expect(depth.keyOf("c")).toBe(DEPTH_INDICES - 32);
+    expect(depth.stride).toBe(1);
+    depth.set("a", 2, 0);
+    expect(depth.keyOf("b")).toBe(0);
+    expect(depth.keyOf("c")).toBe(DEPTH_INDICES - 64);
+    depth.setSubCount("b", DEPTH_INDICES - 63);
+    expect(() => depth.takeChanged()).toThrow(/b has 8388545 primitives/);
+    depth.setSubCount("b", 513);
+    expectOrdered(depth, ["b", "c", "a"]);
+    depth.setDenseKeysRequired(true);
+    expect(depth.keyOf("a")).toBe(2);
+    expect(depth.stride).toBe(1024);
+    depth.setSubCount("b", DEPTH_INDICES - 64);
+    expect(() => depth.takeChanged()).toThrow(/uniform depth stride/);
+    depth.delete("b");
+    expect([depth.keyOf("c"), depth.keyOf("a")]).toEqual([0, 1]);
+  });
+
+  it("reuses dense ranks across effect toggles and releases them before a resize", () => {
+    const depth = new SceneDepth();
+    for (let i = 0; i < 10000; i++) depth.set(String(i), 0, i);
+    depth.setSubCount("0", 513);
+    depth.setDenseKeysRequired(true);
+    depth.takeChanged();
+    depth.setDenseKeysRequired(false);
+    expect(depth.takeChanged()).toEqual([]);
+    expect(depth.setDenseKeysRequired(true)).toBe(false);
+    depth.setSubCount("0", 839);
+    expect(() => depth.renumber()).toThrow(/uniform depth stride/);
+    depth.setDenseKeysRequired(false);
+    expect(depth.takeChanged()).toEqual(["1"]);
+    depth.setSubCount("0", 513);
+    expect(depth.setDenseKeysRequired(true)).toBe(true);
+    expect(depth.keyOf("1")).toBe(1);
+    expect(depth.stride).toBe(838);
   });
 
   it("restores exact shader-visible ranks on late opt-in and keeps them through moves, delete and resize", () => {
@@ -244,8 +398,8 @@ describe("SceneDepth keys and sub-order width", () => {
     const initial = ["bottom", "middle", "top"];
     const before = initial.map((id) => depth.keyOf(id));
     expect(before).not.toEqual([0, 1, 2]);
-    expect(depth.preserveDenseKeys()).toBe(true);
-    expect(depth.preserveDenseKeys()).toBe(false);
+    expect(depth.setDenseKeysRequired(true)).toBe(true);
+    expect(depth.setDenseKeysRequired(true)).toBe(false);
     expect(new Set(depth.takeChanged())).toEqual(new Set(initial.filter((_, rank) => before[rank] !== rank)));
     expect(initial.map((id) => depth.keyOf(id))).toEqual([0, 1, 2]);
     depth.set("bottom", 201, 1);
@@ -305,13 +459,8 @@ describe("SceneDepth keys and sub-order width", () => {
     }
   });
 
-  it("sizes the width by the widest root and the room by the number of keys", () => {
+  it("sizes the width by the widest root", () => {
     expect([1, 32, 33, 64, 65, 100, 128, 129].map(subBitsFor)).toEqual([5, 5, 6, 6, 7, 7, 7, 8]);
-    expect(maxSubBitsFor(0)).toBe(SCENE_DEPTH.INDEX_BITS);
-    expect(maxSubBitsFor(1)).toBe(23);
-    expect(maxSubBitsFor(2 ** 18)).toBe(5);
-    expect(maxSubBitsFor(2 ** 18 + 1)).toBe(4);
-    expect(maxSubBitsFor(1000)).toBe(13);
   });
 });
 

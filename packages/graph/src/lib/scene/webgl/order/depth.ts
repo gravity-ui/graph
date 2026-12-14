@@ -3,13 +3,12 @@ import type { TSceneChange } from "../../types";
 
 /**
  * The depth layout. Owner elements (roots) take ordered keys across all zIndex bands, sharing the depth
- * budget regardless of their band. Every key has 2^subBits sub-orders for the primitives of its root and of its child
- * elements; `subBits` is at least MIN_SUB_BITS and follows the root with the most primitives (`SceneDepth.subBits`).
- * keys x 2^subBits must stay within 2^INDEX_BITS depth indices, the headroom under a 24-bit depth buffer.
+ * budget regardless of their band. The shader computes key * stride + sub, always below 2^23 for a 24-bit buffer.
+ * subBits bounds local indices for translucent ordering, independently of the physical stride.
  */
 export const SCENE_DEPTH = { MIN_SUB_BITS: 5, INDEX_BITS: 23 } as const;
 
-/** The depth indices (key x 2^subBits + sub) the depth buffer tells apart. */
+/** Number of distinct depth indices available to all bands. */
 export const DEPTH_INDICES = 2 ** SCENE_DEPTH.INDEX_BITS;
 
 /** The sub-order width a root needs for `count` primitives, its child elements' included: at least MIN_SUB_BITS. */
@@ -19,12 +18,8 @@ export function subBitsFor(count: number): number {
   return bits;
 }
 
-/** The widest sub-order width that `keys` depth keys leave room for: keys x 2^bits <= DEPTH_INDICES. */
-export function maxSubBitsFor(keys: number): number {
-  let bits: number = SCENE_DEPTH.INDEX_BITS;
-  while (bits > 0 && keys * 2 ** bits > DEPTH_INDICES) bits--;
-  return bits;
-}
+/** Minimum reservation per root, including empty roots that still participate in ordering. */
+export const MIN_STRIDE = 2 ** SCENE_DEPTH.MIN_SUB_BITS;
 
 /** Depth in [0, 1): larger is nearer. Draw with depthFunc GREATER and clearDepth 0. */
 export function depthOf(elementKey: number, sub: number, subBits: number = SCENE_DEPTH.MIN_SUB_BITS): number {
@@ -44,9 +39,9 @@ const UNASSIGNED_KEY = -1;
 type TEntry = { readonly id: string; readonly order: number; key: number };
 
 /**
- * Ordered integer keys for roots. Rebuild dirty bands once per frame and fit moved entries between the retained
+ * Ordered depth keys for roots. Rebuild dirty bands once per frame and fit moved entries between the retained
  * neighbours. A compact relayout restores space if an interval fills up or the sub-order width reduces capacity.
- * `setSubCount` includes the owner's children. The shader multiplies the root key by 2^subBits.
+ * `setSubCount` includes the owner's children. Only the element table stores root keys.
  */
 export class SceneDepth {
   /** Entries per zIndex, sorted by order as of the last renumber. */
@@ -59,46 +54,48 @@ export class SceneDepth {
   private readonly dirtyBands = new Set<number>();
   /** Upper bound on any assigned key, so a change of sub-order width can reclaim the key budget. */
   private highestKey = -1;
-  /** Once a shader can observe absolute depth, retain the original contiguous ranks for this replay. */
+  private denseRequired = false;
+  /** Cached contiguous ranks remain valid until the next layout change, even after the last effect leaves. */
   private denseOffsets?: Map<number, number>;
   private readonly keys = new Map<string, number>();
   private readonly changed = new Set<string>();
   /** Elements whose own zIndex or order was set since `takeSet`. */
   private readonly own = new Set<string>();
-  /** The sub-orders each root needs: its primitives with its child elements'. */
+  /** Counts including children for roots exceeding the minimum reservation. */
   private readonly subCounts = new Map<string, number>();
   /** Roots per needed width (`subBitsFor`), indexed by the width: the widest one sets `subBits`. */
   private readonly widths: number[] = [];
   /** A root's needed width changed since the last renumber. */
   private widthDirty = false;
+  /** A single resized root can use the previous order. Null means several roots changed. */
+  private resized?: string | null;
   private width: number = SCENE_DEPTH.MIN_SUB_BITS;
-  /** `maxSub` for `maxSubKeys` owners. */
-  private maxSubKeys = -1;
-  private maxSubValue = 0;
+  private step = MIN_STRIDE;
+  private variable = false;
+  /** Recomputed before a full packing pass. */
+  private rangeSize = 0;
 
-  /** The sub-order width of the last renumber: each key has 2^subBits sub-orders. */
+  /** Bits needed for local primitive indices, including children. */
   public get subBits(): number {
     return this.width;
   }
 
-  /**
-   * The largest sub a primitive can take with the owners set now: the widest width their keys leave room for. The
-   * encoders check it; the renumber checks the width the roots really need.
-   */
-  public get maxSub(): number {
-    // Every encode reads it: computed once per owner count.
-    const keys = this.entryOf.size;
-    if (keys !== this.maxSubKeys) {
-      this.maxSubKeys = keys;
-      this.maxSubValue = 2 ** maxSubBitsFor(keys) - 1;
-    }
-    return this.maxSubValue;
+  public get stride(): number {
+    return this.step;
   }
+
+  // Encoding precedes the final owner counts. Check the combined budget at renumber.
+  public readonly maxSub = DEPTH_INDICES - 1;
 
   /** Records the sub-orders a root needs (its primitives with its child elements'); the next renumber sets the width. */
   public setSubCount(id: string, count: number): void {
+    if (count <= MIN_STRIDE) {
+      this.deleteCount(id);
+      return;
+    }
     const before = this.subCounts.get(id);
     if (before === count) return;
+    this.markResized(id);
     if (before !== undefined) this.countWidth(subBitsFor(before), -1);
     this.subCounts.set(id, count);
     this.countWidth(subBitsFor(count), 1);
@@ -123,8 +120,18 @@ export class SceneDepth {
     this.keys.delete(id);
     this.changed.delete(id);
     this.own.delete(id);
+    this.deleteCount(id);
+  }
+
+  private markResized(id: string): void {
+    if (this.resized === undefined) this.resized = id;
+    else if (this.resized !== id) this.resized = null;
+  }
+
+  private deleteCount(id: string): void {
     const count = this.subCounts.get(id);
     if (count !== undefined) {
+      this.markResized(id);
       this.subCounts.delete(id);
       this.countWidth(subBitsFor(count), -1);
     }
@@ -171,12 +178,10 @@ export class SceneDepth {
     return ids;
   }
 
-  /**
-   * Switches even an already populated scene before its next flush. A renderer replay starts with a new allocator.
-   * @returns True when this call enables dense keys, false when they were already enabled.
-   */
-  public preserveDenseKeys(): boolean {
-    if (this.denseOffsets) return false;
+  /** Returns true only if enabling dense ranks requires rebuilding the current layout. */
+  public setDenseKeysRequired(required: boolean): boolean {
+    this.denseRequired = required;
+    if (!required || this.denseOffsets) return false;
     this.denseOffsets = new Map();
     for (const zIndex of this.bands.keys()) this.dirtyBands.add(zIndex);
     return true;
@@ -184,26 +189,23 @@ export class SceneDepth {
 
   public renumber(): void {
     if (this.dirtyBands.size === 0 && !this.widthDirty) return;
+    if (!this.denseRequired) this.denseOffsets = undefined;
     if (this.widthDirty) this.width = this.computeWidth();
-    this.assertCapacity();
-    this.widthDirty = false;
-    const capacity = DEPTH_INDICES / 2 ** this.width;
-    if (!this.dirtyBands.size && this.highestKey < capacity) return;
+    if (this.tryResize()) {
+      this.resized = undefined;
+      this.widthDirty = false;
+      return;
+    }
+    const capacity = this.updateStride();
+    this.resized = undefined;
+    if (!this.variable && !this.dirtyBands.size && this.highestKey < capacity) return;
 
     for (const zIndex of this.dirtyBands) this.rebuildBand(zIndex);
     const ordered = [...this.bands.entries()].sort((a, b) => a[0] - b[0]);
-    if (this.denseOffsets) {
-      const offsets = new Map<number, number>();
-      let offset = 0;
-      for (const [zIndex, entries] of ordered) {
-        offsets.set(zIndex, offset);
-        if (this.dirtyBands.has(zIndex) || this.denseOffsets.get(zIndex) !== offset) {
-          for (let rank = 0; rank < entries.length; rank++) this.assignKey(entries[rank], offset + rank);
-        }
-        offset += entries.length;
-      }
-      this.denseOffsets = offsets;
-      this.highestKey = offset - 1;
+    if (this.variable) {
+      this.packRanges(ordered);
+    } else if (this.denseOffsets) {
+      this.assignDenseRanks(ordered, this.denseOffsets);
     } else if (this.highestKey >= capacity || !this.keys.size || !this.placeBetweenNeighbours(ordered, capacity)) {
       // A spare key between neighbours is sufficient for a single move. At full capacity every key is used.
       const spacing = Math.min(2, Math.floor((capacity + 1) / (this.entryOf.size + 1)));
@@ -217,6 +219,119 @@ export class SceneDepth {
       }
     }
     this.dirtyBands.clear();
+  }
+
+  private assignDenseRanks(ordered: [number, TEntry[]][], previous: Map<number, number>): void {
+    const offsets = new Map<number, number>();
+    let offset = 0;
+    for (const [zIndex, entries] of ordered) {
+      offsets.set(zIndex, offset);
+      if (this.dirtyBands.has(zIndex) || previous.get(zIndex) !== offset) {
+        for (let rank = 0; rank < entries.length; rank++) this.assignKey(entries[rank], offset + rank);
+      }
+      offset += entries.length;
+    }
+    this.denseOffsets = offsets;
+    this.highestKey = offset - 1;
+  }
+
+  /** A resize leaves the base fixed. Only neighbours reached by the growth need to move. */
+  private tryResize(): boolean {
+    const id = this.resized;
+    if (typeof id !== "string" || this.dirtyBands.size) return false;
+    if (this.denseOffsets || this.width === SCENE_DEPTH.MIN_SUB_BITS) return false;
+    const count = this.subCounts.get(id) ?? MIN_STRIDE;
+    let step = this.step;
+    if (!this.variable) {
+      const capacity = Math.floor(DEPTH_INDICES / this.entryOf.size);
+      if (count <= capacity) {
+        const retained = Math.floor(DEPTH_INDICES / (this.highestKey + 1));
+        if (retained < Math.max(count, step)) return false;
+        this.step = Math.min(retained, 2 ** this.width);
+        return true;
+      }
+      // On entry the multiplier rounds down. Prove that all other roots still fit their old labels.
+      step = 2 ** Math.floor(Math.log2(step));
+      for (let bits = this.width; 2 ** bits > step; bits--) {
+        if ((this.widths[bits] ?? 0) > (bits === this.width ? 1 : 0)) return false;
+      }
+    }
+
+    const entry = this.entryOf.get(id);
+    if (!entry || !this.fitGrowth(entry, count, step)) return false;
+    this.step = step;
+    this.variable = true;
+    return true;
+  }
+
+  /** Search by the unique previous key, including roots tied in scene order. Commit only after the run fits. */
+  private fitGrowth(entry: TEntry, count: number, step: number): boolean {
+    const zIndex = this.zIndexOf.get(entry.id);
+    if (zIndex === undefined) return false;
+    const band = this.bands.get(zIndex);
+    if (!band) return false;
+    let lo = 0;
+    let hi = band.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (band[mid].key <= entry.key) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = entry.key * step + count;
+    let cursor = end;
+    let i = lo;
+    while (i < band.length && band[i].key * step < end) {
+      end += this.subCounts.get(band[i].id) ?? MIN_STRIDE;
+      i++;
+    }
+    if (i === band.length) {
+      if (end > DEPTH_INDICES) return false;
+      for (const [z, entries] of this.bands) {
+        if (z > zIndex && entries[0].key * step < end) return false;
+      }
+    }
+    for (let j = lo; j < i; j++) {
+      this.assignKey(band[j], cursor / step);
+      cursor += this.subCounts.get(band[j].id) ?? MIN_STRIDE;
+    }
+    return true;
+  }
+
+  private updateStride(): number {
+    const wasPacked = this.variable;
+    const stride = this.chooseStride();
+    this.widthDirty = false;
+    if (stride !== undefined) {
+      this.step = stride;
+      this.variable = false;
+      if (wasPacked) {
+        this.highestKey = DEPTH_INDICES;
+        this.denseOffsets?.clear();
+      }
+    } else if (!wasPacked) {
+      // Reuse existing labels on entry. Dividing an integer index below 2^23 by a power of two
+      // is exact in float32, so the shader reconstructs the same integer as the CPU.
+      this.step = this.keys.size ? 2 ** Math.floor(Math.log2(this.step)) : 1;
+    }
+    return Math.floor(DEPTH_INDICES / this.step);
+  }
+
+  private packRanges(ordered: [number, TEntry[]][]): void {
+    // Spread spare indices on replay. Later keep each base unless the previous interval
+    // reaches it or the remaining suffix needs more space. A full budget packs tightly.
+    const gap = this.keys.size ? 0 : Math.floor((DEPTH_INDICES - this.rangeSize) / (this.entryOf.size + 1));
+    let cursor = gap;
+    let latest = DEPTH_INDICES - this.rangeSize;
+    for (const [, entries] of ordered) {
+      for (const entry of entries) {
+        const count = this.subCounts.get(entry.id) ?? MIN_STRIDE;
+        const base = Math.min(latest, Math.max(cursor, entry.key * this.step));
+        const key = base / this.step;
+        if (entry.key !== key) this.assignKey(entry, key);
+        cursor = base + count + gap;
+        latest += count;
+      }
+    }
   }
 
   /** Fixed keys bound a run of newly inserted or moved roots, even when it crosses a band boundary. */
@@ -279,19 +394,46 @@ export class SceneDepth {
     return SCENE_DEPTH.MIN_SUB_BITS;
   }
 
-  private assertCapacity(): void {
+  /**
+   * Keep the original layout whenever it fits. Before resorting to per-root offsets, spend the unused fraction
+   * of a bit on the uniform stride. This preserves all dense keys across e.g. 512 to 513 at 10,000 roots.
+   * Only the overflow and variable layouts scan counts. Custom shaders that observe absolute depth require contiguous ranks.
+   */
+  private chooseStride(): number | undefined {
     const keys = this.entryOf.size;
-    if (keys * 2 ** this.width <= DEPTH_INDICES) return;
+    const stride = 2 ** this.width;
+    // A previous insertion may have left a gap. Preserve it when a narrower stride still fits every root.
+    const slots = Math.max(keys, this.highestKey + 1);
+    const keepRanges = this.variable && !this.denseOffsets && this.width > SCENE_DEPTH.MIN_SUB_BITS;
+    if (!keepRanges && (this.denseOffsets ? keys : slots) * stride <= DEPTH_INDICES) return stride;
+    const available = Math.floor(DEPTH_INDICES / keys);
+    let required = keys * MIN_STRIDE;
     let widest = "";
     let most = 0;
     for (const [id, count] of this.subCounts) {
+      required += count - MIN_STRIDE;
       if (count > most) {
         widest = id;
         most = count;
       }
     }
+    if (required <= DEPTH_INDICES) {
+      // Start with gaps on replay if the largest owner has no room for even one more primitive.
+      const atLimit = !this.keys.size && most >= available && !this.denseOffsets;
+      if (!keepRanges && !atLimit) {
+        const retained = Math.floor(DEPTH_INDICES / slots);
+        if (!this.denseOffsets && retained >= Math.max(MIN_STRIDE, most)) return retained;
+        if (most <= available) return Math.min(stride, available);
+      }
+      if (!this.denseOffsets) {
+        this.variable = true;
+        this.rangeSize = required;
+        return undefined;
+      }
+      throw new RangeError("Scene depth: custom shaders require a uniform depth stride");
+    }
     throw new RangeError(
-      `Scene depth: ${keys} owner elements x 2^${this.width} sub-orders exceed the ${DEPTH_INDICES} depth indices; ` +
+      `Scene depth: ${keys} owner elements need ${required} of ${DEPTH_INDICES} depth indices; ` +
         `${widest} has ${most} primitives with its child elements`
     );
   }

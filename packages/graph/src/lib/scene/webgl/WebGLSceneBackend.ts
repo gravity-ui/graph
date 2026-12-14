@@ -257,6 +257,8 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly atlas = new GlyphAtlas(createTinySdfGenerator());
   private table = new ElementTable();
   private depth = new SceneDepth();
+  /** Elements whose encoded path or sprite shaders may observe absolute depth, including styled paths. */
+  private readonly effectDepthUsers = new Set<string>();
   /** The store of the last replay: its style rows are baked into the primitives and raise the depth bucket. */
   private store: SceneStore | undefined;
 
@@ -453,7 +455,7 @@ class WebGLSceneBackend implements ISceneBackend {
   private readonly orderBatches: TBatch[] = [];
 
   private frames = 0;
-  /** `scene_subs` of the frame: the depth's sub-orders per key, 2^subBits. */
+  /** `scene_subs` of the frame: the multiplier mapping root keys to integer depth indices. */
   private subs = 2 ** SCENE_DEPTH.MIN_SUB_BITS;
   /** The dim colour of the last frame and its `scene_dimColor` value. */
   private dimColor: string | undefined;
@@ -737,7 +739,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.setDimColor(frame.dimColor);
     // The width of the last apply (a no-op renumber): every program multiplies the element keys by it.
     this.depth.renumber();
-    this.subs = 2 ** this.depth.subBits;
+    this.subs = this.depth.stride;
     if (this.visibilityOwners.size) {
       this.opaqueOwnerRevision++;
       for (const batch of this.allBatches()) {
@@ -1097,6 +1099,8 @@ class WebGLSceneBackend implements ISceneBackend {
    * parent's key; the store sends them no update when only their parent moves in depth.
    */
   private flushDepth(shownOutside?: readonly string[]): void {
+    // Resolve the final membership once, after replacements and child rebasing in this batch.
+    this.syncEffectDepth();
     for (const id of this.depth.takeChanged()) {
       const element = this.elements.get(id);
       if (element) this.writeElement(element);
@@ -1159,7 +1163,7 @@ class WebGLSceneBackend implements ISceneBackend {
     if (!element) return 0;
     // keyOf renumbers first, which also sets the width.
     const key = this.depth.keyOf(this.rootIdOf(element));
-    return key * 2 ** this.depth.subBits + (this.subBases.get(id) ?? 0);
+    return key * this.depth.stride + (this.subBases.get(id) ?? 0);
   };
 
   /**
@@ -1236,14 +1240,15 @@ class WebGLSceneBackend implements ISceneBackend {
     this.effectOverlapPrimitives.delete(id);
     this.overlapGeometry.delete(id);
     this.overlapDirty.delete(id);
+    this.effectDepthUsers.delete(id);
     this.depth.delete(id);
     this.levels.delete(id);
     this.table.free(id);
     this.elements.delete(id);
   }
 
-  private preserveEffectDepth(): void {
-    if (!this.depth.preserveDenseKeys()) return;
+  private syncEffectDepth(): void {
+    if (!this.depth.setDenseKeysRequired(this.effectDepthUsers.size > 0)) return;
     this.mixedBands.clear();
     this.stockPlan = undefined;
     this.invalidatePathPlans();
@@ -1312,6 +1317,7 @@ class WebGLSceneBackend implements ISceneBackend {
     this.visibilityOwners.clear();
     this.overlapDirty.clear();
     this.overlapLimits = undefined;
+    this.effectDepthUsers.clear();
     this.depth = new SceneDepth();
     this.levels.clear();
     this.table = new ElementTable();
@@ -1341,6 +1347,7 @@ class WebGLSceneBackend implements ISceneBackend {
       const opacity = styleOpacity(style, sprite.part);
       const batch = this.spriteBatch(sprite);
       if (!batch) continue;
+      if (sprite.effect) this.effectDepthUsers.add(id);
       const sub = subBase + i;
       checkSub(sub, maxSub);
       let instances = groups.get(batch);
@@ -1360,7 +1367,6 @@ class WebGLSceneBackend implements ISceneBackend {
 
   private spriteBatch(sprite: TSprite): TBatch | undefined {
     const { image, effect } = sprite;
-    if (effect) this.preserveEffectDepth();
     if (!image.complete || !image.naturalWidth || !image.naturalHeight || this.rejectedSpriteImages.has(image))
       return undefined;
     let source = this.spriteImages.get(image);
@@ -1474,6 +1480,7 @@ class WebGLSceneBackend implements ISceneBackend {
   private encode(element: TSceneElement): void {
     const start = performance.now();
     const { id } = element;
+    if (this.effectDepthUsers.size) this.effectDepthUsers.delete(id);
     const before = this.mixedPlan || this.stockOrder ? this.pathInputsOf(id) : undefined;
     const primitives = bakeElementStyle(element.primitives, this.styleOf(element));
     const index = this.table.indexOf(id);
@@ -1860,6 +1867,8 @@ class WebGLSceneBackend implements ISceneBackend {
     const previous = this.pathGroupsOf.get(id);
     const translucent: TTranslucentWrite[] = [];
     for (const group of groups) {
+      // The two built-in programs and their clones never read or write absolute depth.
+      if (group.effect && !MIXED_EFFECT_PROGRAMS.has(group.effect.programKey)) this.effectDepthUsers.add(id);
       if (!previous?.has(group)) group.users++;
       const select = (_: TScenePrimitive, sub: number): boolean => groupOfSub[sub] === group;
       const overview =
@@ -1918,8 +1927,6 @@ class WebGLSceneBackend implements ISceneBackend {
    */
   private pathGroupOf(primitive: TPathPrimitive): TPathGroup {
     const effect = primitive.effect ? toPathEffect(primitive.effect.effect) : undefined;
-    // These two built-in fragments and their clones never read or write absolute depth.
-    if (effect && !MIXED_EFFECT_PROGRAMS.has(effect.programKey)) this.preserveEffectDepth();
     const pass: TPass = effect || isTranslucentPaint(primitive.stroke.color) ? "translucent" : "opaque";
     const strokeUnion = !effect && pass === "translucent" && turnedPolylineStrokes.has(primitive.segments);
     return this.pathGroupFor(pass, effect, primitive.effect, strokeUnion);
