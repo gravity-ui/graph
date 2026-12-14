@@ -405,6 +405,11 @@ export class InstanceRanges {
     return { kind: "range", spans, bytes };
   }
 
+  /** Retry a failed upload from the full live prefix on the next draw. */
+  public invalidateUpload(): void {
+    this.full = true;
+  }
+
   private clear(): void {
     this.full = false;
     this.dirtyStart = Infinity;
