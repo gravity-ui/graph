@@ -4,15 +4,17 @@ import { Graph } from "../../../packages/graph/src/graph";
 import { Block } from "../../../packages/graph/src/components/canvas/blocks/Block";
 import { grids, selection, position, primitives } from "./workload.mjs";
 import { instrument } from "./diagnostics.mjs";
+import { trajectory, glyphStats, editStamp } from "./visibility.mjs";
 
 const raf = () => new Promise((resolve) => requestAnimationFrame(resolve));
 async function settle() {
   for (let i = 0; i < 6; i++) await raf();
 }
 
-window.init = async ({ size, renderer, api, count, distribution, seed, scenario, diagnostic }) => {
+window.init = async (options) => {
+  const { size, renderer, api, count, distribution, seed, scenario, diagnostic, profile, motion, visualOnly } = options;
   const cols = grids[size].columns;
-  const scale = 7.6 / cols;
+  const scale = options.view === "detail" ? 1 : 7.6 / cols;
   const snapshot =
     diagnostic && renderer === "webgl"
       ? instrument(InstanceRanges, WebGLSceneBackend, DynamicBuffer, WebGL2RenderingContext.prototype)
@@ -21,7 +23,7 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
   class Composite extends Block {
     schematic() {
       builds++;
-      return (this.list = primitives(Number(this.state.id), this.state.meta?.tick ?? 0, scenario));
+      return (this.list = primitives(Number(this.state.id), this.state.meta?.tick ?? 0, scenario, profile));
     }
     detailed() {
       return this.list;
@@ -50,12 +52,19 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
   let draws = 0,
     renderMs = 0,
     firstMs;
+  let capture = false,
+    png,
+    drawEnd;
   const render = layer.render;
   layer.render = function (...args) {
     const t = performance.now();
     render.apply(this, args);
     renderMs += performance.now() - t;
     draws++;
+    if (profile) {
+      drawEnd = performance.now();
+      if (capture && draws === 1) png = layer.getBackend().gl.canvas.toDataURL();
+    }
     if (scene.$renderer.peek() === renderer && store.size >= size) firstMs ??= performance.now() - started;
   };
   graph.start();
@@ -80,7 +89,7 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
     });
     store.setStyle(id, styles[0]);
   }
-  graph.cameraService.set({ x: 10, y: 10, scale });
+  graph.cameraService.set({ x: profile ? 0 : 10, y: profile ? 0 : 10, scale });
   if (api === "store") for (let i = 0; i < size; i++) add(i, 0);
   if (renderer === "webgl") scene.setRenderer(renderer);
   for (let i = 0; i < 180 && scene.$renderer.peek() !== renderer && !states.includes("webgl-fallback"); i++)
@@ -96,6 +105,7 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
       states,
       draws,
       elements: store.size,
+      dpr: window.devicePixelRatio,
       width: canvas.width,
       height: canvas.height,
       scale: graph.cameraService.getCameraScale(),
@@ -120,7 +130,9 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
   }
   const extension = gl?.getExtension("WEBGL_debug_renderer_info");
   const gpu = extension && gl.getParameter(extension.UNMASKED_RENDERER_WEBGL);
+  const glyphs = () => (profile && diagnostic ? glyphStats(backend.glyphs) : {});
   const initial = {
+    ...glyphs(),
     ...check(),
     gpu,
     firstMs,
@@ -246,6 +258,7 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
     await settle();
     return {
       ...check(),
+      ...glyphs(),
       editMs,
       wallMs,
       builds,
@@ -254,5 +267,95 @@ window.init = async ({ size, renderer, api, count, distribution, seed, scenario,
       ...snapshot(),
     };
   };
+  let referencePass = 0;
+  if (profile && visualOnly)
+    window.reference = async ({ scale, ticks }) => {
+      // Rebuild the expected percentages at the same pixel coordinates, outside the trajectory.
+      graph.cameraService.set({ x: 0, y: 0, scale });
+      await settle();
+      const offset = 2800 * ++referencePass;
+      graph.updateEntities({
+        // Both the percentage (100) and progress bar (112) repeat after 2800 ticks.
+        blocks: ticks.map((tick, id) => ({ id: String(id), meta: { tick: tick + offset } })),
+      });
+      // Camera-only cycles can have identical content. Explicitly request a
+      // settled reference render even when the update caused no invalidation.
+      await settle();
+      draws = 0;
+      capture = true;
+      png = undefined;
+      layer.performRender();
+      for (let i = 0; i < 60 && !draws; i++) await raf();
+      capture = false;
+      check();
+      if (!png) throw Error("Missing marker reference");
+      return png;
+    };
+  if (profile)
+    window.visibilityRun = async () => {
+      const rows = [];
+      const plan = trajectory(options);
+      let prev = await raf();
+      snapshot();
+      performance.mark("composite-start");
+      for (const [f, s] of plan.entries()) {
+        const before = backend.stats.encodes;
+        draws = renderMs = builds = 0;
+        capture = visualOnly && s.capture;
+        png = undefined;
+        let blocks = [];
+        const start = performance.now();
+        if (s.update) {
+          const ids = selection(size, count, distribution, f, seed);
+          blocks = ids.map((i) => ({ id: String(i), meta: { tick: f + 1 } }));
+          graph.updateEntities({ blocks });
+        }
+        const edited = performance.now();
+        if (motion !== "update") {
+          if (s.scale === null) graph.zoomTo("center", { transition: 0 });
+          else graph.cameraService.set({ x: s.x, y: s.y, scale: s.scale });
+        }
+        const submitted = performance.now();
+        const now = await raf();
+        const { x, y, scale } = graph.cameraService.getCameraState();
+        if (
+          draws !== 1 ||
+          now <= prev ||
+          (s.scale !== null && (scale !== s.scale || x !== s.x || y !== s.y)) ||
+          (s.scale === null && !(scale > 0 && scale < 0.125)) ||
+          (capture && !png)
+        )
+          throw Error(JSON.stringify({ f, s, draws, x, y, scale, prev, now }));
+        const stats = backend.stats;
+        rows.push({
+          frame: f,
+          phase: s.phase,
+          x,
+          y,
+          scale,
+          dt: now - prev,
+          draws,
+          editMs: edited - start,
+          cameraMs: submitted - edited,
+          toDrawMs: drawEnd - start,
+          wallMs: performance.now() - start,
+          renderMs,
+          builds,
+          encodedPrimitives: stats.encodes - before,
+          drawCalls: stats.drawCalls,
+          uploadBytes: stats.lastUploadBytes,
+          uploadWrites: stats.lastUploadWrites,
+          ...glyphs(),
+          ...snapshot(),
+          edits: editStamp(blocks),
+          ...(png && { png }),
+        });
+        prev = now;
+      }
+      capture = false;
+      performance.mark("composite-end");
+      check();
+      return rows;
+    };
   return initial;
 };

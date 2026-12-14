@@ -1,21 +1,33 @@
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 import { parseArgs } from "node:util";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cases, grids } from "./workload.mjs";
+import { hash, provenance, sourceRoot } from "./provenance.mjs";
+import { device, expectedFrames, checkReference, visibilitySummary } from "./protocol.mjs";
+import { visibilityCase } from "./visibility.mjs";
 import { windows, validateGpu, validateCanvas } from "./metrics.mjs";
 
 const { values: args } = parseArgs({
   options: {
     ...Object.fromEntries(
-      ["out", "size", "count", "distribution", "scenario", "api", "renderer", "frames", "seed"].map((k) => [
-        k,
-        { type: "string" },
-      ])
+      [
+        "visibility",
+        "motion",
+        "view",
+        "route",
+        "out",
+        "size",
+        "count",
+        "distribution",
+        "scenario",
+        "api",
+        "renderer",
+        "frames",
+        "seed",
+      ].map((k) => [k, { type: "string" }])
     ),
     smoke: { type: "boolean" },
     matrix: { type: "boolean" },
@@ -52,16 +64,14 @@ async function traceGC(cdp, run) {
   return { rows, gc };
 }
 
-// Chromium can redact the driver version in the page while CDP reports it.
-const device = (name) => name.replace(/, (Unspecified Version|Version .*)\)$/, "");
-const suite = [...cases(args)];
+const suite = args.visibility !== undefined ? [visibilityCase(args)] : [...cases(args)];
+if (!args.visibility && (args.motion || args.view || args.route)) throw Error("Supply --visibility");
 if (!args.out) throw Error("Supply --out DIR");
 if (!suite.length) throw Error("Incompatible benchmark options");
 mkdirSync(args.out);
-const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-const revision = git("rev-parse", "HEAD");
-const dirty = !!git("status", "--porcelain", "--", "packages/graph");
+const sources = provenance();
 const bundle = await build({
+  absWorkingDir: sourceRoot,
   entryPoints: [join(import.meta.dirname, "page.mjs")],
   bundle: true,
   write: false,
@@ -80,12 +90,6 @@ const bundle = await build({
   ],
 });
 const script = bundle.outputFiles[0].text;
-const hash = (data) => createHash("sha256").update(data).digest("hex");
-// Keep the measurement protocol independent of the graph revision in the bundle.
-const sourceHash = (...files) =>
-  hash(JSON.stringify(files.map((file) => [file, readFileSync(join(import.meta.dirname, file), "utf8")])));
-const workloadHash = sourceHash("workload.mjs");
-const harnessHash = sourceHash("run.mjs", "page.mjs", "diagnostics.mjs", "metrics.mjs");
 const browser = await chromium.launch({
   channel: "chromium",
   args: [
@@ -101,10 +105,7 @@ try {
   validateGpu(gpu);
   if (suite.some((o) => o.renderer === "canvas")) validateCanvas(gpu.featureStatus["2d_canvas"], !!args["visual-only"]);
   const metadata = {
-    revision,
-    dirty,
-    workloadHash,
-    harnessHash,
+    ...sources,
     bundleHash: hash(script),
     browser: browser.version(),
     gpu: gpu.auxAttributes.glRenderer,
@@ -136,6 +137,53 @@ try {
       const initial = await page.evaluate((o) => window.init(o), options);
       if (options.renderer === "webgl" && (!initial.gpu || device(initial.gpu) !== device(metadata.gpu)))
         throw Error("Unexpected WebGL device " + JSON.stringify([metadata.gpu, initial.gpu]));
+      if (options.profile) {
+        const measured = () => page.evaluate(() => window.visibilityRun());
+        const { rows, gc } = options.diagnostic ? await traceGC(cdp, measured) : { rows: await measured() };
+        const post = await memory();
+        const replay = await page.evaluate(() => window.lifecycle("replay"));
+        if (errors.length) throw Error(errors.join("\n"));
+        const summary = options.visualOnly ? undefined : visibilitySummary(rows);
+        if (options.visualOnly) {
+          for (const { frame, capture, marker, ticks } of expectedFrames(options)) {
+            if (!capture) continue;
+            const row = rows[frame];
+            const bytes = Buffer.from(row.png.split(",")[1], "base64");
+            row.image = hash(bytes);
+            writeFileSync(join(args.out, frame + "-" + row.phase + ".png"), bytes);
+            delete row.png;
+            if (marker) {
+              row.marker = marker;
+              const ref = await page.evaluate((state) => window.reference(state), { ticks, scale: row.scale });
+              const reference = Buffer.from(ref.split(",")[1], "base64");
+              row.reference = hash(reference);
+              writeFileSync(join(args.out, frame + "-reference.png"), reference);
+              checkReference(row, bytes, reference);
+            }
+          }
+        }
+        if (errors.length) throw Error(errors.join("\n"));
+        writeFileSync(
+          join(args.out, "visibility.json"),
+          JSON.stringify(
+            {
+              metadata,
+              options,
+              grid: grids[options.size],
+              initial,
+              rows,
+              gc,
+              summary,
+              memory: { empty, post },
+              replay,
+            },
+            null,
+            2
+          )
+        );
+        console.log(options.profile, options.motion, rows.length, "frames");
+        continue;
+      }
       const run = (n) => page.evaluate((n) => window.run(n), n);
       const first = await run(16);
       const warm = await memory();
