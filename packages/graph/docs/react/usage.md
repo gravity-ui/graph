@@ -53,10 +53,20 @@ import { GraphCanvas } from "@gravity-ui/graph-react";
 
 - **`graph`** (required): The Graph instance to render
 - **`renderBlock`** (optional): Function to render custom block components
+- **`preserveBlockDomOrder`** (optional, defaults to `false`) keeps the relative DOM order of blocks that remain mounted when the viewport list changes.
 - **`className`** (optional): CSS class for the main container
 - **`blockListClassName`** (optional): CSS class applied to the blocks container layer
 - **`reactLayerRef`** (optional): Ref to access the ReactLayer instance directly
 - **Event callbacks** such as `onClick`, `onPress` and `onCameraChange` receive graph events. Attach native DOM handlers to the corresponding HTML element. Subscribe to plugin events by name with `useGraphEvent`.
+
+Enable `preserveBlockDomOrder` on `GraphCanvas` to avoid moving existing HTML cards during a pan.
+Moving a focused card can fire a native blur event even when React restores focus. New cards keep their
+positions in the viewport query. For example, when the list changes from `[A, B, C]` to `[C, X, B]`,
+React renders `[B, X, C]`.
+
+`GraphBlock` uses scene ranks for stacking. Leave this option off if custom cards depend on sibling order
+for stacking or if Tab order must be independent of the pan path. Cards leaving the viewport margin or
+the detailed level still unmount.
 
 ### GraphBlock
 

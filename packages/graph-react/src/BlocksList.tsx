@@ -12,6 +12,11 @@ export type TRenderBlockFn = <T extends TBlock>(graphObject: Graph, block: T) =>
 export type TBlockListProps = {
   graphObject: Graph;
   renderBlock: TRenderBlockFn;
+  /**
+   * Keep the relative DOM order of retained keys when the list changes. Defaults to false.
+   * Use with independently stacked cards (GraphBlock). Tab order may depend on the pan path.
+   */
+  preserveBlockDomOrder?: boolean;
 };
 
 export type TBlockProps = {
@@ -28,13 +33,6 @@ export const Block: React.FC<TBlockProps> = memo((props: TBlockProps) => {
   return props.renderBlock(props.graphObject, block, props.blockState);
 });
 
-/**
- * Optimized comparison using Set instead of map.sort + lodash.isEqual
- * For proof that Set is faster than map.sort + lodash.isEqual run `node benchmarks/blocklist-comparison.bench.js`
- *
- * Note: lodash.isEqual is more memory-efficient for large lists, but we expect no more than 100 blocks
- * in detailed view, where Set-based comparison significantly outperforms map.sort + lodash.isEqual
- */
 /** Preparation of the views that take over at the detailed level. */
 type TRenderHandover = {
   /** Whether a list was requested for this handover and is awaiting commit. */
@@ -51,7 +49,34 @@ const hasBlockListChanged = (newStates: BlockState<TBlock>[], oldStates: BlockSt
   return newStates.some((state) => !previous.has(state));
 };
 
-export const BlocksList = memo(function BlocksList({ renderBlock, graphObject }: TBlockListProps) {
+/**
+ * A viewport query reports membership in spatial index traversal order. Keep the mounted keys in DOM order,
+ * but take their current states (a delete and add can reuse the key). Keep entering keys at their query indices.
+ * GraphBlock uses the scene rank for stacking, independently of sibling order.
+ */
+function preserveMountedOrder(mounted: readonly BlockState[], next: BlockState[]): BlockState[] {
+  if (!mounted.length || !next.length) return next;
+  const incoming = new Map<BlockState["id"], BlockState>();
+  for (const state of next) incoming.set(state.id, state);
+  if (incoming.size !== next.length) return next;
+  const retained: BlockState[] = [];
+  for (const { id } of mounted) {
+    const current = incoming.get(id);
+    if (current) {
+      retained.push(current);
+      incoming.delete(id);
+    }
+  }
+  // Only entering keys remain in incoming. Fill the other slots with the current states in mounted order.
+  let index = 0;
+  return next.map((state) => (incoming.has(state.id) ? state : retained[index++]));
+}
+
+export const BlocksList = memo(function BlocksList({
+  renderBlock,
+  graphObject,
+  preserveBlockDomOrder,
+}: TBlockListProps) {
   const [blockStates, setBlockStates] = useState<BlockState<TBlock>[]>([]);
   const [graphState, setGraphState] = useCompareState(graphObject.state);
   /** The list last asked for: the scene change compares the blocks in view with it. */
@@ -127,10 +152,24 @@ export const BlocksList = memo(function BlocksList({ renderBlock, graphObject }:
     });
   }, [graphObject, finishHandover, setGraphState]);
 
+  // A pan and a detailed transition can be requested together but commit separately. Derive the
+  // order in React so each render sees the last committed list and skips superseded requests.
+  const [order, setOrder] = useState<{ query: BlockState[]; states: BlockState[] }>();
+  if (preserveBlockDomOrder && order?.query !== blockStates) {
+    setOrder({ query: blockStates, states: preserveMountedOrder(order?.states ?? [], blockStates) });
+    return null;
+  }
+  // When the option is turned off, switch back to query order on the next list change.
+  if (!preserveBlockDomOrder && order && order.query !== blockStates) {
+    setOrder(undefined);
+    return null;
+  }
+  const states = order?.states ?? blockStates;
+
   return (
     <div>
       {graphState === GraphState.READY &&
-        blockStates.map((blockState) => {
+        states.map((blockState) => {
           return (
             <Block
               key={entityKey("block", blockState.id)}
