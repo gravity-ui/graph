@@ -74,9 +74,10 @@ export class ReactLayer extends Layer<TReactLayerProps, TReactLayerContext> {
   /**
    * Renders React components inside the layer's HTML element using React Portal
    * @param renderBlock Function to render a block component
+   * @param preserveBlockDomOrder Keep mounted keys in DOM order on a list change.
    * @returns React Portal with BlocksList component
    */
-  public renderPortal(renderBlock?: TRenderBlockFn) {
+  public renderPortal(renderBlock?: TRenderBlockFn, preserveBlockDomOrder?: boolean) {
     const html = this.getHTML();
     if (!html || !renderBlock) {
       return null;
@@ -85,7 +86,8 @@ export class ReactLayer extends Layer<TReactLayerProps, TReactLayerContext> {
     return createPortal(
       React.createElement(BlocksList, {
         graphObject: this.context.graph,
-        renderBlock: renderBlock,
+        renderBlock,
+        preserveBlockDomOrder,
       }),
       html,
       "graph-blocks-list"

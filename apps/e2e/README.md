@@ -47,6 +47,13 @@ pnpm run test:e2e -- block-click
 
 With `e2e:dev`, run `pnpm run test:e2e:ui` in another terminal.
 
+### HTML block pan regression
+
+Run `pnpm --filter @gravity-ui/graph-e2e exec playwright test block-dom-order --workers=1 --repeat-each=4` to compare the same camera path
+with `preserveBlockDomOrder` off and on. Each run attaches `block-pan.json` to the Playwright report.
+The test checks DOM mutations and focus. Compare rAF frequency, mean, p50 and p95 frame intervals on the
+same machine. They measure callback timing in the E2E bundle and can vary with display and CPU load.
+
 ## Example
 
 ```typescript

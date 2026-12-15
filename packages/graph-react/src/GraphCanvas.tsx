@@ -14,7 +14,7 @@ import { useFn } from "./utils/hooks/useFn";
 
 import "./graph-canvas.css";
 
-export type GraphProps = Pick<Partial<TBlockListProps>, "renderBlock"> &
+export type GraphProps = Pick<Partial<TBlockListProps>, "renderBlock" | "preserveBlockDomOrder"> &
   Partial<TGraphEventCallbacks> & {
     className?: string;
     blockListClassName?: string;
@@ -28,6 +28,7 @@ export function GraphCanvas({
   className,
   blockListClassName,
   renderBlock,
+  preserveBlockDomOrder,
   reactLayerRef,
   children,
   ...cbs
@@ -74,7 +75,7 @@ export function GraphCanvas({
     <GraphContextProvider graph={graph}>
       <div className={cn("graph-wrapper", className)}>
         <div className="graph-canvas" ref={containerRef}>
-          {graph && reactLayer && reactLayer.renderPortal(renderBlock)}
+          {graph && reactLayer && reactLayer.renderPortal(renderBlock, preserveBlockDomOrder)}
         </div>
         {children}
       </div>
