@@ -46,21 +46,24 @@ async function pan(page: Page, preserveBlockDomOrder: boolean) {
     const graph = window.graph;
     const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const move = (step: number) => graph.cameraService.set({ x: -960 - step * 20, y: -640, scale: 1 });
-    const cards = () => Array.from(document.querySelectorAll<HTMLInputElement>("input[data-id]"));
+    const mountedIds = () =>
+      new Set(Array.from(document.querySelectorAll<HTMLInputElement>("input[data-id]"), (el) => el.dataset.id));
     const settle = async () => {
       const expected = new Set(
         graph.getComponentsInViewport([window.GraphModule.CanvasBlock]).map((b) => b.connectedState.id)
       );
       for (let attempt = 0; attempt < 120; attempt++) {
         await frame();
-        const ids = new Set(cards().map((el) => el.dataset.id));
+        const ids = mountedIds();
         if (expected.size > 0 && ids.size === expected.size && Array.from(ids).every((id) => id && expected.has(id))) {
           return expected;
         }
       }
-      throw new Error("HTML blocks did not match the viewport");
+      throw new Error(`Expected ${expected.size} viewport blocks, found ${mountedIds().size} mounted`);
     };
 
+    // READY can precede registration of the initial hit boxes.
+    await new Promise<void>((resolve) => graph.runAfterGraphReady(resolve));
     move(0);
     const before = await settle();
     // Row 10, column 15 stays on screen for the entire horizontal pan.
@@ -91,7 +94,13 @@ async function pan(page: Page, preserveBlockDomOrder: boolean) {
       intervals.push(now - last);
       last = now;
     }
+    // Check the screen before giving React extra frames to fill the offscreen margin.
+    const { x, y, width, height } = graph.cameraService.getRelativeViewportRect();
+    const visible = graph.getElementsOverRect({ x: -x, y: -y, width, height }, [window.GraphModule.CanvasBlock]);
+    const mounted = mountedIds();
+    const missingVisibleIds = visible.map((block) => String(block.connectedState.id)).filter((id) => !mounted.has(id));
     const after = await settle();
+    const settleMs = performance.now() - last;
     observer.disconnect();
 
     // A one-way pan shorter than one viewport crosses each entering or leaving column only once.
@@ -104,6 +113,9 @@ async function pan(page: Page, preserveBlockDomOrder: boolean) {
       left,
       added,
       removed,
+      visible: visible.length,
+      missingVisibleIds,
+      settleMs,
       blurs,
       focused: document.activeElement === input,
       selection: [input.selectionStart, input.selectionEnd],
@@ -128,6 +140,9 @@ test("panning only inserts and removes blocks crossing the viewport margin", asy
   expect(stable.left).toBeGreaterThan(0);
   expect(stable.entered).toBe(baseline.entered);
   expect(stable.left).toBe(baseline.left);
+  // The final screen covers eight rows and eight columns of the grid.
+  expect(stable.visible).toBe(64);
+  expect(stable.missingVisibleIds).toEqual([]);
   expect(stable.added).toBe(stable.entered);
   expect(stable.removed).toBe(stable.left);
   expect(stable.blurs).toBe(0);

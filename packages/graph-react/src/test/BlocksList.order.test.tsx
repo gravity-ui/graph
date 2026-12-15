@@ -31,13 +31,14 @@ describe("BlocksList DOM order", () => {
     graph.scheduler.performUpdate();
   };
   const mount = (enabled?: boolean) => {
-    const view = render(
+    const list = (preserveBlockDomOrder?: boolean) => (
       <BlocksList
         graphObject={graph}
-        preserveBlockDomOrder={enabled}
+        preserveBlockDomOrder={preserveBlockDomOrder}
         renderBlock={(_, current) => <input aria-label={current.name} />}
       />
     );
+    const view = render(list(enabled));
     frames();
     const parent = view.container.firstElementChild;
     if (!parent) throw new Error("Missing list");
@@ -51,7 +52,7 @@ describe("BlocksList DOM order", () => {
           addedNodes[0] ? "+" : "-",
           ((addedNodes[0] || removedNodes[0]) as Element).getAttribute("aria-label"),
         ]);
-    return { ...view, order, mutations };
+    return { ...view, order, mutations, setEnabled: (value: boolean) => view.rerender(list(value)) };
   };
 
   beforeEach(() => {
@@ -139,6 +140,41 @@ describe("BlocksList DOM order", () => {
       request("b", "a", 1, "1");
     });
     expect(mutations()).toEqual([]);
+    unmount();
+  });
+
+  it("preserves the order committed by a pan before a pending detailed transition", () => {
+    ids = ["a", "b"];
+    const { getByLabelText, mutations, unmount } = mount(true);
+    const input = getByLabelText("string-a");
+    input.focus();
+    act(() => {
+      request("a", "b", "c");
+      // Re-enter detailed before React commits the pan. The two updates have different priorities.
+      graph.cameraService.set({ scale: 0.5 });
+      graph.cameraService.set({ scale: 1 });
+      request("c", "b", "a", 1);
+    });
+    expect(mutations()).toEqual([
+      ["+", "string-c"],
+      ["+", "number-1"],
+    ]);
+    expect(document.activeElement).toBe(input);
+    unmount();
+  });
+
+  it("resumes query order on the next list change after the option is disabled", () => {
+    const { order, mutations, setEnabled, unmount } = mount(true);
+    act(() => request("b", "c", "a"));
+    expect(order()).toEqual(["string-a", "string-c", "string-b"]);
+    mutations();
+    setEnabled(false);
+    expect(mutations()).toEqual([]);
+    act(() => request("b", "a"));
+    expect(order()).toEqual(["string-b", "string-a"]);
+    setEnabled(true);
+    act(() => request("a", "c", "b"));
+    expect(order()).toEqual(["string-b", "string-c", "string-a"]);
     unmount();
   });
 });

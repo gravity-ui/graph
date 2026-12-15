@@ -51,8 +51,10 @@ With `e2e:dev`, run `pnpm run test:e2e:ui` in another terminal.
 
 Run `pnpm --filter @gravity-ui/graph-e2e exec playwright test block-dom-order --workers=1 --repeat-each=4` to compare the same camera path
 with `preserveBlockDomOrder` off and on. Each run attaches `block-pan.json` to the Playwright report.
-The test checks DOM mutations and focus. Compare rAF frequency, mean, p50 and p95 frame intervals on the
-same machine. They measure callback timing in the E2E bundle and can vary with display and CPU load.
+The test checks DOM mutations, focus and whether every on-screen card is mounted at the last pan step.
+`settleMs` measures the time from that step until the full viewport including its margin is verified.
+Compare rAF frequency, mean, p50 and p95 frame intervals on the same machine. They measure callback
+timing in the E2E bundle and can vary with display and CPU load.
 
 ## Example
 

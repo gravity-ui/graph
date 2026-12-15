@@ -54,25 +54,22 @@ const hasBlockListChanged = (newStates: BlockState<TBlock>[], oldStates: BlockSt
  * but take their current states (a delete and add can reuse the key). Keep entering keys at their query indices.
  * GraphBlock uses the scene rank for stacking, independently of sibling order.
  */
-function preserveMountedOrder(mounted: readonly BlockState[], next: BlockState[]): void {
-  if (!mounted.length || !next.length) return;
+function preserveMountedOrder(mounted: readonly BlockState[], next: BlockState[]): BlockState[] {
+  if (!mounted.length || !next.length) return next;
   const incoming = new Map<BlockState["id"], BlockState>();
   for (const state of next) incoming.set(state.id, state);
-  if (incoming.size !== next.length) return;
+  if (incoming.size !== next.length) return next;
   const retained: BlockState[] = [];
-  for (const previous of mounted) {
-    const id = previous.id;
+  for (const { id } of mounted) {
     const current = incoming.get(id);
     if (current) {
       retained.push(current);
       incoming.delete(id);
     }
   }
-  // Only the new keys remain in incoming. Fill the other slots of this fresh query in mounted order.
+  // Only entering keys remain in incoming. Fill the other slots with the current states in mounted order.
   let index = 0;
-  for (let i = 0; i < next.length; i++) {
-    if (!incoming.has(next[i].id)) next[i] = retained[index++];
-  }
+  return next.map((state) => (incoming.has(state.id) ? state : retained[index++]));
 }
 
 export const BlocksList = memo(function BlocksList({
@@ -84,12 +81,6 @@ export const BlocksList = memo(function BlocksList({
   const [graphState, setGraphState] = useCompareState(graphObject.state);
   /** The list last asked for: the scene change compares the blocks in view with it. */
   const requestedStates = useRef(blockStates);
-  // An intermediate request may never commit. Track the DOM at layout time, separately from the passive
-  // effect below that waits for the children's delegation effects before finishing a handover.
-  const mountedStates = useRef(blockStates);
-  useLayoutEffect(() => {
-    mountedStates.current = blockStates;
-  }, [blockStates]);
   const committedStates = useRef(blockStates);
   const renderHandover = useRef<TRenderHandover | undefined>(undefined);
 
@@ -139,7 +130,6 @@ export const BlocksList = memo(function BlocksList({
     // The handover waits for the first requested list. A newer list cancels that preparation.
     if (handover?.waitsForList) finishHandover();
     else if (handover) handover.waitsForList = true;
-    if (preserveBlockDomOrder) preserveMountedOrder(mountedStates.current, next);
     requestedStates.current = next;
     // The scene still draws these blocks until their HTML commits. React can yield to camera and input
     // while preparing the first detailed list. Removing an old list stays urgent.
@@ -162,10 +152,24 @@ export const BlocksList = memo(function BlocksList({
     });
   }, [graphObject, finishHandover, setGraphState]);
 
+  // A pan and a detailed transition can be requested together but commit separately. Derive the
+  // order in React so each render sees the last committed list and skips superseded requests.
+  const [order, setOrder] = useState<{ query: BlockState[]; states: BlockState[] }>();
+  if (preserveBlockDomOrder && order?.query !== blockStates) {
+    setOrder({ query: blockStates, states: preserveMountedOrder(order?.states ?? [], blockStates) });
+    return null;
+  }
+  // When the option is turned off, switch back to query order on the next list change.
+  if (!preserveBlockDomOrder && order && order.query !== blockStates) {
+    setOrder(undefined);
+    return null;
+  }
+  const states = order?.states ?? blockStates;
+
   return (
     <div>
       {graphState === GraphState.READY &&
-        blockStates.map((blockState) => {
+        states.map((blockState) => {
           return (
             <Block
               key={entityKey("block", blockState.id)}
