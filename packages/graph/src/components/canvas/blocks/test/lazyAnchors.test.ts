@@ -185,7 +185,7 @@ describe("lazily created anchors", () => {
     expect(graph.getElementsOverRect(rect)).toEqual([view("a")]);
   });
 
-  it("asks only the blocks in view, with one search of the hit-test index per camera change", () => {
+  it("requests only visible blocks and skips levels without anchors", () => {
     graph = startAnchoredGraph([anchored("near", 100), anchored("next", 600), anchored("far", 5000)], FAR);
     anchorViewStats.reset();
     anchorViewStats.enabled = true;
@@ -206,6 +206,86 @@ describe("lazily created anchors", () => {
     anchorViewStats.reset();
     graph.cameraService.set({ x: -20 });
     expect(anchorViewStats.runs).toBe(0);
+  });
+
+  it("reuses a warm view across pan and zoom but still creates anchors on the first frame at the edge", () => {
+    graph = startAnchoredGraph([anchored("near", 100), anchored("edge", 2180), anchored("far", 5000)], NEAR);
+    lookAt(5, 0, NEAR);
+    frames();
+    const search = jest.spyOn(graph.hitTest, "testBox");
+    const request = jest.spyOn(Block.prototype, "requestAnchors");
+    lookAt(10, 0, NEAR);
+    lookAt(20, 0, NEAR);
+    lookAt(20, 0, 0.51);
+    frames();
+    expect(search).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(anchorOf("edge", "in")).toBeUndefined();
+
+    lookAt(175, 0, NEAR); // Only the look of the left anchor crosses the right edge.
+    frames(1);
+    expect(anchorOf("edge", "in")).toBeInstanceOf(Anchor);
+    expect(anchorOf("far", "in")).toBeUndefined();
+    lookAt(4900, 0, NEAR);
+    frames(1);
+    expect(anchorOf("far", "in")).toBeInstanceOf(Anchor);
+  });
+
+  it("keeps the region after indexing new anchors and leaves custom requests in control", () => {
+    class CustomBlock extends Block {
+      public override requestAnchors(): boolean {
+        return super.requestAnchors();
+      }
+    }
+    const custom = jest.spyOn(CustomBlock.prototype, "requestAnchors");
+    graph = startAnchoredGraph([anchored("a", 100), anchored("b", 2100), anchored("c", 5000, 100, "custom")], NEAR, {
+      blockComponents: { custom: CustomBlock },
+    });
+    lookAt(5, 0, NEAR);
+    lookAt(150, 0, NEAR);
+    frames();
+    expect(anchorOf("b", "out")).toBeInstanceOf(Anchor);
+    const search = jest.spyOn(graph.hitTest, "testBox");
+    lookAt(160, 0, NEAR);
+    expect(search).not.toHaveBeenCalled();
+    expect(custom).not.toHaveBeenCalled();
+
+    lookAt(4900, 0, NEAR);
+    frames();
+    expect(anchorOf("c", "out")).toBeInstanceOf(Anchor);
+    custom.mockClear();
+    lookAt(4910, 0, NEAR);
+    expect(custom).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not keep a stale empty region after a bulk load of hit boxes", () => {
+    graph = startAnchoredGraph([anchored("edge", 2100)], NEAR);
+    const edge = view("edge");
+    graph.hitTest.clear();
+    lookAt(5, 0, NEAR);
+    graph.hitTest.load([edge.hitBox]);
+    lookAt(150, 0, NEAR);
+    frames(1);
+    expect(anchorOf("edge", "in")).toBeInstanceOf(Anchor);
+  });
+
+  it("finds a block moved into the cached margin and rechecks replaced anchor lists", () => {
+    graph = startAnchoredGraph([anchored("a", 100), anchored("b", 5000)], NEAR);
+    lookAt(5, 0, NEAR);
+    graph.api.updateBlock({ id: "b", x: 2100 });
+    frames();
+    expect(anchorOf("b", "out")).toBeUndefined();
+    lookAt(150, 0, NEAR);
+    frames();
+    expect(anchorOf("b", "out")).toBeInstanceOf(Anchor);
+
+    lookAt(0, 0, NEAR);
+    graph.api.updateBlock({ id: "b", anchors: [{ id: "other", type: "OUT", blockId: "b" }] });
+    frames();
+    expect(anchorOf("b", "other")).toBeUndefined();
+    lookAt(150, 0, NEAR);
+    frames(1);
+    expect(anchorOf("b", "other")).toBeInstanceOf(Anchor);
   });
 
   it("sets the view test up when the block container mounts and disposes it when it unmounts", () => {
@@ -306,6 +386,45 @@ describe("lazily created anchors", () => {
       expect(Boolean(anchorOf("a", "out"))).toBe(scale === NEAR);
     }
   );
+
+  it("keeps the stock route on an anchor handoff but still notifies geometry subscribers and follows moves", () => {
+    const blocks = [anchored("a", 100), anchored("b", 600)];
+    graph = startAnchoredGraph(blocks, FAR);
+    graph.setEntities({ blocks, connections: abConnection });
+    frames();
+    const connection = graph.rootStore.connectionsList.getConnectionState("ab");
+    const line = connection?.getViewComponent();
+    if (!connection || !line) throw new Error("Missing connection");
+    const changed = jest.fn();
+    const unsubscribe = connection.$geometry.subscribe(changed);
+    changed.mockClear();
+    const update = jest.spyOn(line, "prepareUpdate");
+    const initial = line.connectionPoints;
+    try {
+      graph.cameraService.set({ scale: NEAR });
+      frames();
+      expect(connection.$sourcePortState.peek().owner).toBeInstanceOf(Anchor);
+      expect(connection.$targetPortState.peek().owner).toBeInstanceOf(Anchor);
+      expect(changed).toHaveBeenCalledWith(endpoints);
+      expect(update).not.toHaveBeenCalled();
+      expect(line.connectionPoints).toBe(initial);
+      expect(graph.getElementOverPoint({ x: 450, y: 188 })).toBe(line);
+
+      graph.api.updateBlock({ id: "a", x: 125 });
+      frames();
+      expect(line.connectionPoints).toEqual([{ x: 325, y: 188 }, endpoints[1]]);
+      graph.updateSettings({ useBlocksAnchors: false });
+      frames();
+      expect(line.connectionPoints).toBeUndefined();
+      expect(graph.getElementOverPoint({ x: 450, y: 188 })).not.toBe(line);
+      graph.updateSettings({ useBlocksAnchors: true });
+      frames();
+      expect(line.connectionPoints).toEqual([{ x: 325, y: 188 }, endpoints[1]]);
+      expect(graph.getElementOverPoint({ x: 450, y: 188 })).toBe(line);
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it("draws anchor connections of a graph that starts with useBlocksAnchors off", () => {
     graph = startAnchoredGraph([anchored("a", 100), anchored("b", 600)], NEAR, { useBlocksAnchors: false });

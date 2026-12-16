@@ -723,6 +723,22 @@ export class BlockConnection<T extends TConnection = TConnection>
     if (previousLabels !== this.shape?.labels) this.syncLabelSubscription(props);
   }
 
+  /**
+   * Mounting a lazy anchor transfers its port from the block and emits $geometry again. Only the built-in
+   * route and line depend solely on coordinates here. Visibility, property and data changes have their own updates.
+   */
+  protected override canReuseRoute(current: [TPoint, TPoint], next: [TPoint, TPoint]): boolean {
+    return (
+      this.constructor === BlockConnection &&
+      BlockConnection.geometry === blockGeometry &&
+      this.line.constructor === SceneLine &&
+      Object.is(current[0].x, next[0].x) &&
+      Object.is(current[0].y, next[0].y) &&
+      Object.is(current[1].x, next[1].x) &&
+      Object.is(current[1].y, next[1].y)
+    );
+  }
+
   /** Runs `static geometry` on the endpoints, props and data of the connection; undefined without endpoints. */
   private computeGeometry(props: TConnectionProps): TConnectionGeometry | undefined {
     if (!this.connectionPoints) return undefined;
