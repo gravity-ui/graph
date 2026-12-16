@@ -146,6 +146,10 @@ describe("React wrappers", () => {
     act(() => graph.selectionService.select("block", ["c1"], ESelectionStrategy.REPLACE));
     expect(el.classList.contains("selected")).toBe(true);
     expect(el.classList.contains("graph-tag-selected")).toBe(true);
+    act(() => graph.api.unsetSelection());
+    expect(el.classList.contains("selected")).toBe(false);
+    expect(el.classList.contains("graph-tag-selected")).toBe(false);
+    expect(el.classList.contains("graph-tag-running")).toBe(true);
 
     const blockContainer = el.parentElement as HTMLElement;
     expect(blockContainer.style.getPropertyValue("--graph-block-geometry-width")).not.toBe("");

@@ -36,7 +36,7 @@ export class GraphBlockPO {
   }
 
   public async isSelected(): Promise<boolean> {
-    return this.graph.evaluate((graph, blockId) => graph.blocks.getBlockState(blockId)?.selected ?? false, this.id);
+    return this.graph.evaluate((graph, blockId) => graph.blocks.getBlockState(blockId)?.isSelected() ?? false, this.id);
   }
 
   public async click(options?: GraphClickOptions): Promise<void> {

@@ -144,7 +144,7 @@ function setup() {
         Math.abs(b.y - initial[i][1] - (member ? dy : 0)) > 0.001
       );
     });
-    if (wrong.length || (expectMoved && Math.hypot(dx, dy) < 2) || !members.every((b) => b.$selected.peek())) {
+    if (wrong.length || (expectMoved && Math.hypot(dx, dy) < 2) || !members.every((b) => (b.isSelected?.() ?? b.$selected.peek()))) {
       throw new Error("Incorrect group drag: " + JSON.stringify({ dx, dy, wrong: wrong.map((b) => b.id).slice(0, 5) }));
     }
     return [dx, dy];

@@ -176,7 +176,7 @@ test.describe("Touch tap", () => {
     await graphPO.waitForFrames(3);
 
     const isSelected = await page.evaluate(() => {
-      return window.graph.blocks.getBlockState("block-1")?.selected ?? false;
+      return window.graph.blocks.getBlockState("block-1")?.isSelected() ?? false;
     });
 
     expect(isSelected).toBe(true);

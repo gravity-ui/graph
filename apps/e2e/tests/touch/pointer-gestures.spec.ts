@@ -94,7 +94,7 @@ test("touch pans over an unselected block and drags it after a tap while a mouse
   const block = () =>
     graph.evaluate((g) => {
       const state = g.blocks.getBlockState("source")!;
-      return { x: state.x, y: state.y, selected: state.selected };
+      return { x: state.x, y: state.y, selected: state.isSelected() };
     });
   const swipe = async (from: Point) => {
     const to = { x: from.x + 30, y: from.y + 10 };

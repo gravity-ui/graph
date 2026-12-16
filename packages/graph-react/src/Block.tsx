@@ -186,7 +186,8 @@ function GraphBlockInner<T extends TBlock>(
   const blockComponents = useSignal(graph.rootStore.settings.$blockComponents);
   const blockClass: TStyleTarget = blockComponents[block.is] || CanvasBlock;
   const entityStyle = useEntityStyle(graph, { type: "block", id: block.id }, blockClass, "graph-block");
-  const selected = state?.$selected.value;
+  // useEntityStyle already subscribes to this block's tags, including selectedTag.
+  const selected = state?.isSelected();
 
   const wrapperClassNames = useMemo(() => {
     return cn("graph-block-wrapper", className, selected ? "selected" : "", entityStyle.className);

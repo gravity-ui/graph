@@ -1,6 +1,6 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import { hoveredTag } from "../../../../services/tags/builtinTags";
+import { hoveredTag, selectedTag } from "../../../../services/tags/builtinTags";
 import type { AnchorState } from "../../../../store/anchor/Anchor";
 import { anchorEntityId } from "../../../../store/anchor/anchorEntityId";
 import { createAnchorPortId } from "../../../../store/connection/port/utils";
@@ -169,7 +169,7 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     expect(blockView?.getPorts().some((each) => each.id === createAnchorPortId("a", "in"))).toBe(false);
   });
 
-  it("follows the selection through the new state only (the old state's subscription is gone)", () => {
+  it("uses the new state and its selection tag without mirroring it on the stock anchor", () => {
     start();
     const component = viewOf("a", "out");
     readd([IN, OUT]);
@@ -177,8 +177,9 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     const setState = jest.spyOn(component as unknown as { setState(state: object): void }, "setState");
     graph.rootStore.blocksList.setAnchorSelection("a", "out", true);
     frames();
-    expect(component.state.selected).toBe(true);
-    expect(setState.mock.calls.filter(([state]) => "selected" in state)).toHaveLength(1);
+    expect(component.state).not.toHaveProperty("selected");
+    expect(component.connectedState.$selected.peek()).toBe(true);
+    expect(setState.mock.calls.filter(([state]) => "selected" in state)).toHaveLength(0);
   });
 
   it("toggles the new state's selection on a click through GraphLayer", () => {
@@ -198,9 +199,10 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     };
     click();
     expect(stateOf("a", "out").$selected.value).toBe(true);
-    expect(component.state.selected).toBe(true);
+    expect(graph.scene.tags.peekOf("anchor", component.getEntityId()).has(selectedTag)).toBe(true);
     click();
     expect(stateOf("a", "out").$selected.value).toBe(false);
+    expect(graph.scene.tags.peekOf("anchor", component.getEntityId()).has(selectedTag)).toBe(false);
   });
 
   it("accepts a drag that starts on it, and the drag moves the new block state", () => {

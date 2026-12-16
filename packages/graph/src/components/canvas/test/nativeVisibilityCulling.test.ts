@@ -246,7 +246,7 @@ describe("Native viewport traversal through Graph", () => {
     graph.api.selectBlocks(["first"], true);
     frames(3);
 
-    expect(view("first").state.selected).toBe(true);
+    expect(view("first").isSelected()).toBe(true);
     expect(view("first").zIndex).toBeGreaterThan(view("second").zIndex);
     expect(graph.scene.compareOrder(view("first"), view("second"))).toBeGreaterThan(0);
     expect(graph.getElementOverPoint({ x: 50_050, y: 50_050 }, [Block])).toBe(view("first"));

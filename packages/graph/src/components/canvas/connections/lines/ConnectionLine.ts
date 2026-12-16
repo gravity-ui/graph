@@ -102,8 +102,10 @@ export abstract class ConnectionLine<C extends BlockConnection<TConnection> = Bl
    * A `SceneLine` gives an effect the line's own color back: the effect shows the selection.
    */
   protected withInteraction<S extends TLineStroke>(stroke: S, state: TBaseConnectionState): S {
-    if (!state.hovered && !state.selected) return stroke;
-    const color = state.selected ? getSelectionColor(this.connection, state) : stroke.color;
+    // A stock scene element retains its base stroke across changes of selectedTag.
+    const selected = !this.connection.usesSceneSelection && this.connection.isSelected();
+    if (!state.hovered && !selected) return stroke;
+    const color = selected ? getSelectionColor(this.connection, state) : stroke.color;
     return { ...stroke, color, width: stroke.width + 2 };
   }
 

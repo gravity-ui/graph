@@ -5,7 +5,7 @@ import { TMeasureTextOptions } from "../../../utils/functions/text";
 import { TTExtRect, renderText } from "../../../utils/renderers/text";
 
 import { Block } from "./Block";
-import type { TBlock, TBlockComponentState, TBlockProps, TBlockViewOptions } from "./Block";
+import type { TBlock, TBlockProps, TBlockViewOptions } from "./Block";
 
 /** The legacy block draws on the GraphLayer canvas. Its empty scene element orders the block for hit testing. */
 const NO_PRIMITIVES: readonly TScenePrimitive[] = Object.freeze([]);
@@ -27,6 +27,8 @@ export class LegacyCanvasBlock<T extends TBlock = TBlock, Props extends TBlockPr
 
   /** @internal Marks the class for the development check of imperative members in `Block` subclasses. */
   public static readonly legacyCanvas = true;
+
+  public static override readonly selectionAffectsPrimitives: boolean = true;
 
   protected shouldRenderText = false;
 
@@ -55,7 +57,7 @@ export class LegacyCanvasBlock<T extends TBlock = TBlock, Props extends TBlockPr
   }
 
   protected calcZIndex(): number {
-    const raised = this.connectedState.$selected.value || this.lastDragEvent ? 1 : 0;
+    const raised = this.isSelected() || this.lastDragEvent ? 1 : 0;
     return this.context.constants.block.DEFAULT_Z_INDEX + raised;
   }
 
@@ -64,12 +66,15 @@ export class LegacyCanvasBlock<T extends TBlock = TBlock, Props extends TBlockPr
     this.performRender();
   }
 
-  /** Raises the tree zIndex on selection, which keeps the paint order of legacy blocks on the GraphLayer canvas. */
-  protected stateChanged(nextState: TBlockComponentState<T>): void {
-    if (!this.firstIterate && nextState.selected !== this.state.selected) {
-      this.raiseBlock();
-    }
-    return super.stateChanged(nextState);
+  protected override willMount(): void {
+    super.willMount();
+    if (this.isSelected()) this.raiseBlock();
+  }
+
+  /** The legacy canvas paints in tree order, independently of the scene's raise rule. */
+  protected override selectionChanged(): void {
+    super.selectionChanged();
+    this.raiseBlock();
   }
 
   public getRenderIndex(): number {
@@ -119,9 +124,7 @@ export class LegacyCanvasBlock<T extends TBlock = TBlock, Props extends TBlockPr
     ctx.strokeStyle = this.context.colors.block.border;
 
     ctx.fillRect(this.state.x, this.state.y, this.state.width, this.state.height);
-    this.renderStroke(
-      this.state.selected ? this.context.colors.block.selectedBorder : this.context.colors.block.border
-    );
+    this.renderStroke(this.isSelected() ? this.context.colors.block.selectedBorder : this.context.colors.block.border);
   }
 
   public renderSchematicView(ctx: CanvasRenderingContext2D, options?: TBlockViewOptions): void {

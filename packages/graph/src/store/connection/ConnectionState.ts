@@ -75,18 +75,7 @@ export class ConnectionState<T extends TConnection = TConnection> {
   private readonly missingSourcePortId = Symbol("missing source endpoint");
   private readonly missingTargetPortId = Symbol("missing target endpoint");
 
-  /**
-   * Computed signal that reactively determines if this connection is selected
-   * by checking if its ID exists in the selection bucket
-   */
-  public readonly $selected = computed(() => {
-    return this.connectionSelectionBucket.$selected.value.has(this.$rawState.value.id);
-  });
-
-  /**
-   * Connection state signal.
-   * Selection is not part of the data: read it through `$selected`.
-   */
+  /** Connection data. Read the current selection with isSelected(). */
   public $state = computed(() => ({
     ...this.$rawState.value,
   }));
@@ -235,7 +224,7 @@ export class ConnectionState<T extends TConnection = TConnection> {
    * @returns True if the connection is selected, false otherwise.
    */
   public isSelected(): boolean {
-    return this.$selected.value;
+    return this.connectionSelectionBucket.isSelected(this.$rawState.peek().id);
   }
 
   /** Whether this state is still the entity registered under its ID. */

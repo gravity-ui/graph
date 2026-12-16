@@ -284,8 +284,10 @@ describe("ConnectionLine.withInteraction()", () => {
   }
 
   it("keeps the dash and changes only the color and the width on hover and selection", () => {
-    const stroke = (state: TStubState): TLineStroke =>
-      new StyledLine(stubConnection(straight, state).connection).getStroke({ id: "c", ...state });
+    const stroke = (state: TStubState): TLineStroke => {
+      const { connection } = stubConnection(straight, state);
+      return new StyledLine(connection).getStroke(connection.state);
+    };
     expect(stroke({})).toEqual({ color: "#123456", width: 6, dash: { pattern: [3, 2] } });
     expect(stroke({ hovered: true })).toEqual({ color: "#123456", width: 8, dash: { pattern: [3, 2] } });
     expect(stroke({ selected: true })).toMatchObject({ color: "#fc0", width: 8, dash: { pattern: [3, 2] } });
@@ -309,8 +311,10 @@ describe("ConnectionLine.withInteraction()", () => {
   });
 
   it("is what the default stroke is built on: the theme color, width 2, selected 4 in the selected color", () => {
-    const stroke = (state: TStubState): TLineStroke =>
-      new SceneLine(stubConnection(straight, state).connection).getStroke({ id: "c", ...state });
+    const stroke = (state: TStubState): TLineStroke => {
+      const { connection } = stubConnection(straight, state);
+      return new SceneLine(connection).getStroke(connection.state);
+    };
     expect(stroke({ dashed: true })).toEqual({ color: "#aaa", width: 2, dash: { pattern: [6, 4] } });
     expect(stroke({ dashed: true, selected: true })).toEqual({ color: "#fc0", width: 4, dash: { pattern: [6, 4] } });
     expect(stroke({ hovered: true })).toEqual({ color: "#aaa", width: 4, dash: undefined });

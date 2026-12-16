@@ -248,7 +248,14 @@ describe("paintedGeometryBounds", () => {
       stroke: { width: 2 },
     };
     expect(geometryBounds([path])).toEqual(box(-6, 94, 36, 126));
-    expect(paintedGeometryBounds([path])).toEqual(box(-30, 70, 60, 150));
+    // One open segment has no join. Its stroke still needs the ordinary padding on all four sides.
+    expect(paintedGeometryBounds([path])).toEqual(box(-6, 94, 36, 126));
+    const joined: TScenePrimitive = {
+      ...path,
+      segments: new Float32Array([...path.segments, 30, 100, 25, 100, 20, 100, 5, 100]),
+    };
+    expect(paintedGeometryBounds([joined])).toEqual(box(-30, 70, 60, 150));
+    expect(paintedGeometryBounds([{ ...path, closed: true }])).toEqual(box(-30, 70, 60, 150));
     expect(geometryBounds([polygon])).toEqual(box(198, -2, 212, 22));
     expect(paintedGeometryBounds([polygon])).toEqual(box(190, -10, 220, 30));
     // The miter limit is a ratio to half the width: a px width takes its largest extent first.

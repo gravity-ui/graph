@@ -46,7 +46,7 @@ function declaredEffectRange(effect: TSceneEffectUse<"path">): TSceneEffectScale
 function readInteraction(connection: BlockConnection<TConnection>, state: TBaseConnectionState): TPathInteraction {
   return {
     hovered: Boolean(state.hovered),
-    selected: Boolean(state.selected),
+    selected: connection.isSelected(),
     selectionColor: getSelectionColor(connection, state),
   };
 }

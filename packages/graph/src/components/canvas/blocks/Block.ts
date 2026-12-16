@@ -15,6 +15,7 @@ import type { GraphClickEvent } from "../../../services/input/press";
 import type { TSceneLevel } from "../../../services/scene/types";
 import { ESelectionStrategy } from "../../../services/selection";
 import type { TStyleParts } from "../../../services/styles/types";
+import { selectedTag } from "../../../services/tags/builtinTags";
 import { TGraphSettingsConfig } from "../../../store";
 import { EAnchorType } from "../../../store/anchor/Anchor";
 import { BlockState, IS_BLOCK_TYPE, TBlockId } from "../../../store/block/Block";
@@ -109,8 +110,8 @@ export type THtmlViewRequest = {
   readonly canvasVisible: boolean;
 };
 
-/** Component state of a block: the block data plus the selection read from `$selected`. */
-export type TBlockComponentState<T extends TBlock = TBlock> = T & { selected?: boolean };
+/** The component holds block data. Query selection with isSelected(). */
+export type TBlockComponentState<T extends TBlock = TBlock> = T;
 
 /** Text, border and threshold constants of the default look. */
 export type TBlockLook = { fontSize: number; padding: number; borderWidth: number; textMinScale: number };
@@ -133,10 +134,10 @@ const BADGE_RADIUS = 8;
 const blockConstants = new WeakMap<Graph, ReadonlySignal<TBlockConstants>>();
 
 /** Local geometry is independent of world position. Style-only selection also leaves primitives unchanged. */
-function sameBlockInputs(state: object, next: object, selectionAffectsPrimitives = true): boolean {
+function sameBlockInputs(state: object, next: object): boolean {
   if (state === next) return true;
   for (const key in next) {
-    if (key === "x" || key === "y" || (key === "selected" && !selectionAffectsPrimitives)) continue;
+    if (key === "x" || key === "y") continue;
     if (
       !Object.prototype.hasOwnProperty.call(state, key) ||
       !Object.is(Reflect.get(state, key), Reflect.get(next, key))
@@ -144,7 +145,7 @@ function sameBlockInputs(state: object, next: object, selectionAffectsPrimitives
       return false;
   }
   for (const key in state) {
-    if (!Object.prototype.hasOwnProperty.call(next, key) && (key !== "selected" || selectionAffectsPrimitives)) {
+    if (!Object.prototype.hasOwnProperty.call(next, key)) {
       return false;
     }
   }
@@ -197,8 +198,8 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
 > {
   public static IS = IS_BLOCK_TYPE;
 
-  /** Set to false when style rules handle selection and level methods do not read `state.selected`. */
-  public static readonly selectionAffectsPrimitives: boolean = true;
+  /** Opt in when level methods or getAnchorClass depend on isSelected(). Styles already follow selectedTag. */
+  public static readonly selectionAffectsPrimitives: boolean = false;
 
   /** The entity type of the selection bucket and of tag addresses. */
   public static override entityType = "block";
@@ -278,9 +279,9 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return this.connectedState.$state.value;
   }
 
-  /** @internal Anchors and selection are projected from their own signals. */
+  /** @internal Anchors are projected from their own signal. */
   public override clearRemovedData(previous: object, next: object): void {
-    super.clearRemovedData(previous, next, ["anchors", "selected"]);
+    super.clearRemovedData(previous, next, ["anchors"]);
   }
 
   /**
@@ -336,10 +337,24 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return blockState as BlockState<T>;
   }
 
-  /** The selection as a state patch: it comes from the selection bucket (`$selected`), never from the block data. */
-  private selectionState(): Pick<TBlockComponentState<T>, "selected"> {
-    // T may declare its own `selected`; the component state's `selected` is the bucket's boolean.
-    return { selected: this.connectedState.$selected.peek() } as unknown as Pick<TBlockComponentState<T>, "selected">;
+  /** Read the committed selection, including changes made since the last frame. */
+  public isSelected(): boolean {
+    return this.connectedState.isSelected();
+  }
+
+  /** Only blocks that opt into selection-dependent geometry need to rebuild their levels. */
+  protected selectionChanged(): void {
+    this.anchorClassesDirty = true;
+    this.invalidate();
+  }
+
+  /** A v1 snapshot may carry a stale selected flag. Keep it out of the view without changing the input. */
+  private viewData(): T {
+    const data = this.connectedState.$state.value;
+    if (!("selected" in data)) return data;
+    const copy = { ...data };
+    Reflect.deleteProperty(copy, "selected");
+    return copy;
   }
 
   protected subscribe(id: TBlockId): void {
@@ -358,7 +373,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     if (previous.$state.peek().id !== id) {
       this.anchorIds = new Set(this.connectedState.$anchors.peek().map((anchor) => anchor.id));
     }
-    this.state = { ...cloneDeep(this.connectedState.$state.value), selected: this.connectedState.$selected.value };
+    this.state = cloneDeep(this.viewData());
     // `connectedState` is assigned first: the connections' endpoint computeds (`ConnectionState.$sourceBlock`,
     // `$targetBlock`, `$hidden`) read a block's state through this component and depend on the bound state's view, so
     // the writes below make them read the new state.
@@ -374,13 +389,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       const hidden = this.connectedState.$hidden.peek();
       if (hidden !== this.blockHidden) this.setHiddenBlock(hidden);
     }
-    this.setState({
-      ...this.connectedState.$state.value,
-      anchors: this.connectedState.$anchors.value,
-      // After the spread: a legacy `selected` in untyped or persisted data must not override the selection.
-      ...this.selectionState(),
-    });
-
     this.connectedStateUnsubscribers = [
       this.connectedState.$anchors.subscribe((anchors) => {
         this.setState({
@@ -393,16 +401,10 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         this.anchorClassesDirty = true;
         this.shouldUpdateChildren = true;
       }),
-      this.connectedState.$selected.subscribe((selected) => {
-        if (selected !== this.getNextState().selected) {
-          this.setState({ selected } as unknown as Pick<TBlockComponentState<T>, "selected">);
-        }
-      }),
       this.connectedState.$state.subscribe(() => {
         this.setState({
-          ...this.connectedState.$state.value,
+          ...this.viewData(),
           anchors: this.connectedState.$anchors.value,
-          ...this.selectionState(),
         });
         this.updateHitBox(this.connectedState.$geometry.value);
         if (!this.blockHidden) {
@@ -410,6 +412,17 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
         }
       }),
     ];
+
+    if ((this.constructor as typeof Block).selectionAffectsPrimitives) {
+      // Watch this entity only. Other tags (e.g. hover) do not change the result of the computed.
+      const tags = this.context.graph.scene.tags.$of("block", id);
+      const selected = computed(() => tags.value.has(selectedTag));
+      this.connectedStateUnsubscribers.push(
+        selected.subscribe(() => {
+          if (!this.firstIterate) this.selectionChanged();
+        })
+      );
+    }
   }
 
   /** Sets `lookup` on the anchor ports this block owns: `true` hides their connections (`useBlocksAnchors` off). */
@@ -724,7 +737,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       );
     }
     return (
-      !sameBlockInputs(this.state, nextState, (this.constructor as typeof Block).selectionAffectsPrimitives) ||
+      !sameBlockInputs(this.state, nextState) ||
       !sameComponentInputs(this.props, nextProps) ||
       !sameComponentInputs(this.context, nextContext)
     );
@@ -897,7 +910,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    */
   public override isDraggable(pointerType?: string): boolean {
     const canDrag = this.context.graph.rootStore.settings.getCanDrag(pointerType);
-    return isAllowDrag(canDrag, this.connectedState.$selected.value);
+    return isAllowDrag(canDrag, this.isSelected());
   }
 
   /**
@@ -928,7 +941,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
 
   protected handleSelectionChange = (event: PointerEvent): void => {
     this.connectedState.setSelection(
-      !isMetaKeyEvent(event) ? true : !this.connectedState.selected,
+      !isMetaKeyEvent(event) ? true : !this.isSelected(),
       !isMetaKeyEvent(event) ? ESelectionStrategy.REPLACE : ESelectionStrategy.APPEND
     );
   };

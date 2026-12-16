@@ -70,8 +70,22 @@ type TBlockProps = TGraphComponentProps & {
 };
 ```
 
-Selection is not block data: read it with `connectedState.$selected` or `selectedTag` (see
-[Tags and styles](../system/tags-and-styles.md)). The component state is the block data only.
+Read the current selection with `this.isSelected()` in a block or `blockState.isSelected()` in application code.
+Both read the block selection bucket immediately, even before the next frame. The component state holds block data.
+Changing selection alone leaves that data unchanged and does not trigger the component's `onChange`.
+
+Use `graph.selectionService.$selection` to observe committed changes. The subscription receives the current value
+immediately. A `blocks-selection-change` listener can inspect the proposed IDs in `event.list` and cancel the change
+with `event.preventDefault()` before it takes effect.
+
+```ts
+const stop = graph.selectionService.$selection.subscribe((selection) => {
+  const selected = selection.get("block")?.has(blockId) ?? false;
+  updateToolbar(selected);
+});
+// When the consumer unmounts
+stop();
+```
 
 ## Scene components
 
@@ -124,9 +138,10 @@ If a subclass's shape changes with its coordinates, include that dependency in i
 the parent's data, pass it the fields it needs in `updateChildren()` and reconcile its props when those fields
 change.
 
-By default, a custom block can read `this.state.selected` to change its primitives. If style rules handle all
-selection visuals, declare `static override readonly selectionAffectsPrimitives: boolean = false` on the block class
-to reuse its primitives when selection alone changes. The view still receives the current selection state.
+By default, the scene applies [style rules for selectedTag](../system/tags-and-styles.md) and raises the block
+without rebuilding its primitives. If a level method or `getAnchorClass()` reads `this.isSelected()`, declare
+`static override readonly selectionAffectsPrimitives: boolean = true` on the block class. The view then watches
+the selected tag of its own block and rebuilds on selection changes. Other tags, such as hover, do not trigger this rebuild.
 
 ## Level methods
 

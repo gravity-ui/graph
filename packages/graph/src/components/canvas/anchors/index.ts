@@ -40,7 +40,8 @@ export type TAnchorProps = TGraphComponentProps &
 type TAnchorState = {
   size: number;
   raised: boolean;
-  selected: boolean;
+  /** Only subclasses mirror selection for custom drawing. Read connectedState.$selected on a stock anchor. */
+  selected?: boolean;
 };
 
 /**
@@ -160,7 +161,10 @@ export class Anchor<T extends TAnchorProps = TAnchorProps> extends SceneComponen
 
   constructor(props: T, parent: Component) {
     super(props, parent);
-    this.state = { size: props.size, raised: false, selected: false };
+    this.state =
+      this.constructor === Anchor
+        ? { size: props.size, raised: false }
+        : { size: props.size, raised: false, selected: false };
 
     const anchorState = this.findAnchorState(props);
     if (!anchorState) throw new Error(`Cannot bind Anchor to missing anchor ${props.id} in block ${props.blockId}`);
@@ -210,12 +214,12 @@ export class Anchor<T extends TAnchorProps = TAnchorProps> extends SceneComponen
   }
 
   /**
-   * Binds this component to `connectedState`: it becomes the state's view component and, once mounted, follows its
-   * selection (before the mount, `willMount` subscribes). The constructor and a rebind take this one path.
+   * Binds this component to `connectedState`: it becomes the state's view component and, once mounted, subclasses follow
+   * its selection (before the mount, `willMount` subscribes). The constructor and a rebind take this one path.
    */
   private bindAnchorState(): void {
     this.connectedState.setViewComponent(this);
-    if (this.isMounted()) this.subscribeAnchorState();
+    if (this.constructor !== Anchor && this.isMounted()) this.subscribeAnchorState();
   }
 
   /** Undoes `bindAnchorState`: the state no longer names this component, and nothing of it is subscribed to. */
@@ -255,7 +259,8 @@ export class Anchor<T extends TAnchorProps = TAnchorProps> extends SceneComponen
 
   protected willMount(): void {
     this.props.port.setOwner(this);
-    this.subscribeAnchorState();
+    // The stock ring follows selectedTag. Only subclasses use selection for their own drawing.
+    if (this.constructor !== Anchor) this.subscribeAnchorState();
     // The extent first: the port subscription sets the first hit box at once, and it has its final geometry, so the
     // anchor mounting under a still pointer asks for no retarget.
     this.computeShift(this.state, this.props);
@@ -302,7 +307,8 @@ export class Anchor<T extends TAnchorProps = TAnchorProps> extends SceneComponen
   }
 
   public toggleSelected() {
-    this.connectedState.setSelection(!this.state.selected);
+    const selected = this.constructor === Anchor ? this.connectedState.$selected.peek() : this.state.selected;
+    this.connectedState.setSelection(!selected);
   }
 
   /**

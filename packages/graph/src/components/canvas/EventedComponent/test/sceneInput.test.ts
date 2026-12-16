@@ -402,21 +402,21 @@ describe("scene input delivery", () => {
 
   it("lets user listeners inspect selection before the block's default or veto it from the graph", () => {
     const state = graph.rootStore.blocksList.getBlockState("a");
-    block.on("click", () => log.push(`block:${state?.selected}`));
+    block.on("click", () => log.push(`block:${state?.isSelected()}`));
     graph.on(
       "click",
       (event) => {
-        log.push(`graph:${state?.selected}`);
+        log.push(`graph:${state?.isSelected()}`);
         event.preventDefault();
       },
       { once: true }
     );
     click(BUTTON);
     expect(log).toEqual(["block:false", "graph:false"]);
-    expect(state?.selected).toBe(false);
+    expect(state?.isSelected()).toBe(false);
     click(BODY);
     expect(log).toEqual(["block:false", "graph:false", "block:false"]);
-    expect(state?.selected).toBe(true);
+    expect(state?.isSelected()).toBe(true);
   });
 
   it("keeps the block's default when a child stops click delivery", () => {
@@ -425,7 +425,7 @@ describe("scene input delivery", () => {
     graph.on("click", () => log.push("graph"));
     click(BUTTON);
     expect(log).toEqual([]);
-    expect(graph.blocks.getBlockState("a")?.selected).toBe(true);
+    expect(graph.blocks.getBlockState("a")?.isSelected()).toBe(true);
   });
 
   it.each([true, false])(
@@ -445,16 +445,16 @@ describe("scene input delivery", () => {
 
       click(BODY);
       expect(log).toEqual(capture ? [] : ["block"]);
-      expect(state?.selected).toBe(true);
+      expect(state?.isSelected()).toBe(true);
       veto = true;
       click(EMPTY);
-      expect(state?.selected).toBe(true);
+      expect(state?.isSelected()).toBe(true);
       veto = false;
       click(EMPTY);
-      expect(state?.selected).toBe(false);
+      expect(state?.isSelected()).toBe(false);
       veto = true;
       click(BODY);
-      expect(state?.selected).toBe(false);
+      expect(state?.isSelected()).toBe(false);
     }
   );
 
@@ -520,11 +520,11 @@ describe("scene input delivery", () => {
     const state = graph.rootStore.blocksList.getBlockState("a");
     click(BODY);
     expect(log).toEqual(["layer"]);
-    expect(state?.selected).toBe(false);
+    expect(state?.isSelected()).toBe(false);
     graph.removeLayer(layer);
     click(BODY);
     expect(log).toEqual(["layer"]);
-    expect(state?.selected).toBe(true);
+    expect(state?.isSelected()).toBe(true);
   });
 
   it("scopes root input to each running graph and reattaches once after stop", () => {

@@ -64,18 +64,10 @@ export class BlockState<T extends TBlock = TBlock> {
     return this.$state.value.height;
   }
 
-  /**
-   * Block selected
-   */
-  public get selected() {
-    return this.$selected.value;
+  /** Selection belongs to the shared block bucket and can be queried before the view mounts. */
+  public isSelected(): boolean {
+    return this.blockSelectionBucket.isSelected(this.$rawState.peek().id);
   }
-
-  /**
-   * Computed signal that reactively determines if this block is selected
-   * by checking if its ID exists in the selection bucket
-   */
-  public readonly $selected = computed(() => this.blockSelectionBucket.isSelected(this.$rawState.value.id));
 
   public readonly $anchorStates: Signal<AnchorState[]> = signal([]);
 

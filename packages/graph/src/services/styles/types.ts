@@ -43,6 +43,8 @@ export type TStyleScope = { levels?: readonly TSceneLevel[]; minScale?: number; 
 
 export type TStyleRule<C extends TStyleTarget = TStyleTarget> = {
   target: C;
+  /** Match only the target class, excluding subclasses with their own drawing protocol. */
+  exact?: boolean;
   /** All of these tags are on the entity. */
   tags?: readonly TTag<unknown>[];
   /** None of these tags is on the entity. */
