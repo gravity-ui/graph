@@ -41,6 +41,7 @@ export function stubConnection(
 ): { connection: BlockConnection<TConnection>; batch: RecordingBatch; ctx: CanvasRenderingContext2D } {
   const batch = new RecordingBatch();
   const ctx = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+  const { selected, ...data } = state;
   const connection = {
     context: {
       batch,
@@ -48,7 +49,8 @@ export function stubConnection(
       colors: { connection: { background: "#aaa", selectedBackground: "#fc0" } },
       camera: { getCameraScale: () => 1 },
     },
-    state: { id: "c", ...state },
+    state: { id: "c", ...data },
+    isSelected: () => Boolean(selected),
     props,
     getSceneKey: () => undefined,
     getGeometry: () => geometry,

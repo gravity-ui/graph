@@ -141,6 +141,29 @@ describe("anchor classes from getAnchorClass", () => {
     expect(element?.primitives.map((primitive) => primitive.kind)).toEqual(["rect"]);
   });
 
+  it("changes the anchor class only on a selection change of its own block", () => {
+    class SelectableBlock extends Block {
+      public static override readonly selectionAffectsPrimitives: boolean = true;
+
+      protected override getAnchorClass(): TAnchorClass {
+        return this.isSelected() ? SquareAnchor : Anchor;
+      }
+    }
+
+    graph = startAnchoredGraph([anchored("a", 100, "Card"), anchored("b", 400, "Card")], NEAR, {
+      blockComponents: { Card: SelectableBlock },
+    });
+    const other = anchorOf("b", "out");
+    expect(anchorOf("a", "out")?.constructor).toBe(Anchor);
+    graph.api.selectBlocks(["a"], true);
+    frames();
+    expect(anchorOf("a", "out")).toBeInstanceOf(SquareAnchor);
+    expect(anchorOf("b", "out")).toBe(other);
+    graph.api.unsetSelection();
+    frames();
+    expect(anchorOf("a", "out")?.constructor).toBe(Anchor);
+  });
+
   it("updates a custom anchor from a parent field without rebuilding on a move", () => {
     class NamedAnchor extends Anchor {
       protected override schematic(): readonly TScenePrimitive[] {

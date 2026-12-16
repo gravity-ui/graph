@@ -7,7 +7,7 @@ import { BlockConnection, TConnectionProps } from "./BlockConnection";
 class SelectedLabelConnection extends BlockConnection<TConnection> {
   protected override updateLabelGeometry(props: TConnectionProps): void {
     super.updateLabelGeometry(props);
-    if (!this.state.selected) this.labelGeometry = undefined;
+    if (!this.isSelected()) this.labelGeometry = undefined;
   }
 
   protected override renderLabelText(ctx: CanvasRenderingContext2D): void {

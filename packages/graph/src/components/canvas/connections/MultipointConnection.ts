@@ -110,7 +110,7 @@ export class MultipointConnection extends BlockConnection<TMultipointConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.text;
 
       if (this.state.hovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
-      if (this.state.selected) ctx.fillStyle = this.context.colors.connectionLabel.selectedText;
+      if (this.isSelected()) ctx.fillStyle = this.context.colors.connectionLabel.selectedText;
 
       ctx.textAlign = "left";
       ctx.font = `${DEFAULT_FONT_SIZE}px sans-serif`;
@@ -119,7 +119,7 @@ export class MultipointConnection extends BlockConnection<TMultipointConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.background;
 
       if (this.state.hovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
-      if (this.state.selected) ctx.fillStyle = this.context.colors.connectionLabel.selectedBackground;
+      if (this.isSelected()) ctx.fillStyle = this.context.colors.connectionLabel.selectedBackground;
 
       ctx.fillRect(
         x - labelInnerLeftPadding,

@@ -70,15 +70,19 @@ parameter (`class MyLine extends SceneLine<MyConnection>`), so a line can call y
 
 | Method | Default |
 |---|---|
-| `getStroke(state)` | The connection color (`styles.background` first), width 2, dash from `dashed` and `styles.dashes` (`[6, 4]` without them), with hover and selection applied by `withInteraction()` |
+| `getStroke(state)` | The connection color (`styles.background` first), width 2, dash from `dashed` and `styles.dashes` (`[6, 4]` without them), with hover and, for custom connections, selection applied by `withInteraction()` |
 | `withInteraction(stroke, state)` | Protected helper: a hovered or selected line is 2 units wider and a selected one takes the selection color (`styles.selectedBackground` first); the dash and the effect stay. On a `SceneLine`, an effect gets the line's own color back and shows the selection |
 | `getArrowStroke(state)` | The line's color and width without the dash; a closed arrow is filled with the color |
 | `getBounds(geometry)` | Bounds of the geometry's segments (the control-point hull with `EXP_USE_TIGHT_BEZIER_BOUNDS = false`); the component adds the arrow, the label and `getAfterRenderBounds()`, and pads them by half the stroke width for culling (the arrow by half its width times the canvas miter limit) |
 | `hitTest(x, y, threshold)` | See [Hit testing](#hit-testing) |
 
-**Hover and selection** preserve the default dash pattern and effect. `withInteraction()`, and the default stroke built on it, makes a hovered or selected line 2 units wider
-and gives a selected one the selection color; whatever stroke `getStroke()` returns is drawn as it is, its arrow and
-by both scene renderers. One exception: on a `SceneLine`, an effect whose stroke still has
+**Hover and selection** preserve the default dash pattern and effect. For the built-in `BlockConnection`, a
+`selectedTag` theme rule supplies the selected line and arrow color and width in both renderers, including the
+`styles.selectedBackground` override. The picking bounds follow the styled stroke. Hover and selection together
+keep the width at 4.
+
+Subclasses inherit the raise and keep control of their strokes. Their `withInteraction()` makes a hovered or selected
+line 2 units wider and gives a selected one the selection color. On a `SceneLine`, an effect whose stroke still has
 the selection color `withInteraction()` applied gets the line's own color back and shows the selection itself through
 `f.hovered`, `f.selected` and `f.selectionColor` (see
 [Hover and selection in effects](#hover-and-selection-in-effects)), so `{ ...super.getStroke(state), effect }` runs

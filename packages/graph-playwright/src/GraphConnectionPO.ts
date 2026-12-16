@@ -34,7 +34,7 @@ export class GraphConnectionPO {
 
   public async isSelected(): Promise<boolean> {
     return this.graph.evaluate(
-      (graph, connectionId) => graph.connections.getConnectionState(connectionId)?.$selected.value ?? false,
+      (graph, connectionId) => graph.connections.getConnectionState(connectionId)?.isSelected() ?? false,
       this.id
     );
   }

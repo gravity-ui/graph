@@ -39,7 +39,11 @@ it("connection $state has no selected field and does not change on selection", (
   expect(before).not.toHaveProperty("selected");
   graph.selectionService.select("connection", ["c"], ESelectionStrategy.REPLACE);
   expect(state?.$state.value).toBe(before);
-  expect(state?.$selected.value).toBe(true);
+  expect(state?.isSelected()).toBe(true);
+  expect(state).not.toHaveProperty("$selected");
+  graph.api.unsetSelection();
+  expect(state?.isSelected()).toBe(false);
+  graph.unmount();
 });
 
 it("legacy selected in raw connection data does not select the connection component; the bucket does", () => {
@@ -61,14 +65,18 @@ it("legacy selected in raw connection data does not select the connection compon
   const state = graph.rootStore.connectionsList.getConnectionState("c");
   const view = state?.getViewComponent();
   if (!(view instanceof BaseConnection)) throw new Error("Missing connection view");
-  expect(view.state.selected).toBe(false);
+  expect(view.isSelected()).toBe(false);
+  expect(view.state).not.toHaveProperty("selected");
   // A data update spreads the raw data into the component state again.
   state?.updateConnection({ label: "changed" });
   globalScheduler.performUpdate();
   expect(view.state.label).toBe("changed");
-  expect(view.state.selected).toBe(false);
+  expect(view.isSelected()).toBe(false);
+  expect(view.state).not.toHaveProperty("selected");
   graph.selectionService.select("connection", ["c"], ESelectionStrategy.REPLACE);
   globalScheduler.performUpdate();
-  expect(view.state.selected).toBe(true);
+  expect(view.isSelected()).toBe(true);
+  expect(view.state).not.toHaveProperty("selected");
+  expect(legacy.selected).toBe(true);
   graph.unmount();
 });

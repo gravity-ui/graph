@@ -124,6 +124,56 @@ describe("Block in the scene", () => {
     expect(graph.scene.compareOrder(view("a"), view("b"))).toBeGreaterThan(0);
   });
 
+  it("reads selection immediately without updating block data or notifying component observers", () => {
+    const a = view("a");
+    const prepare = jest.spyOn(a, "prepareUpdate");
+    const changed = jest.fn();
+    const off = a.onChange(changed);
+    const events = jest.fn();
+    graph.on("blocks-selection-change", events);
+    const seen: boolean[] = [];
+    const stop = graph.selectionService.$selection.subscribe((selection) => {
+      seen.push(selection.get("block")?.has("a") ?? false);
+    });
+    graph.api.selectBlocks(["a"], true);
+    expect(a.isSelected()).toBe(true);
+    expect(a.connectedState.isSelected()).toBe(true);
+    expect(a.getState()).not.toHaveProperty("selected");
+    frames();
+    expect(a.state).not.toHaveProperty("selected");
+    graph.api.unsetSelection();
+    expect(a.isSelected()).toBe(false);
+    frames();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(events).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([false, true, false]);
+    stop();
+    off();
+  });
+
+  it("does not suppress data updates in either order and honors a canceled selection", () => {
+    const a = view("a");
+    const changed = jest.fn();
+    const off = a.onChange(changed);
+    graph.api.updateBlock({ id: "a", width: 180 });
+    graph.api.selectBlocks(["a"], true);
+    frames();
+    expect(a.isSelected()).toBe(true);
+    expect(a.state.width).toBe(180);
+    graph.on("blocks-selection-change", (event) => event.preventDefault(), { once: true });
+    graph.api.selectBlocks(["b"], true);
+    expect(a.isSelected()).toBe(true);
+    expect(view("b").isSelected()).toBe(false);
+    graph.api.unsetSelection();
+    graph.api.updateBlock({ id: "a", width: 210 });
+    frames();
+    expect(a.isSelected()).toBe(false);
+    expect(element("a")?.primitives.find((p) => p.part === "body")).toMatchObject({ width: 210 });
+    expect(changed).toHaveBeenCalledTimes(2);
+    off();
+  });
+
   it("puts a dragged block in the theme's raised bucket", () => {
     // The dragging tag follows DragService's state.
     const idle = graph.dragService.$state.value;
@@ -281,10 +331,13 @@ describe("Block in the scene", () => {
 
   it("reuses level output for style-only selection and still applies a simultaneous edit", () => {
     class Card extends Block {
+      public static override readonly selectionAffectsPrimitives: boolean = true;
       public builds = 0;
+      public lastSelection = false;
 
       protected override schematic(): readonly TScenePrimitive[] {
         this.builds++;
+        this.lastSelection = this.isSelected();
         return super.schematic();
       }
     }
@@ -302,13 +355,18 @@ describe("Block in the scene", () => {
     graph.api.selectBlocks(["a", "s"], true);
     frames();
     expect(card.builds).toBe(cardBuilds + 1);
-    expect(styled.state.selected).toBe(true);
+    expect(card.lastSelection).toBe(true);
+    expect(styled.isSelected()).toBe(true);
     expect(styled.builds).toBe(styledBuilds);
 
     graph.api.selectBlocks(["s"], false);
     graph.api.updateBlock({ id: "s", name: "renamed" });
     frames();
-    expect(styled.state.selected).toBe(false);
+    expect(styled.isSelected()).toBe(false);
+    graph.api.unsetSelection();
+    frames();
+    expect(card.lastSelection).toBe(false);
+    expect(card.builds).toBe(cardBuilds + 2);
     expect(element("s")?.primitives.some((p) => p.kind === "text" && p.text === "renamed")).toBe(true);
   });
 
@@ -331,7 +389,7 @@ describe("Block in the scene", () => {
     const update = { id: "s", [size]: 20 };
     graph.api.updateBlock(update);
     frames();
-    expect(view("s").state.selected).toBe(true);
+    expect(view("s").isSelected()).toBe(true);
     expect(element("s")?.primitives).toContainEqual(expect.objectContaining({ kind: "rect", width: 20 }));
   });
 

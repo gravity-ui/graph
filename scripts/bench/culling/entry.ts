@@ -51,7 +51,8 @@ interface IBlockBase {
     $state: { value: { anchors?: Array<{ type: string }> } };
     $anchorIndexs: { value?: Map<string, number> };
   };
-  state: { x: number; y: number; width: number; height: number; selected: boolean };
+  state: { x: number; y: number; width: number; height: number; selected?: boolean };
+  isSelected?(): boolean;
   context: {
     camera: { getCameraScale(): number };
     colors: { block: { background: string; border: string; selectedBorder: string } };
@@ -78,7 +79,8 @@ class ActionBlock extends BlockBase {
     ctx.beginPath();
     ctx.roundRect(this.state.x, this.state.y, this.state.width, this.state.height, 8);
     ctx.fill();
-    ctx.strokeStyle = this.state.selected ? this.context.colors.block.selectedBorder : this.context.colors.block.border;
+    const selected = this.isSelected?.() ?? this.state.selected;
+    ctx.strokeStyle = selected ? this.context.colors.block.selectedBorder : this.context.colors.block.border;
     ctx.stroke();
     ctx.closePath();
   }

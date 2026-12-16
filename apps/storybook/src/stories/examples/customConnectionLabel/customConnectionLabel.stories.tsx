@@ -35,7 +35,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
     }
 
-    if (this.state.selected && this.context.colors.connectionLabel?.selectedBackground) {
+    if (this.isSelected() && this.context.colors.connectionLabel?.selectedBackground) {
       ctx.fillStyle = this.context.colors.connectionLabel.selectedBackground;
     }
 
@@ -54,7 +54,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
     }
 
-    if (this.state.selected && this.context.colors.connectionLabel?.selectedText) {
+    if (this.isSelected() && this.context.colors.connectionLabel?.selectedText) {
       ctx.fillStyle = this.context.colors.connectionLabel.selectedText;
     }
 
@@ -68,7 +68,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
 export class CustomConnectionOnSelected extends CustomConnection {
   protected override updateLabelGeometry(props: TConnectionProps): void {
     super.updateLabelGeometry(props);
-    if (!this.state.selected) this.labelGeometry = undefined;
+    if (!this.isSelected()) this.labelGeometry = undefined;
   }
 }
 

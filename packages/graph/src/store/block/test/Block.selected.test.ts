@@ -15,9 +15,27 @@ describe("block selection is not block data", () => {
     expect(before).not.toHaveProperty("selected");
     graph.selectionService.select("block", ["a"], ESelectionStrategy.REPLACE);
     expect(state?.$state.value).toBe(before);
-    expect(state?.$selected.value).toBe(true);
+    expect(state?.isSelected()).toBe(true);
+    expect(state).not.toHaveProperty("selected");
+    expect(state).not.toHaveProperty("$selected");
     expect(state?.asTBlock()).not.toHaveProperty("selected");
   });
+});
+
+it("queries the block bucket before mount and distinguishes a string ID from a numeric ID", () => {
+  const graph = new Graph({});
+  graph.setEntities({
+    blocks: [1, "1"].map((id) => ({ is: "Block", id, name: "A", x: 0, y: 0, width: 10, height: 10 })),
+  });
+  const a = graph.blocks.getBlockState(1);
+  const b = graph.blocks.getBlockState("1");
+  graph.api.selectBlocks([1], true);
+  expect(a?.isSelected()).toBe(true);
+  expect(b?.isSelected()).toBe(false);
+  graph.api.selectBlocks(["1"], true);
+  expect(a?.isSelected()).toBe(false);
+  expect(b?.isSelected()).toBe(true);
+  graph.unmount();
 });
 
 describe("legacy selected in raw block data", () => {
@@ -34,15 +52,19 @@ describe("legacy selected in raw block data", () => {
     const state = graph.rootStore.blocksList.getBlockState("a");
     const view = state?.getViewComponent();
     if (!(view instanceof CanvasBlock)) throw new Error("Missing block view");
-    expect(view.state.selected).toBe(false);
+    expect(view.isSelected()).toBe(false);
+    expect(view.state).not.toHaveProperty("selected");
     // A data update spreads the raw data into the component state again.
     state?.updateBlock({ x: 20 });
     globalScheduler.performUpdate();
     expect(view.state.x).toBe(20);
-    expect(view.state.selected).toBe(false);
+    expect(view.isSelected()).toBe(false);
+    expect(view.state).not.toHaveProperty("selected");
     graph.selectionService.select("block", ["a"], ESelectionStrategy.REPLACE);
     globalScheduler.performUpdate();
-    expect(view.state.selected).toBe(true);
+    expect(view.isSelected()).toBe(true);
+    expect(view.state).not.toHaveProperty("selected");
+    expect(legacy.selected).toBe(true);
     graph.unmount();
   });
 });

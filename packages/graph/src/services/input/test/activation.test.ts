@@ -168,12 +168,12 @@ describe("pointer activation", () => {
       graph.cameraService.move(40, 0);
       jest.advanceTimersByTime(699);
       expect(seen).toEqual([]);
-      expect(a.selected).toBe(false);
+      expect(a.isSelected()).toBe(false);
       jest.advanceTimersByTime(1);
       expect(seen).toEqual(["capture", "block", "bubble"]);
       expect(events).toEqual(["click"]);
       // The graph listener's preventDefault still vetoes selection at delivery.
-      expect(a.selected).toBe(false);
+      expect(a.isSelected()).toBe(false);
     });
 
     it.each(["mouse", "touch"])(

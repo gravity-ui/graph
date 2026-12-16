@@ -1,5 +1,6 @@
 import { Anchor } from "../../../components/canvas/anchors";
 import { Block } from "../../../components/canvas/blocks/Block";
+import { BlockConnection } from "../../../components/canvas/connections/BlockConnection";
 import { Graph } from "../../../graph";
 import { draggingTag, hoveredTag, selectedTag } from "../../tags/builtinTags";
 
@@ -45,6 +46,23 @@ describe("theme rules", () => {
       Anchor.CANVAS_HOVER_FACTOR,
       Anchor.CANVAS_HOVER_FACTOR,
     ]);
+  });
+
+  it("styles only the stock selected connection and keeps the raise for extensions", () => {
+    class CustomConnection extends BlockConnection {}
+    graph.setColors({
+      connection: { selectedBackground: "#123456" },
+      connectionLabel: { selectedBackground: "#abcdef", selectedText: "#fedcba" },
+    });
+    const tags = new Map([[selectedTag, true]]);
+    const stroke = { color: "#123456", width: 4 };
+    expect(graph.scene.styleFor(BlockConnection, tags)).toMatchObject({
+      raise: 1,
+      parts: { line: stroke, arrow: stroke, labelBackground: { color: "#abcdef" }, label: { color: "#fedcba" } },
+    });
+    const custom = graph.scene.styleFor(CustomConnection, tags);
+    expect(custom.raise).toBe(1);
+    expect(custom.parts).toEqual({});
   });
 
   it("follow a colour change", () => {

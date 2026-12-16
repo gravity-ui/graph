@@ -140,7 +140,7 @@ export class DuplicateBlockLayer extends Layer<
   }
 
   private onStartDuplicate(block: CanvasBlock, point: TPoint): void {
-    const isBlockSelected = block.connectedState.selected;
+    const isBlockSelected = block.isSelected();
 
     let blockStates: BlockState[];
     if (isBlockSelected) {

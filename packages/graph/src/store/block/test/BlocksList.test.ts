@@ -108,7 +108,7 @@ describe("BlocksList", () => {
     expect(store.toJSON()).toEqual([next]);
     expect(state?.$anchors.value).toEqual([]);
     expect(anchor?.isAttached()).toBe(false);
-    expect(state?.selected).toBe(true);
+    expect(state?.isSelected()).toBe(true);
   });
 
   it("only emits pending drag geometry that still applies after replacing a snapshot", () => {
@@ -154,14 +154,14 @@ describe("Blocks selection", () => {
   it("Should select block", () => {
     store.updateBlocksSelection([block1.id], true);
     expect(store.$selectedBlocks.value.map((b) => b.id)).toEqual([block1.id]);
-    expect(store.getBlockState(block1.id)?.selected).toBe(true);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(true);
   });
 
   it("Should unselect block", () => {
     store.updateBlocksSelection([block1.id], true);
     store.updateBlocksSelection([block1.id], false);
     expect(store.$selectedBlocks.value.length).toBe(0);
-    expect(store.getBlockState(block1.id)?.selected).toBe(false);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(false);
   });
 
   it("Should select multiple blocks", () => {
@@ -172,24 +172,24 @@ describe("Blocks selection", () => {
       require("../../../services/selection/types").ESelectionStrategy.APPEND
     );
     expect(store.$selectedBlocks.value.map((b) => b.id).sort()).toEqual([block1.id, block2.id].sort());
-    expect(store.getBlockState(block1.id)?.selected).toBe(true);
-    expect(store.getBlockState(block2.id)?.selected).toBe(true);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(true);
+    expect(store.getBlockState(block2.id)?.isSelected()).toBe(true);
   });
 
   it("Should unselect multiple blocks", () => {
     store.updateBlocksSelection([block1.id, block2.id], true);
     store.updateBlocksSelection([block1.id, block2.id], false);
     expect(store.$selectedBlocks.value.length).toBe(0);
-    expect(store.getBlockState(block1.id)?.selected).toBe(false);
-    expect(store.getBlockState(block2.id)?.selected).toBe(false);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(false);
+    expect(store.getBlockState(block2.id)?.isSelected()).toBe(false);
   });
 
   it("Should reset selection", () => {
     store.updateBlocksSelection([block1.id, block2.id], true);
     store.resetSelection();
     expect(store.$selectedBlocks.value.length).toBe(0);
-    expect(store.getBlockState(block1.id)?.selected).toBe(false);
-    expect(store.getBlockState(block2.id)?.selected).toBe(false);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(false);
+    expect(store.getBlockState(block2.id)?.isSelected()).toBe(false);
   });
 
   it("Should emit blocks-selection-change event with correct params", () => {
@@ -214,7 +214,7 @@ describe("Blocks selection", () => {
 
     // Selection не должен измениться
     expect(store.$selectedBlocks.value.length).toBe(0);
-    expect(store.getBlockState(block1.id)?.selected).toBe(false);
+    expect(store.getBlockState(block1.id)?.isSelected()).toBe(false);
   });
 });
 

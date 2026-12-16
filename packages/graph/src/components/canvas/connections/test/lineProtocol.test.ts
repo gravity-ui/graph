@@ -1,8 +1,10 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import { defineSceneEffect } from "../../../../lib/scene/effects/defineSceneEffect";
+import { applyStyle, bakeElementStyle } from "../../../../lib/scene/styles/style";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import type { HitBoxData } from "../../../../services/HitTest";
+import { selectedTag } from "../../../../services/tags/builtinTags";
 import type { TConnection } from "../../../../store/connection/ConnectionState";
 import { pointer } from "../../../../test/pointer";
 import type { TBaseConnectionState } from "../BaseConnection";
@@ -69,6 +71,22 @@ function pathsOf(graph: Graph, id: string): Extract<TScenePrimitive, { kind: "pa
   const key = view(graph, id).getSceneKey();
   const primitives = key && graph.scene.store.get(key.elementId)?.primitives;
   return primitives?.filter((primitive) => primitive.kind === "path") ?? [];
+}
+
+function styleOf(graph: Graph, id: string) {
+  const store = graph.scene.store;
+  const element = store.get(view(graph, id).getSceneElementId());
+  if (!element) throw new Error("Missing connection element");
+  return store.getStyles()[element.styleId];
+}
+
+function strokesOf(graph: Graph, id: string) {
+  const style = styleOf(graph, id);
+  return pathsOf(graph, id).map((path) => {
+    const styled = applyStyle(path, style);
+    if (styled?.kind !== "path") throw new Error("Missing connection path");
+    return styled.stroke;
+  });
 }
 
 type TKindConnection = TMultipointConnection & { kind?: "polyline" | "bezier" };
@@ -295,6 +313,96 @@ describe("BlockConnection line protocol", () => {
         ["arrow", { color, width: 2 }],
       ]);
     }
+  });
+
+  it("selects through the scene style without reading strokes or replacing paths", () => {
+    graph = mount();
+    const a = view(graph, "a");
+    const b = view(graph, "b");
+    const changed = jest.fn();
+    const off = a.onChange(changed);
+    const readA = jest.spyOn(lineOf(a), "readStrokes");
+    const readB = jest.spyOn(lineOf(b), "readStrokes");
+    const route = a.getGeometry();
+    const [shaft, arrow] = pathsOf(graph, "a");
+    const selected = { color: a.context.colors.connection.selectedBackground, width: 4 };
+    graph.api.selectConnections(["a"], true);
+    expect(a.isSelected()).toBe(true);
+    expect(a.getState()).not.toHaveProperty("selected");
+    frames();
+    expect(strokesOf(graph, "a")).toEqual([selected, selected]);
+    expect(pathsOf(graph, "a")[0]).toBe(shaft);
+    expect(pathsOf(graph, "a")[1]).toBe(arrow);
+    graph.on("connection-selection-change", (e) => e.preventDefault(), { once: true });
+    graph.api.selectConnections(["b"], true);
+    frames();
+    expect(a.isSelected()).toBe(true);
+    expect(strokesOf(graph, "a")).toEqual([selected, selected]);
+    graph.api.selectConnections(["b"], true);
+    frames();
+    expect(a.isSelected()).toBe(false);
+    expect(b.isSelected()).toBe(true);
+    expect(strokesOf(graph, "a").map((stroke) => stroke.width)).toEqual([2, 2]);
+    expect(strokesOf(graph, "b")).toEqual([selected, selected]);
+    expect(pathsOf(graph, "a")[0]).toBe(shaft);
+    expect(a.getGeometry()).toBe(route);
+    expect(readA).not.toHaveBeenCalled();
+    expect(readB).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    graph.api.updateConnection("a", { dashed: true });
+    frames();
+    expect(changed).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("keeps a connection's selected color and dash and restores the theme when the override is removed", () => {
+    graph = mount();
+    graph.api.selectConnections(["a", "b"], true);
+    graph.api.updateConnection("a", { dashed: true, styles: { background: "#123", selectedBackground: "#456" } });
+    frames();
+    expect(strokesOf(graph, "a")).toEqual([
+      { color: "#456", width: 4, dash: [6, 4] },
+      { color: "#456", width: 4 },
+    ]);
+    const theme = view(graph, "a").context.colors.connection.selectedBackground;
+    expect(strokesOf(graph, "b")[0].color).toBe(theme);
+    graph.api.updateConnection("a", { styles: { selectedBackground: undefined } });
+    frames();
+    expect(strokesOf(graph, "a")[0].color).toBe(theme);
+    graph.api.unsetSelection();
+    frames();
+    expect(strokesOf(graph, "a")[0]).toEqual({ color: "#123", width: 2, dash: [6, 4] });
+  });
+
+  it("passes selection to a path effect installed by a scene rule", () => {
+    graph = mount();
+    const effect = defineSceneEffect({
+      kind: "path",
+      fragment: "vec4 effect(PathFragment f, vec4 c) { return mix(c, f.selectionColor, f.selected); }",
+    });
+    graph.scene.styles.add([{ target: BlockConnection, style: { parts: { line: { effect: effect.use([]) } } } }]);
+    for (const selected of [false, true, false]) {
+      graph.api.selectConnections(["a"], selected);
+      frames();
+      const [path] = bakeElementStyle(pathsOf(graph, "a"), styleOf(graph, "a"));
+      expect(path).toMatchObject({ effect: { effect }, interaction: { selected } });
+    }
+  });
+
+  it("allows explicit selected rules to control picking and restores the stock width when removed", () => {
+    graph = mount();
+    const a = view(graph, "a");
+    const remove = graph.scene.styles.add([
+      { target: BlockConnection, tags: [selectedTag], style: { parts: { line: { width: 12, color: "#f00" } } } },
+    ]);
+    graph.api.selectConnections(["a"], true);
+    frames();
+    expect(strokesOf(graph, "a")[0]).toEqual({ width: 12, color: "#f00" });
+    expect(graph.getElementsOverPoint({ x: 180, y: 113 })).toContain(a);
+    remove();
+    frames();
+    expect(graph.getElementsOverPoint({ x: 180, y: 113 })).not.toContain(a);
+    expect(graph.getElementsOverPoint({ x: 180, y: 109.5 })).toContain(a);
   });
 
   it("widens the hovered shaft and arrow and raises their scene element", () => {

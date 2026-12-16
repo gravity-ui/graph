@@ -138,11 +138,13 @@ or a `Set` encodes as `{}` and a function as nothing, so different values of the
 - It is for styling only: no library code reads `hoveredTag`, or any tag's membership, to decide behaviour. Events,
   targets, the cursor, hit-testing and menus come from the [event model](event-model.md).
 - One indirect effect: a rule that gives a tagged component a `raise` changes the scene order, and the hit order
-  follows it. The default theme raises a hovered or selected built-in connection by one bucket. It scales a hovered
-  anchor by 1.8, which changes its appearance and culling bounds. The anchor keeps its original hit box.
+  follows it. The default theme raises a hovered or selected connection by one bucket. Its `selectedTag` rule for
+  the built-in `BlockConnection` also sets the color and width of the line and arrow and the colors of the label.
+  The line and arrow hit tests follow the styled widths. A hovered anchor scales by 1.8, changing its appearance
+  and culling bounds. The anchor keeps its original hit box.
 
-`selected` is no longer a field of `TBlock`, `TConnection` or their `$state`. Read it with `$selected`, `selectedTag` or
-the selection API (`graph.selectionService`).
+Read selection with `blockState.isSelected()`, `connectionState.isSelected()` or `graph.selectionService.isSelected(type, id)`.
+Use `selectedTag` in rules and `graph.selectionService.$selection` for reactive access to the selected IDs.
 
 ## Rules
 
@@ -186,6 +188,7 @@ remove(); // removes exactly these rules
 | Field | Meaning |
 | --- | --- |
 | `target` | A component class. A rule applies to the class and its subclasses (`instanceof` semantics). |
+| `exact` | Set to `true` to match only the target class. The default is `false`. |
 | `tags` | All of these tags are on the entity. |
 | `notTags` | None of these tags is on the entity. |
 | `root` | These graph-wide tags are on. |
@@ -476,8 +479,8 @@ for this remapping.
 ## Migration
 
 - `selected` is gone from `TBlock`, `TConnection` and `$state`, and from `asTBlock()`, `asTBlockShallow()`,
-  `asTConnection()` and `toJSON()`. Select through the selection API and read `$selected`, `selectedTag` or
-  `graph.selectionService`.
+  `asTConnection()` and `toJSON()`. Select through the selection API and read `isSelected()` on the block or connection
+  state. The [block component guide](../components/block-component.md) covers subscriptions and custom visuals.
 - React: `GraphBlock` and `GraphBlockAnchor` get a `graph-tag-<name>` class per tag and `--graph-block-<part>-color` /
   `--graph-block-anchor-<part>-color` variables; the `selected` classes stay as aliases. `useEntityStyle(graph, entity,
   target, prefix)` gives the same for your own components.

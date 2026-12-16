@@ -129,12 +129,58 @@ describe("connection bounds and hit box follow the stroke width", () => {
     // THRESHOLD_LINE_HIT plus half the width: [x, y, width, height].
     expect(view.getHitBox()).toEqual([91, 91, 318, 18]);
 
-    // A state change recomputes the geometry, so the wider selected stroke widens the bounds and the hit box.
+    // A wider stroke changes the bounds and the hit box without changing the route.
+    const route = view.getGeometry();
+    expect(route).toBeDefined();
     graph?.api.selectConnections(["c"], true);
     frames();
     expect(view.getPathBounds()).toEqual([98, 98, 402, 102]);
     expect(cullingBounds(view)).toEqual([98, 98, 402, 102]);
     expect(view.getHitBox()).toEqual([90, 90, 320, 20]);
+    expect(view.getGeometry()).toBe(route);
+
+    graph?.api.unsetSelection();
+    frames();
+    expect(view.getGeometry()).toBe(route);
+    expect(view.getPathBounds()).toEqual([99, 99, 401, 101]);
+    expect(cullingBounds(view)).toEqual([99, 99, 401, 101]);
+    expect(view.getHitBox()).toEqual([91, 91, 318, 18]);
+  });
+
+  it("picks the extra unit of stroke on both sides only while selected", () => {
+    const view = mount(BlockConnection);
+    for (const active of [false, true, false]) {
+      graph?.api.selectConnections(["c"], active);
+      frames();
+      for (const side of [-1, 1]) {
+        expect(view.hitSceneGeometry(250, SOURCE.y + side * 1.5, 0)).toBe(active);
+        expect(hits(250, SOURCE.y + side * (THRESHOLD_LINE_HIT + 0.5))).toBe(true);
+        expect(hits(250, SOURCE.y + side * (THRESHOLD_LINE_HIT + 1.5))).toBe(active);
+        expect(hits(250, SOURCE.y + side * (THRESHOLD_LINE_HIT + 2.5))).toBe(false);
+      }
+    }
+  });
+
+  it("keeps the widened hit box when display is delegated in the selection frame", () => {
+    const view = mount(BlockConnection);
+    graph?.api.selectConnections(["c"], true);
+    view.setRenderDelegated(true);
+    frames();
+    view.setRenderDelegated(false);
+    frames();
+    expect(view.getPathBounds()).toEqual([98, 98, 402, 102]);
+    expect(hits(250, SOURCE.y + THRESHOLD_LINE_HIT + 1.5)).toBe(true);
+  });
+
+  it("still reroutes a selected connection when an endpoint moves in the same frame", () => {
+    const view = mount(BlockConnection);
+    const route = view.getGeometry();
+    graph?.api.selectConnections(["c"], true);
+    graph?.connections.getConnectionState("c")?.$targetPortState.value.updatePort({ x: 450, y: 100 });
+    frames();
+    expect(view.getGeometry()).not.toBe(route);
+    expect(view.getPathBounds()).toEqual([98, 98, 452, 102]);
+    expect(view.getHitBox()).toEqual([90, 90, 370, 20]);
   });
 
   it("keeps the default arrow padding: half the width times the miter limit, and covers the arrow in the hit box", () => {

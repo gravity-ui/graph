@@ -2,6 +2,8 @@ import { defineTag } from "./defineTag";
 
 /** Bound to the selection buckets. */
 export const selectedTag = defineTag("selected");
+/** @internal Only connections with an explicit styles.selectedBackground carry this value. */
+export const connectionSelectionColorTag = defineTag<string>("connectionSelectionColor");
 /** The component under the pointer; one entity at a time. */
 export const hoveredTag = defineTag("hovered");
 /** Participants of the current drag. */

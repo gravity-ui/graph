@@ -4,7 +4,7 @@ import { GraphBlock, useBlockState, useBlockAnchorState } from "@gravity-ui/grap
 export function reactCoreConsumer({ graph, block }: { graph: Graph; block: TBlock }) {
   const state = useBlockState(graph, block.id);
   const anchor = useBlockAnchorState(graph, { id: "anchor", blockId: block.id, type: "IN" });
-  const selected: boolean | undefined = state?.selected;
+  const selected: boolean | undefined = state?.isSelected();
   const view = anchor?.getViewComponent();
   void [selected, view];
   return (

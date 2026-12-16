@@ -1,3 +1,4 @@
+import { SEGMENT_FLOATS } from "../../../../components/canvas/connections/geometry/segments";
 import type { TTileRect } from "../../../culling/TileIndex";
 import { toPathEffect } from "../../effects/PathEffect";
 import type { TScenePrimitive, TSceneSize, TSceneStroke } from "../../types";
@@ -212,7 +213,10 @@ function boundsOf(
         if (primitive.stroke.width !== undefined) {
           const width = resolveSceneSize(primitive.stroke.width, scale);
           const halo = !painted && primitive.effect ? toPathEffect(primitive.effect.effect).extraWidth / scale : 0;
-          joinPoints(box, primitive.segments, (painted || primitive.closed ? paintedJoinReach(width) : width) + halo);
+          // A single open cubic has no join. Miter padding would add offscreen shafts to Canvas path batches
+          // when a selection rule widens them. Closed contours and multi-segment paths still need the full reach.
+          const miter = primitive.closed || (painted && primitive.segments.length > SEGMENT_FLOATS);
+          joinPoints(box, primitive.segments, (miter ? paintedJoinReach(width) : width) + halo);
         }
         break;
       case "polygon": {

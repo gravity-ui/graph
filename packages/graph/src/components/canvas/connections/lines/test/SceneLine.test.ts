@@ -148,7 +148,7 @@ describe("SceneLine", () => {
         }
       }
       const selected = new SelectedEffectLine(stubConnection(straight, { selected: true }).connection);
-      const stroke = selected.getStroke({ id: "c", selected: true });
+      const stroke = selected.getStroke({ id: "c" });
       expect(stroke).toMatchObject({ color: "#fc0", width: 8, effect: { params: [3] } });
       selected.update();
       expect(selected.getSceneStrokeEffect()?.effect?.effect).toBe(pulse);
@@ -264,8 +264,8 @@ describe("SceneLine", () => {
     /** Handles hover and selection itself: red while selected, blue otherwise; no withInteraction(). */
     function ownLook(effect?: typeof flow): new (connection: BlockConnection<TConnection>) => SceneLine {
       return class OwnLookLine extends SceneLine {
-        public override getStroke(state: Parameters<SceneLine["getStroke"]>[0]): TSceneLineStroke {
-          const look = { color: state.selected ? "#f00" : "#00f", width: 2 };
+        public override getStroke(): TSceneLineStroke {
+          const look = { color: this.connection.isSelected() ? "#f00" : "#00f", width: 2 };
           return effect ? { ...look, effect: effect.use([]) } : look;
         }
       };
@@ -283,11 +283,12 @@ describe("SceneLine", () => {
       const effectLine = new EffectLook(stubConnection(straight).connection);
       expect(look(effectLine.getStroke({ id: "c" }))).toEqual(["#2f7cf6", 6, true]);
       expect(look(effectLine.getStroke({ id: "c", hovered: true }))).toEqual(["#2f7cf6", 8, true]);
-      expect(look(effectLine.getStroke({ id: "c", selected: true }))).toEqual(["#fc0", 8, true]);
-      const plainLine = new PlainLook(stubConnection(straight).connection);
-      expect(look(plainLine.getStroke({ id: "c", selected: true }))).toEqual(["#fc0", 8, false]);
-      const line = new SceneLine(stubConnection(straight).connection);
-      expect(look(line.getStroke({ id: "c", selected: true }))).toEqual(["#fc0", 4, false]);
+      const { connection } = stubConnection(straight, { selected: true });
+      expect(look(new EffectLook(connection).getStroke({ id: "c" }))).toEqual(["#fc0", 8, true]);
+      const plainLine = new PlainLook(connection);
+      expect(look(plainLine.getStroke({ id: "c" }))).toEqual(["#fc0", 8, false]);
+      const line = new SceneLine(connection);
+      expect(look(line.getStroke({ id: "c" }))).toEqual(["#fc0", 4, false]);
     });
 
     it("draws a line without an effect as its stroke: the selection color comes from withInteraction()", () => {
@@ -328,7 +329,7 @@ describe("SceneLine", () => {
       class OverriddenLine extends SceneLine {
         public override getStroke(state: Parameters<SceneLine["getStroke"]>[0]): TSceneLineStroke {
           const stroke = { ...super.getStroke(state), effect: flow.use([]) };
-          return state.selected ? { ...stroke, color: "#e5484d" } : stroke;
+          return this.connection.isSelected() ? { ...stroke, color: "#e5484d" } : stroke;
         }
       }
       const selected = stubConnection(closedArrowGeometry, { selected: true });
@@ -369,9 +370,10 @@ describe("SceneLine", () => {
         selectionColor: "#fc0",
       });
 
-      // The state passed to update(), not the connection's.
+      // Hover and colors come from the supplied data. Selection belongs to the connection.
+      jest.spyOn(connection, "isSelected").mockReturnValue(true);
       const selectedBackground = "rgba(255, 0, 0, 0.5)";
-      line.update({ id: "c", hovered: true, selected: true, styles: { selectedBackground } }, connection.props);
+      line.update({ id: "c", hovered: true, styles: { selectedBackground } }, connection.props);
       expect(line.getSceneStrokeEffect()?.interaction).toEqual({
         hovered: true,
         selected: true,
@@ -392,7 +394,8 @@ describe("SceneLine", () => {
       line.update();
       const before = line.getSceneStrokeEffect();
       expect(line.getSceneStrokeEffect()).toBe(before);
-      line.update({ id: "c", selected: true }, connection.props);
+      jest.spyOn(connection, "isSelected").mockReturnValue(true);
+      line.update();
       const after = line.getSceneStrokeEffect();
       expect(after).not.toBe(before);
       expect(after?.interaction?.selected).toBe(true);

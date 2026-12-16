@@ -1,6 +1,9 @@
+import { computed } from "@preact/signals-core";
+
 import { Component, ESchedulerPriority } from "../../../lib";
 import { TComponentState } from "../../../lib/Component";
 import type { TComponentMode } from "../../../lib/CoreComponent";
+import { selectedTag } from "../../../services/tags/builtinTags";
 import { ConnectionState, TConnection, TConnectionId } from "../../../store/connection/ConnectionState";
 import { debounce } from "../../../utils/functions";
 import { TPoint, TRect } from "../../../utils/types/shapes";
@@ -27,8 +30,6 @@ export type TBaseConnectionProps = {
  */
 export type TBaseConnectionState = TComponentState &
   TConnection & {
-    /** Selection, read from `ConnectionState.$selected`; it is not part of the connection data */
-    selected?: boolean;
     /** Whether the connection is currently being hovered */
     hovered?: boolean;
   };
@@ -169,21 +170,35 @@ export class BaseConnection<
     this.connectedState = connectionState as ConnectionState<Connection>;
     this.connectedState.setViewComponent(this);
 
-    // Initialize component state with connection data
-    this.setState({
-      ...(this.connectedState.$state.value as TBaseConnectionState),
-      selected: this.connectedState.$selected.value,
-      hovered: false,
-    });
+    this.setState({ ...this.viewData(), hovered: false });
+  }
+
+  /** Read committed selection even before the next frame. */
+  public isSelected(): boolean {
+    return this.connectedState.isSelected();
+  }
+
+  /** Custom drawing and geometry can depend on isSelected(). */
+  protected get usesSceneSelection(): boolean {
+    return false;
+  }
+
+  /** A v1 snapshot can carry a stale selected flag. Never copy it into component state. */
+  private viewData(): Connection {
+    const data = this.connectedState.$state.value;
+    if (!("selected" in data)) return data;
+    const copy = { ...data };
+    Reflect.deleteProperty(copy, "selected");
+    return copy;
   }
 
   public getEntityId() {
     return this.props.id;
   }
 
-  /** @internal Selection and hover belong to the mounted view. Custom geometry may depend on a removed field. */
+  /** @internal Hover belongs to the mounted view. Custom geometry may depend on a removed field. */
   public override clearRemovedData(previous: object, next: object): void {
-    super.clearRemovedData(previous, next, ["selected", "hovered"]);
+    super.clearRemovedData(previous, next, ["hovered"]);
     if (this.__data.removedStateKeys) this.geometryDirty = true;
   }
 
@@ -193,15 +208,18 @@ export class BaseConnection<
     // Subscriptions fire once while mounting, with the values this component already applied: they request an update
     // only for changes. Otherwise every connection would run an empty update in its second frame.
     let mounting = true;
-    this.subscribeSignal(this.connectedState.$selected, (selected) => {
-      if (selected !== this.getState().selected) this.setState({ selected });
+    this.subscribeSignal(this.connectedState.$state, () => {
+      const state = this.viewData();
+      if (hasChangedValue<TConnection>(state, this.getState())) this.setState({ ...state });
     });
-    this.subscribeSignal(this.connectedState.$state, (state) => {
-      // After the spread: a legacy `selected` in untyped or persisted data must not override the selection.
-      if (hasChangedValue<TConnection>(state, this.getState())) {
-        this.setState({ ...state, selected: this.connectedState.$selected.peek() });
-      }
-    });
+
+    if (!this.usesSceneSelection) {
+      const tags = this.context.graph.scene.tags.$of("connection", this.props.id);
+      const selected = computed(() => tags.value.has(selectedTag));
+      this.subscribeSignal(selected, () => {
+        if (!mounting) this.invalidate();
+      });
+    }
 
     // Endpoints: the first value is applied now; later moves recompute once in the next update, so moving both
     // endpoints in one frame costs one recomputation.

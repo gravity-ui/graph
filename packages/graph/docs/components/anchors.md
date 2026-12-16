@@ -269,6 +269,11 @@ The entity ID is used by:
 `BlockState.$selectedAnchors` and the `block-anchor-selection-change` event (its `event.anchor` is the `TAnchor`, with
 `blockId` and `id`) take or give the block and anchor IDs as before.
 
+The built-in canvas `Anchor` displays its selection ring through `selectedTag`. It reads
+`anchor.connectedState.$selected.peek()` when toggling, so two toggles before the next frame cancel each other.
+Use `AnchorState.$selected` to subscribe to one anchor. Only custom anchor subclasses mirror selection in the
+optional `state.selected` field for their drawing code.
+
 ## Anchor Positioning
 
 The position of anchors is determined by the block's geometry and the anchor's type and index. The `Block` class provides methods to get the position of an anchor:

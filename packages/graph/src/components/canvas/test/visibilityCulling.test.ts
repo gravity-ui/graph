@@ -55,6 +55,21 @@ describe("Visibility culling of graph components", () => {
     graph.unmount();
   });
 
+  it("raises a preselected legacy block on mount and lowers it on deselection", () => {
+    graph.rootStore.blocksList.addBlock(block("extra", 400, 200));
+    graph.api.selectBlocks(["extra"], true);
+    frames(2);
+    const extra = view("extra");
+    const base = graph.$graphConstants.peek().block.DEFAULT_Z_INDEX;
+    expect(extra.zIndex).toBe(base + 1);
+    graph.api.unsetSelection();
+    frames(2);
+    expect(extra.zIndex).toBe(base);
+    graph.api.selectBlocks(["near"], true);
+    frames(2);
+    expect(view("near").zIndex).toBe(base + 1);
+  });
+
   it("walks only components near the viewport", () => {
     const near = jest.spyOn(view("near"), "iterate");
     const far = jest.spyOn(view("far"), "iterate");
@@ -97,7 +112,7 @@ describe("Visibility culling of graph components", () => {
     graph.api.selectBlocks(["far"], true);
     frames(2);
 
-    expect(view("far").state.selected).toBe(true);
+    expect(view("far").isSelected()).toBe(true);
     // Raising the selected block moved it to the end of the draw order.
     expect(view("far").renderOrder).toBe(1);
     expect(view("near").renderOrder).toBe(0);

@@ -13,7 +13,10 @@ export function isStateRule(rule: TStyleRule): boolean {
 }
 
 function targets(rule: TStyleRule, target: TStyleTarget): boolean {
-  return rule.target === target || Object.prototype.isPrototypeOf.call(rule.target.prototype, target.prototype);
+  return (
+    rule.target === target ||
+    (!rule.exact && Object.prototype.isPrototypeOf.call(rule.target.prototype, target.prototype))
+  );
 }
 
 function inScope(rule: TStyleRule, level: TSceneLevel, scale: number): boolean {

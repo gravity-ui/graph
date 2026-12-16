@@ -8,6 +8,7 @@ import { HitBoxData } from "../../../services/HitTest";
 import type { GraphClickEvent } from "../../../services/input/press";
 import { ESelectionStrategy } from "../../../services/selection/types";
 import type { TStyleParts } from "../../../services/styles/types";
+import { connectionSelectionColorTag } from "../../../services/tags/builtinTags";
 import { TConnection } from "../../../store/connection/ConnectionState";
 import { HAS_NODE_ENV } from "../../../utils/development";
 import { isMetaKeyEvent } from "../../../utils/functions";
@@ -187,6 +188,8 @@ export class BlockConnection<T extends TConnection = TConnection>
 
   private sceneInteraction?: TPathInteraction;
 
+  private sceneSelectionColor?: string;
+
   /**
    * Creates a new BlockConnection instance.
    *
@@ -211,7 +214,11 @@ export class BlockConnection<T extends TConnection = TConnection>
    * Takes the props explicitly: during `propsChanged()` `this.props` still holds the previous values.
    */
   private updateLine(state: TBaseConnectionState = this.state, props: TConnectionProps = this.props): void {
-    if (this.geometryDirty && this.usesSceneDrawing()) return;
+    if (this.usesSceneDrawing() && this.geometryContext) {
+      // Visibility can change before a queued data update. Refresh widths and bounds together.
+      if (!this.geometryDirty) this.invalidateLine();
+      return;
+    }
     this.line.readStrokes(state, props);
     this.updateDrawing(state, props);
   }
@@ -229,6 +236,11 @@ export class BlockConnection<T extends TConnection = TConnection>
     return mode === "retained" && !this.lineUsesCanvasHooks && !this.hasCanvasDecorations();
   }
 
+  /** @internal Only the built-in connection delegates its selection appearance to the scene. */
+  public override get usesSceneSelection(): boolean {
+    return this.constructor === BlockConnection && this.line.constructor === SceneLine && this.usesSceneDrawing();
+  }
+
   private updateDrawing(state: TBaseConnectionState = this.state, props: TConnectionProps = this.props): void {
     if (this.usesSceneDrawing()) {
       this.syncScene(state, props);
@@ -238,8 +250,16 @@ export class BlockConnection<T extends TConnection = TConnection>
     }
   }
 
+  private syncSelectionColor(color?: string): void {
+    if (this.sceneSelectionColor === color) return;
+    this.sceneSelectionColor = color;
+    const tags = this.context.graph.scene.tags;
+    if (color) tags.add(connectionSelectionColorTag, { connection: new Map([[this.props.id, color]]) });
+    else tags.delete(connectionSelectionColorTag, { connection: [this.props.id] });
+  }
+
   private syncScene(state: TBaseConnectionState, props: TConnectionProps): void {
-    this.pendingSceneUpdate = undefined;
+    if (this.usesSceneSelection) this.syncSelectionColor(state.styles?.selectedBackground || undefined);
     const geometry = this.shape;
     const pathBounds = this.pathBounds;
     const visible = this.isRenderAllowed();
@@ -270,30 +290,51 @@ export class BlockConnection<T extends TConnection = TConnection>
 
   protected override onSceneStyleChange(style: TSceneStyle): void {
     const labelsWereVisible = this.routeLabels && this.isScenePartVisible("label");
+    const previous = this.sceneHitStyle;
     this.sceneHitStyle = style;
-    if (this.routeLabels && labelsWereVisible !== this.isScenePartVisible("label")) {
+    // A user rule can attach a shader even to the built-in shaft. Only such effects need per-path interaction.
+    const refreshInteraction =
+      this.usesSceneSelection && this.hasLineEffect() && this.sceneInteraction?.selected !== this.isSelected();
+    if (refreshInteraction || (this.routeLabels && labelsWereVisible !== this.isScenePartVisible("label"))) {
       this.pendingSceneUpdate = "appearance";
       this.performRender();
     }
+    this.syncStrokeBounds(style, previous);
+  }
+
+  private syncStrokeBounds(style: TSceneStyle, previous: TSceneStyle | undefined): void {
     const line = style.parts?.line?.width;
     const arrow = style.parts?.arrow?.width;
-    const halfWidth = Math.max(largestSize(line ?? 0), largestSize(arrow ?? 0)) / 2;
-    if (halfWidth !== this.sceneHitHalfWidth) {
-      this.sceneHitHalfWidth = halfWidth;
-      if (this.isRenderAllowed() && this.shape) this.updateHitBox();
+    if (line === previous?.parts?.line?.width && arrow === previous?.parts?.arrow?.width) return;
+    this.sceneHitHalfWidth = Math.max(largestSize(line ?? 0), largestSize(arrow ?? 0)) / 2;
+    // The style can change while delegated. Keep the index and tree current without rebuilding the path.
+    if (this.isEntityAvailable() && this.hasGeometry()) {
+      this.updateHitBox();
+      this.updateCullingBounds();
     }
   }
 
-  private getSceneInteraction(state: TBaseConnectionState): TPathInteraction {
+  private hasLineEffect(): boolean {
+    const style = this.sceneHitStyle;
+    const effect = style?.parts?.line?.effect;
+    return Boolean(effect === undefined ? style?.base?.line?.effect : effect);
+  }
+
+  private getSceneInteraction(state: TBaseConnectionState, supplied?: TPathInteraction): TPathInteraction | undefined {
+    if (supplied) return { ...supplied };
+    if (this.usesSceneSelection && !this.hasLineEffect()) {
+      this.sceneInteraction = undefined;
+      return undefined;
+    }
     const hovered = Boolean(state.hovered);
-    const selected = Boolean(state.selected);
+    const selected = this.isSelected();
     const selectionColor = getSelectionColor(this, state);
     const current = this.sceneInteraction;
     if (current?.hovered === hovered && current.selected === selected && current.selectionColor === selectionColor) {
-      return current;
+      return { ...current };
     }
     this.sceneInteraction = { hovered, selected, selectionColor };
-    return this.sceneInteraction;
+    return { ...this.sceneInteraction };
   }
 
   private scenePrimitives(
@@ -312,7 +353,7 @@ export class BlockConnection<T extends TConnection = TConnection>
       stroke: sceneStroke(appearance?.stroke ?? strokes.shaft),
       canvasStroke: effect ? sceneStroke(strokes.shaft) : undefined,
       effect: effect && { ...effect, params: effect.params?.slice() ?? [] },
-      interaction: { ...(appearance?.interaction ?? this.getSceneInteraction(state)) },
+      interaction: this.getSceneInteraction(state, appearance?.interaction),
       effectShowsSelection: appearance?.effectShowsSelection,
     };
     const primitives: TScenePrimitive[] = [shaft];
@@ -407,7 +448,8 @@ export class BlockConnection<T extends TConnection = TConnection>
     }
   }
 
-  protected getLabelColors({ selected, hovered }: TBaseConnectionState): { background: string; text: string } {
+  protected getLabelColors({ hovered }: TBaseConnectionState): { background: string; text: string } {
+    const selected = !this.usesSceneSelection && this.isSelected();
     const colors = this.context.colors.connectionLabel;
     return {
       background: (selected && colors.selectedBackground) || (hovered && colors.hoverBackground) || colors.background,
@@ -417,7 +459,7 @@ export class BlockConnection<T extends TConnection = TConnection>
 
   /** Batch z-level: selected and hovered connections are drawn above the others. */
   public getBatchZIndex(state: TBaseConnectionState = this.state): number {
-    return state.selected || state.hovered ? this.zIndex + 10 : this.zIndex;
+    return this.isSelected() || state.hovered ? this.zIndex + 10 : this.zIndex;
   }
 
   /**
@@ -427,6 +469,7 @@ export class BlockConnection<T extends TConnection = TConnection>
   public invalidateLine(): void {
     // An unmounted connection has left the batch and the label pass.
     if (!this.isEntityAvailable()) return;
+    this.pendingSceneUpdate = undefined;
     const lineHalfWidth = this.line.getLineHalfWidth();
     const arrowHalfWidth = this.line.getArrowHalfWidth();
     this.line.readStrokes();
@@ -667,6 +710,7 @@ export class BlockConnection<T extends TConnection = TConnection>
    * are read before the bounds, which pad by half their widths, and the batch is told after.
    */
   protected override updatePoints(additionalPoints?: TPoint[], props: TConnectionProps = this.props): void {
+    this.pendingSceneUpdate = undefined;
     this.geometryContext = this.context;
     this.readConnectionPoints();
     const previousLabels = this.shape?.labels;
@@ -699,10 +743,13 @@ export class BlockConnection<T extends TConnection = TConnection>
     const shape = this.shape;
     if (shape && this.hasGeometry()) {
       // Strokes reach half their width past the geometry: 1 for the default width, 2 hovered or selected.
-      const padding = this.line.getLineHalfWidth();
+      const parts = this.sceneHitStyle?.parts;
+      const padding = Math.max(this.line.getLineHalfWidth(), largestSize(parts?.line?.width ?? 0) / 2);
       // A sharp arrow join can extend past its vertices by the canvas miter limit.
       const arrowPoints = props.showConnectionArrows ? shape.arrow?.points : undefined;
-      const arrowPadding = (this.line.getArrowHalfWidth() ?? padding) * this.context.ctx.miterLimit;
+      const arrowPadding =
+        Math.max(this.line.getArrowHalfWidth() ?? padding, largestSize(parts?.arrow?.width ?? 0) / 2) *
+        this.context.ctx.miterLimit;
       const extend = ([left, top, right, bottom]: Readonly<[number, number, number, number]>): TPathBounds => {
         let minX = left - padding;
         let minY = top - padding;
@@ -740,7 +787,7 @@ export class BlockConnection<T extends TConnection = TConnection>
     const isMeta = isMetaKeyEvent(event.event);
     this.context.graph.api.selectConnections(
       [this.props.id],
-      isMeta ? !this.state.selected : true,
+      isMeta ? !this.isSelected() : true,
       isMeta ? ESelectionStrategy.APPEND : ESelectionStrategy.REPLACE
     );
     return true;
@@ -842,7 +889,7 @@ export class BlockConnection<T extends TConnection = TConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
     }
 
-    if (this.state.selected && this.context.colors.connectionLabel?.selectedBackground) {
+    if (this.isSelected() && this.context.colors.connectionLabel?.selectedBackground) {
       ctx.fillStyle = this.context.colors.connectionLabel.selectedBackground;
     }
 
@@ -856,7 +903,7 @@ export class BlockConnection<T extends TConnection = TConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
     }
 
-    if (this.state.selected && this.context.colors.connectionLabel?.selectedText) {
+    if (this.isSelected() && this.context.colors.connectionLabel?.selectedText) {
       ctx.fillStyle = this.context.colors.connectionLabel.selectedText;
     }
 
@@ -917,6 +964,7 @@ export class BlockConnection<T extends TConnection = TConnection>
     this.unsubscribeLabelFontSize = undefined;
     this.submittedPrimitives = undefined;
     super.unmount();
+    this.syncSelectionColor();
     this.line.dispose();
     this.context.labels.delete(this.labelShape);
   }

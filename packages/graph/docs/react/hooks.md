@@ -280,7 +280,8 @@ Use `useGraphEvent` to supply subscription options or to subscribe to events int
 Hook to get and subscribe to block state changes.
 
 ```typescript
-import { useBlockState } from "@gravity-ui/graph-react";
+import { useBlockState, useSignal, useTagValue } from "@gravity-ui/graph-react";
+import { selectedTag } from "@gravity-ui/graph";
 import type { Graph, TBlock, TBlockId } from "@gravity-ui/graph";
 import type { BlockState } from "@gravity-ui/graph";
 
@@ -294,15 +295,15 @@ function BlockInfo({ graph, blockId }: Props): JSX.Element | null {
   // Returns: BlockState | undefined
   const blockState: BlockState | undefined = useBlockState(graph, blockId);
 
-  if (!blockState) return null;
-
-  const geometry = blockState.$geometry.value;
+  const geometry = useSignal(blockState?.$geometry);
+  const selected = useTagValue(graph, "block", blockId, selectedTag);
+  if (!geometry) return null;
 
   return (
     <div>
       <p>Position: {geometry.x}, {geometry.y}</p>
       <p>Size: {geometry.width} x {geometry.height}</p>
-      <p>Selected: {blockState.$selected.value ? "Yes" : "No"}</p>
+      <p>Selected: {selected ? "Yes" : "No"}</p>
     </div>
   );
 }

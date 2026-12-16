@@ -159,28 +159,38 @@ The standard `label` appears at the configured zoom threshold. To style visual s
 add a tag and target the `line`, `arrow`, `labelBackground` or `label` part. A matching rule can override the
 color in the connection data or set a camera-aware width. See [Scene styles](webgl-connections.md#scene-styles).
 
-These fields feed the default stroke of the connection's line class: `styles.background` / `styles.selectedBackground`
-for the color, width 2 (4 hovered or selected), and `dashed` with `styles.dashes` for the dash. A line class that
-overrides `getStroke(state)` decides the color, width and dash from any connection data; see
+The built-in line uses `styles.background`, a width of 2 and the dash from `dashed` and `styles.dashes`. Hover
+widens the line and arrow to 4. The theme's `selectedTag` rule sets their width to 4 and uses
+`styles.selectedBackground` or the theme's selection color. A line class that overrides `getStroke(state)`
+can decide the color, width and dash from any connection data. See
 [Custom Connection Types](#custom-connection-types).
 
 ## Advanced Connection Features
 
-**Interactive Features** are built-in. Connections automatically respond to hover and selection states with visual feedback. Use the selection API to programmatically select connections:
+Use `this.isSelected()` in a connection component and `this.connection.isSelected()` in a line class.
+The model's `connectionState.isSelected()` works before the view mounts. Each method reads the current
+selection immediately. A selection change alone does not call the component's `onChange` or `stateChanged`.
+The built-in connection keeps the same path and arrow primitives. Its scene style updates their appearance,
+the standard label colors and the bounds used for picking and culling. A rule that adds a WebGL path effect
+also refreshes its interaction data. Custom connections still receive updates for selection-dependent geometry,
+strokes and labels.
+
+Subscribe to `graph.selectionService.$selection` to receive the current selection and subsequent committed changes.
+The `connection-selection-change` event runs before the change takes effect and can cancel it.
 
 ```typescript
-import { BlockConnection } from "@gravity-ui/graph";
+const stop = graph.selectionService.$selection.subscribe((selection) => {
+  const selected = selection.get("connection")?.has("connection-1") ?? false;
+  updateToolbar(selected);
+});
 
-// Select connections and listen to changes
-graph.api.selectConnections(["connection-1"], true);
 graph.on("connection-selection-change", (event) => {
-  console.log("Selected connections:", event.list);
+  if (event.list.length > 10) event.preventDefault();
 });
 
-// Handle connection clicks
-graph.on("click", ({ target }) => {
-  if (target instanceof BlockConnection) console.log("Clicked connection:", target.getEntityId());
-});
+graph.api.selectConnections(["connection-1"], true);
+// When the toolbar unmounts
+stop();
 ```
 
 ## Working with Connection Data
@@ -366,7 +376,7 @@ class SimpleLineConnection extends BaseConnection {
     const ctx = this.context.ctx;
     
     // Custom rendering logic
-    this.context.ctx.strokeStyle = this.state.selected ? "#ff0000" : "#000000";
+    this.context.ctx.strokeStyle = this.isSelected() ? "#ff0000" : "#000000";
     this.context.ctx.lineWidth = 3;
     this.context.ctx.beginPath();
     this.context.ctx.moveTo(source.x, source.y);
@@ -467,7 +477,7 @@ Existing overrides that calculate decoration bounds only inside `renderLabelText
 
 Apply custom visibility conditions in that hook as well. For a label shown only while the connection
 is selected, call `super.updateLabelGeometry(props)` and clear `this.labelGeometry` when
-`this.state.selected` is false. This keeps viewport selection and hit testing consistent with painting
+`this.isSelected()` is false. This keeps viewport selection and hit testing consistent with painting
 as selection changes, including when the line itself is outside the viewport.
 
 ### Custom Connection with Special Rendering

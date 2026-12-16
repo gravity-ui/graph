@@ -805,7 +805,7 @@ describe("hit levels of anchors", () => {
     // Detailed without an HTML view: the anchor is not shown, so the rect gives its block only.
     expect(given(0).includes(state("plain")?.getViewComponent())).toBe(true);
     expect(given(0).includes(out("plain"))).toBe(false);
-    expect(state("plain")?.$selected.value).toBe(true);
+    expect(state("plain")?.isSelected()).toBe(true);
     graph.cameraService.set({ scale: 0.5, x: 0, y: 0 });
     frame();
     selectAroundOut();

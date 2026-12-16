@@ -2,7 +2,7 @@ import { Anchor } from "../../components/canvas/anchors";
 import { Block } from "../../components/canvas/blocks/Block";
 import { BlockConnection } from "../../components/canvas/connections/BlockConnection";
 import type { TGraphColors } from "../../graphConfig";
-import { draggingTag, hoveredTag, selectedTag } from "../tags/builtinTags";
+import { connectionSelectionColorTag, draggingTag, hoveredTag, selectedTag } from "../tags/builtinTags";
 
 import type { TStyleRule } from "./types";
 
@@ -55,6 +55,23 @@ export function createThemeRules(colors: TGraphColors): TStyleRule[] {
     tags: [selectedTag],
     style: { raise: 1 },
   };
+  // Extensions own their strokes, shader interactions and labels. They still inherit the raise above.
+  const stockConnectionSelected: TStyleRule<typeof BlockConnection> = {
+    target: BlockConnection,
+    exact: true,
+    tags: [selectedTag],
+    style: (values) => {
+      const color = values.get(connectionSelectionColorTag) || colors.connection.selectedBackground;
+      return {
+        parts: {
+          line: { color, width: 4 },
+          arrow: { color, width: 4 },
+          labelBackground: { color: colors.connectionLabel.selectedBackground || undefined },
+          label: { color: colors.connectionLabel.selectedText || undefined },
+        },
+      };
+    },
+  };
   const connectionHovered: TStyleRule<typeof BlockConnection> = {
     target: BlockConnection,
     tags: [hoveredTag],
@@ -68,6 +85,7 @@ export function createThemeRules(colors: TGraphColors): TStyleRule[] {
     anchorSelected,
     anchorHovered,
     connectionSelected,
+    stockConnectionSelected,
     connectionHovered,
   ];
 }
