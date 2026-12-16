@@ -143,6 +143,29 @@ describe("connection geometry updates", () => {
     expect(graph.getElementOverPoint({ x: 150, y: 250 })).toBe(edge);
   });
 
+  it("keeps the built-in route live through delegation, lookup and a same-position restore", () => {
+    mount(BlockConnection);
+    const state = graph.connections.getConnectionState("edge");
+    const line = state?.getViewComponent();
+    if (!state || !line) throw new Error("Missing edge");
+    const source = state.$sourcePortState.peek();
+    const proxy = new PortState({ id: "proxy", x: 100, y: 100 });
+    source.delegate(proxy);
+    frames(2);
+    proxy.setPoint(100, 300);
+    frames(2);
+    expect(line.connectionPoints?.[0]).toEqual({ x: 100, y: 300 });
+    proxy.updatePort({ lookup: true });
+    frames(2);
+    expect(line.connectionPoints).toBeUndefined();
+    proxy.updatePort({ lookup: false });
+    frames(2);
+    expect(line.connectionPoints?.[0]).toEqual({ x: 100, y: 300 });
+    source.undelegate();
+    frames(2);
+    expect(line.connectionPoints?.[0]).toEqual({ x: 100, y: 100 });
+  });
+
   it("refreshes a saved polyline when its source delegates without changing port coordinates", () => {
     const points = [
       { x: 150, y: 120 },

@@ -43,6 +43,11 @@ minimalistic level declares that level there; development builds warn when it do
 its anchor list changes, `useBlocksAnchors` turns off or the block unmounts. A camera without a size (a graph not laid
 out yet) counts as showing every block.
 Until its anchors exist, the block owns their ports and positions them, so connections attach to anchors either way.
+The camera caches nearby blocks to skip repeated index searches in areas that already have their anchors. A block
+in the cache still waits for the actual view before creating anchors. When a port passes to an anchor at the same
+coordinates, the built-in connection keeps its route. Port and geometry subscribers still receive the ownership
+change, and custom connections can recompute their routes.
+
 Consequences:
 
 - `AnchorState.getViewComponent()` is `undefined` for a block the camera never showed on a level of its anchor

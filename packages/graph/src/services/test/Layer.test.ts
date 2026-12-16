@@ -142,6 +142,17 @@ describe("Layer resources and lifecycle", () => {
     layer.detachLayer();
   });
 
+  it("clears the GraphLayer canvas once when the camera moves", () => {
+    graph.attach(root);
+    graph.start();
+    globalScheduler.performUpdate();
+    const layer = graph.getGraphLayer();
+    const clear = jest.spyOn(layer, "resetTransform");
+    graph.cameraService.set({ x: 42 });
+    globalScheduler.performUpdate();
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
   it("cleans GraphLayer store subscriptions before reattachment", () => {
     const blocksCleanup = jest.fn();
     const connectionsCleanup = jest.fn();

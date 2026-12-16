@@ -510,6 +510,15 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     }
   }
 
+  /** @internal A camera change can skip the stock request while a block has its anchors or has none to create. */
+  public canSkipAnchorRequest(): boolean {
+    return (
+      this.requestAnchors === Block.prototype.requestAnchors &&
+      (this.anchorsCreated ||
+        (this.isAnchorsAllowed === Block.prototype.isAnchorsAllowed && !this.state.anchors?.length))
+    );
+  }
+
   /**
    * @internal The camera's view test (`Blocks`) found this block in view at a level that draws anchors: its next
    * update creates its anchor components. Returns false, asking for nothing, when it has them, has none to create, or

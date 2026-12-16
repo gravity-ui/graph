@@ -5,7 +5,7 @@ import { Graph } from "../graph";
 import { ESchedulerPriority } from "../lib";
 import { Component } from "../lib/Component";
 import { Emitter } from "../utils/Emitter";
-import { noop } from "../utils/functions";
+import { isBlock, noop } from "../utils/functions";
 import type { TRect } from "../utils/types/shapes";
 import { debounce } from "../utils/utils/schedule";
 
@@ -54,6 +54,13 @@ export interface IHitBox extends HitBoxData {
 export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   // RBush tree for interactive elements (spatial search)
   private interactiveTree = new RBush<HitBox>(9);
+
+  private blockRevision = 0;
+
+  /** @internal Block queries stay current when only anchor or connection boxes changed. */
+  public get blockIndexRevision(): number {
+    return this.blockRevision;
+  }
 
   // Incremental tracker for elements affecting usableRect
   private usableRectTracker = new IncrementalBoundingBoxTracker<HitBox>();
@@ -121,6 +128,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
     }
 
     this.interactiveTree.load(items);
+    this.blockRevision++;
   }
 
   /** Disposers of pending waitUsableRectUpdate subscriptions. */
@@ -133,8 +141,10 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   protected processQueue = debounce(
     () => {
       const interactiveItems = [];
+      let blocksChanged = false;
 
       for (const [item, bbox] of this.queue) {
+        blocksChanged ||= isBlock(item.item);
         this.interactiveTree.remove(item);
 
         if (bbox) {
@@ -160,6 +170,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
       }
 
       this.interactiveTree.load(interactiveItems);
+      if (blocksChanged) this.blockRevision++;
 
       this.queue.clear();
       this.updateUsableRect();
@@ -192,6 +203,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
     this.processQueue.cancel();
     this.queue.clear();
     this.interactiveTree.clear();
+    this.blockRevision++;
     this.usableRectTracker.clear();
     this.updateUsableRect();
     this.$pendingEntitiesUpdate.value = false;

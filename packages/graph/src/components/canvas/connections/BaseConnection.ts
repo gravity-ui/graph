@@ -223,11 +223,12 @@ export class BaseConnection<
 
     // Endpoints: the first value is applied now; later moves recompute once in the next update, so moving both
     // endpoints in one frame costs one recomputation.
-    this.subscribeSignal(this.connectedState.$geometry, () => {
+    this.subscribeSignal(this.connectedState.$geometry, (points) => {
       if (mounting) {
         this.updatePoints();
         return;
       }
+      if (points && this.connectionPoints && this.canReuseRoute(this.connectionPoints, points)) return;
       this.geometryDirty = true;
       this.performRender();
     });
@@ -241,6 +242,11 @@ export class BaseConnection<
 
     // Enable hover interaction
     this.listenEvents(["pointerenter", "pointerleave"]);
+  }
+
+  /** Custom routes can depend on port ownership even when both endpoint positions stayed the same. */
+  protected canReuseRoute(_current: [TPoint, TPoint], _next: [TPoint, TPoint]): boolean {
+    return false;
   }
 
   protected override checkData(): boolean {
