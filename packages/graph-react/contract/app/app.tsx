@@ -19,7 +19,7 @@ import {
   useBlockState,
   useSyncBlockState,
   useBlockViewState,
-  useBlockAnchorState,
+  useBlockAnchorData,
   useGraph,
   useGraphEvent,
   useGraphEvents,
@@ -105,7 +105,7 @@ function LookupContracts({ graph }: { graph: Graph }) {
   const state = useBlockState(graph, "missing");
   const sync = useSyncBlockState(graph, "missing");
   const view = useBlockViewState(graph, "missing");
-  const anchor = useBlockAnchorState(graph, { id: "missing", blockId: "missing", type: "IN" });
+  const anchor = useBlockAnchorData(graph, { id: "missing", blockId: "missing", type: "IN" });
   // @ts-expect-error a block may be absent
   state.id;
   // @ts-expect-error synchronous lookup preserves absence in emitted declarations

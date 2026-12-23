@@ -51,6 +51,9 @@ export function stubConnection(
     },
     state: { id: "c", ...data },
     isSelected: () => Boolean(selected),
+    lineInputs() {
+      return this.state;
+    },
     props,
     getSceneKey: () => undefined,
     getGeometry: () => geometry,

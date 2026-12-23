@@ -1,5 +1,5 @@
-import type { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { CursorLayerCursorTypes } from "../../components/canvas/layers/cursorLayer/CursorLayer";
+import { Component } from "../../lib/scene/Component";
 
 /**
  * Options for creating a custom drag operation via DragService.startDrag()
@@ -10,7 +10,7 @@ export type DragOperationOptions = {
   /** Cursor to show during drag */
   cursor?: CursorLayerCursorTypes;
   /** Capture graph pointer events for this component while the drag is active. */
-  component?: GraphComponent;
+  component?: Component;
   /** Enable autopanning when dragging near edges */
   autopanning?: boolean;
   /** Stop drag when the pointer leaves the document */
@@ -62,7 +62,7 @@ export type DragState = {
   /** The current pointer event (updated on each drag move) */
   currentEvent: PointerEvent | null;
   /** Components participating in the current drag operation */
-  components: GraphComponent[];
+  components: Component[];
   /** Set of component type names (constructor names) participating in drag */
   componentTypes: Set<string>;
   /** Whether multiple components are being dragged */
@@ -90,7 +90,7 @@ export type DragContext = {
   /** Current coordinates in world space */
   currentCoords: [number, number];
   /** All components participating in this drag operation */
-  components: readonly GraphComponent[];
+  components: readonly Component[];
 };
 
 /**

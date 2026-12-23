@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { CSSProperties } from "react";
 
-import type { Graph, TEntityAddress, TStyleTarget } from "@gravity-ui/graph";
+import type { Graph, TEntityAddress, TStyleTarget, TTagSet } from "@gravity-ui/graph";
 
 import { useSignal } from "./useSignal";
 
@@ -15,7 +15,7 @@ export function useEntityStyle(
   entity: TEntityAddress,
   target: TStyleTarget,
   prefix: string
-): { className: string; style: CSSProperties } {
+): { className: string; style: CSSProperties; tags: TTagSet } {
   const tags = useSignal(graph.scene.tags.$of(entity.type, entity.id));
   const generation = useSignal(graph.scene.$styleCascadeGeneration);
   return useMemo(() => {
@@ -28,6 +28,7 @@ export function useEntityStyle(
       if (color !== undefined) variables[`--${prefix}-${part}-color`] = color;
     }
     return {
+      tags,
       className: classes.join(" "),
       style: variables as CSSProperties,
     };

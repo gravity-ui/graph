@@ -107,7 +107,7 @@ export function LayerAndSignalContracts({ graph }: { graph: Graph }) {
       <span>{block.meta?.count}</span>
     </GraphBlock>
   );
-  useBlockAnchorPosition(undefined, domRef);
+  useBlockAnchorPosition(graph, { id: "anchor", blockId: block.id, type: "IN" }, domRef);
   const source = signal(1);
   const readonly = computed(() => source.value * 2);
   const value: number = useSignal(readonly);

@@ -11,20 +11,20 @@ import {
   Graph,
   Group,
   MultipointConnection,
-  SceneComponent,
+  GraphComponent,
 } from "GRAPH";
 import type {
   ChildDescriptor,
   TAnchor,
   TAnchorClass,
   TBlock,
-  TGraphComponentProps,
+  ComponentProps,
   TPoint,
   TSceneLevel,
   TScenePrimitive,
 } from "GRAPH";
 import { drawElements } from "GRAPH_SRC/lib/scene/canvas/drawPrimitives";
-import { sceneComponentStats } from "GRAPH_SRC/components/canvas/scene/SceneComponent";
+import { sceneComponentStats } from "GRAPH_SRC/lib/scene/publication";
 import { MiniMapLayer } from "GRAPH_MINIMAP";
 
 import { COLORS, GROUP_STYLE, anchorPosition, blockPrimitives } from "./look";
@@ -47,7 +47,7 @@ class SceneNirvanaBlock extends CanvasBlock<TSceneBlock> {
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
-    const { meta, height } = this.state;
+    const { meta, height } = this.model;
     if (!this.look || this.look.meta !== meta || this.look.height !== height) {
       this.look = { meta, height, primitives: meta ? blockPrimitives(meta, height, lookOptions) : [] };
     }
@@ -75,7 +75,7 @@ class FarAnchorsBlock extends SceneNirvanaBlock {
 }
 
 /** `--child-looks N`: a 12 x 12 chip along the block's top edge, drawn on the schematic level. */
-class BenchChip extends SceneComponent<TGraphComponentProps & { id: string; index: number }> {
+class BenchChip extends GraphComponent<ComponentProps & { id: string; index: number }> {
   public static override entityType = "benchChip";
 
   public override getEntityId(): string {
@@ -106,7 +106,7 @@ class ChildLooksBlock extends SceneNirvanaBlock {
     const chips = Array.from({ length: childLooks }, (_, index) =>
       BenchChip.create({ id: `${id}/${index}`, index }, { key: `chip${index}` })
     );
-    return [...chips, ...super.updateChildren()];
+    return chips;
   }
 }
 
@@ -270,7 +270,7 @@ export async function setupBlocks(
   /** Whether a stop's points hit what the path needs: its block's component, then its anchor's component. */
   const hitsItsTargets = (stop: THoverStop): boolean => {
     const state = graph.rootStore.blocksList.getBlockState(stop.blockId);
-    const anchor = state?.getAnchorById(stop.anchorId)?.getViewComponent();
+    const anchor = state?.getViewComponent()?.getAnchor(stop.anchorId);
     if (!state || !anchor) return false;
     return (
       graph.getElementOverPoint(toWorld(stop.body)) === state.getViewComponent() &&
@@ -296,7 +296,7 @@ export async function setupBlocks(
         blockId: String(state.id),
         anchorId: String(out.id),
         body: toClient({ x: geometry.x + geometry.width / 3, y: geometry.y + geometry.height / 2 }),
-        anchor: toClient(view.getAnchorPort(out.id).getPoint()),
+        anchor: toClient(view.requireAnchorPort(out.id).getPoint()),
       };
       if (inView(stop.body) && inView(stop.anchor) && hitsItsTargets(stop)) stops.push(stop);
     }

@@ -1,12 +1,23 @@
-import { Component } from "../../../../lib/Component";
+import { Graph } from "../../../../graph";
+import { Component } from "../../../../lib/scene/Component";
+import type { ComponentDispatchEvent } from "../../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../../lib/scene/descriptors";
 import { GraphEvent } from "../../../../services/events/GraphEvent";
 import { hoverEvent } from "../../../../test/pointer";
-import type { ComponentDispatchEvent } from "../EventedComponent";
-import { EventedComponent } from "../EventedComponent";
 
-class TestComponent extends EventedComponent {
+let graph: Graph;
+beforeEach(() => {
+  graph = new Graph({}, document.createElement("div"));
+  graph.start();
+});
+afterEach(() => graph.unmount());
+
+class TestComponent extends Component<{ child?: ChildDescriptor; interactive?: boolean }> {
+  protected override updateChildren(): ChildDescriptor[] {
+    return this.props.child ? [this.props.child] : [];
+  }
   public clearInteractive() {
-    this.props.interactive = undefined;
+    this.setProps({ interactive: undefined });
   }
   public readonly handled = jest.fn();
   protected handleEvent(event: ComponentDispatchEvent) {
@@ -14,10 +25,16 @@ class TestComponent extends EventedComponent {
   }
 }
 
+function pair(kind: typeof TestComponent) {
+  const parent = graph.scene.runtime.mount(kind.create({ child: kind.create({}, { key: "child" }) }));
+  graph.scene.runtime.flush();
+  const child = parent.getChild("child");
+  if (!(child instanceof kind)) throw new Error("Missing mounted child");
+  return { parent, child };
+}
+
 test("component listeners preserve identity, bubbling, objects and cleanup", () => {
-  const root = new Component({});
-  const parent = new TestComponent({}, root);
-  const child = new TestComponent({}, parent);
+  const { parent, child } = pair(TestComponent);
   const listener = jest.fn();
   const object = { handleEvent: jest.fn() };
   const remove = child.addEventListener("graph-component-change", listener);
@@ -35,23 +52,18 @@ test("component listeners preserve identity, bubbling, objects and cleanup", () 
   child.dispatchEvent(GraphEvent.create("graph-component-change", child, {}, false));
   expect(listener).toHaveBeenCalledTimes(1);
   expect(object.handleEvent).toHaveBeenCalledTimes(1);
-  Component.unmount(child);
-  Component.unmount(parent);
-  Component.unmount(root);
 });
 
 test("a graph hover event reaches its listener, and none after unmount", () => {
-  const parent = new Component({});
-  const child = new TestComponent({}, parent);
+  const { child } = pair(TestComponent);
   const listener = jest.fn();
   child.on("pointerenter", listener);
   const event = hoverEvent("pointerenter", child, new PointerEvent("pointermove"));
   child.dispatchEvent(event);
   expect(listener).toHaveBeenCalledWith(event);
-  Component.unmount(child);
+  graph.scene.runtime.unmount(child);
   child.dispatchEvent(event);
   expect(listener).toHaveBeenCalledTimes(1);
-  Component.unmount(parent);
 });
 
 test("events walk the parent chain; onDispatchedEvent sees them before listeners; stopping ends the walk", () => {
@@ -63,9 +75,8 @@ test("events walk the parent chain; onDispatchedEvent sees them before listeners
       seen.push(`${this.name}:hook:${event.type}`);
     }
   }
-  const root = new Component({});
-  const parent = new Hooked({}, root);
-  const child = new Hooked({}, parent);
+  const { parent, child } = pair(Hooked);
+  if (!(child instanceof Hooked) || !(parent instanceof Hooked)) throw new Error("Wrong class");
   parent.name = "parent";
   child.name = "child";
   parent.addEventListener("pointerenter", () => seen.push("parent:listener:pointerenter"));
@@ -78,27 +89,25 @@ test("events walk the parent chain; onDispatchedEvent sees them before listeners
     "parent:listener:pointerenter",
     "child:hook:pointerleave",
   ]);
-  Component.unmount(child);
-  Component.unmount(parent);
-  Component.unmount(root);
 });
 
 test("interactive defaults to true when omitted or cleared, while false stays false", () => {
-  const parent = new Component({});
-  const component = new TestComponent({}, parent);
+  const component = graph.scene.runtime.mount(TestComponent.create({}));
+  graph.scene.runtime.flush();
   expect(component.isInteractive()).toBe(true);
+  component.setProps({ interactive: false });
+  graph.scene.runtime.flush();
+  expect(component.isInteractive()).toBe(false);
   component.clearInteractive();
+  graph.scene.runtime.flush();
   expect(component.isInteractive()).toBe(true);
-  expect(new TestComponent({ interactive: false }, parent).isInteractive()).toBe(false);
+  expect(graph.scene.runtime.mount(TestComponent.create({ interactive: false })).isInteractive()).toBe(false);
 });
 
 test.each([true, { capture: true }] as const)("rejects graph-only capture on a component (%p)", (options) => {
-  const root = new Component({});
-  const component = new TestComponent({}, root);
+  const component = graph.scene.runtime.mount(TestComponent.create({}));
   expect(() => {
     // @ts-expect-error JavaScript callers receive the same restriction at registration.
     component.on("pointerenter", () => {}, options);
   }).toThrow("capture");
-  Component.unmount(component);
-  Component.unmount(root);
 });

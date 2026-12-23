@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals-core";
 
 import { BaseConnection } from "../../components/canvas/connections";
 import { Graph } from "../../graph";
-import { Component } from "../../lib";
+import type { Component } from "../../lib/scene/Component";
 import { MultipleSelectionBucket } from "../../services/selection/MultipleSelectionBucket";
 import { ESelectionStrategy } from "../../services/selection/types";
 import type { TSelectionDiff } from "../../services/selection/types";
@@ -43,7 +43,7 @@ export class ConnectionsStore {
   });
 
   /**
-   * Computed signal that returns selected connections as BaseConnection GraphComponent instances
+   * Computed signal that returns selected connections as BaseConnection instances
    * Automatically resolves ConnectionState to BaseConnection components via getViewComponent()
    * Use this when you need to work with rendered Connection components
    */
@@ -97,8 +97,11 @@ export class ConnectionsStore {
   public releasePort(id: TPortId, owner: Component): void {
     const port = this.ports.getPort(id);
     if (port?.owner === owner) {
-      port.removeOwner();
-      this.checkAndDeletePort(id);
+      try {
+        port.removeOwner();
+      } finally {
+        this.checkAndDeletePort(id);
+      }
     }
   }
 

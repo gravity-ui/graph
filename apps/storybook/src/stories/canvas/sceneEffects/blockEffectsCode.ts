@@ -24,7 +24,7 @@ class RunningBlock extends CanvasBlock {
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
-    const { width, height } = this.state;
+    const { width, height } = this.model;
     const topLeft = { x: 2, y: 2 };
     const topRight = { x: width - 2, y: 2 };
     const bottomRight = { x: width - 2, y: height - 2 };

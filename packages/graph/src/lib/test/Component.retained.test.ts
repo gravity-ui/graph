@@ -74,7 +74,7 @@ class Group extends Item {
 class Relay extends Item {
   protected override propsChanged(next: TItemProps): void {
     super.propsChanged(next);
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
   }
 
   protected override updateChildren() {
@@ -98,7 +98,7 @@ class Leaf extends Item {
 class Branch extends Item {
   protected override propsChanged(next: TItemProps): void {
     super.propsChanged(next);
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
   }
 
   protected override updateChildren() {
@@ -132,7 +132,7 @@ class Owner extends Component<TOwnerProps> {
   }
 
   protected override propsChanged(): void {
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
   }
 
   protected override updateChildren() {
@@ -214,7 +214,7 @@ afterEach(() => {
 describe("retained components", () => {
   it("is immediate by default and retained for connections", () => {
     expect(CoreComponent.mode).toBe("immediate");
-    expect(BlockConnection.mode).toBe("retained");
+    expect(BlockConnection).not.toHaveProperty("mode");
   });
 
   it("apply after the culled tree's preparation and before painting", () => {

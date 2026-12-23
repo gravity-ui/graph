@@ -10,7 +10,7 @@ import { GraphPageObject } from "../../page-objects/GraphPageObject";
  *
  * Connection: block-1 → block-2
  *
- * Tests verify that setHiddenBlock (backed by GraphComponent.setVisibility)
+ * Tests verify that setHiddenBlock
  * correctly toggles canvas rendering and hitbox presence.
  */
 

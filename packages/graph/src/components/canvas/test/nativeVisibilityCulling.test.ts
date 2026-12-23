@@ -1,32 +1,20 @@
 import { Graph, TGraphConfig } from "../../../graph";
-import { Component } from "../../../lib/Component";
-import { ChildDescriptor } from "../../../lib/CoreComponent";
 import { globalScheduler } from "../../../lib/Scheduler";
+import { Component, ComponentProps } from "../../../lib/scene/Component";
+import { GraphComponent } from "../../../lib/scene/GraphComponent";
+import { ChildDescriptor } from "../../../lib/scene/descriptors";
 import { Layer, LayerProps } from "../../../services/Layer";
-import { GraphComponent, TGraphComponentProps } from "../GraphComponent";
+import { selectedTag } from "../../../services/tags/builtinTags";
 import { Anchor, TAnchor, TAnchorClass, TAnchorProps } from "../anchors";
 import { Block, TBlock } from "../blocks/Block";
-import { LegacyCanvasBlock } from "../blocks/LegacyCanvasBlock";
 
 /** Anchors are retained scene components: the frame never paints them, the scene draws their child elements. */
 class TracedAnchor<T extends TAnchorProps = TAnchorProps> extends Anchor<T> {}
 
-class TracedBlock extends LegacyCanvasBlock {
-  public readonly paint: string[] = [];
-
-  protected willRender() {
-    this.paint.push("willRender");
-    super.willRender();
-  }
-
-  protected render() {
-    this.paint.push("render");
-    super.render();
-  }
-
-  protected didRender() {
-    this.paint.push("didRender");
-    super.didRender();
+class TracedBlock extends Block {
+  public preparations = 0;
+  protected override onPrepared(): void {
+    this.preparations++;
   }
 
   protected override getAnchorClass(): TAnchorClass {
@@ -34,54 +22,64 @@ class TracedBlock extends LegacyCanvasBlock {
   }
 }
 
-type MarkerProps = TGraphComponentProps & { id: string; x: number; y: number };
+type MarkerProps = ComponentProps & { id: string; x: number; y: number };
 
 class Marker extends GraphComponent<MarkerProps> {
-  public readonly paint: string[] = [];
+  public paints = 0;
+  public preparations = 0;
 
-  public getEntityId() {
+  public override getEntityId() {
     return this.props.id;
   }
 
-  protected willMount() {
-    super.willMount();
-    this.updateBounds(this.props);
+  protected override usesSceneLevels(): boolean {
+    return false;
   }
 
-  protected propsChanged(props: MarkerProps) {
-    super.propsChanged(props);
-    this.updateBounds(props);
-  }
-
-  private updateBounds({ x, y }: MarkerProps) {
+  protected override layout(): void {
+    const { x, y } = this.props;
     this.setHitBox(x, y, x + 20, y + 20);
   }
 
-  protected willRender() {
-    this.paint.push("willRender");
-    super.willRender();
+  protected override onPrepared(): void {
+    this.preparations++;
+    this.context.layer.performRender();
   }
 
-  protected render() {
-    this.paint.push("render");
+  public paint(): void {
     this.context.ctx.fillRect(this.props.x, this.props.y, 20, 20);
-  }
-
-  protected didRender() {
-    this.paint.push("didRender");
-    super.didRender();
+    this.paints++;
   }
 }
 
 class CustomContainer extends Component<{ children: ChildDescriptor[] }> {
-  protected updateChildren() {
+  protected override usesSceneLevels(): boolean {
+    return false;
+  }
+
+  protected override updateChildren(): ChildDescriptor[] {
     return this.props.children;
   }
 }
 
 class CustomLayer extends Layer<LayerProps & { children: ChildDescriptor[] }> {
-  protected updateChildren() {
-    return [CustomContainer.create({ children: this.props.children })];
+  private host?: CustomContainer;
+
+  protected override afterInit(): void {
+    super.afterInit();
+    this.host = this.mountComponent(CustomContainer.create({ children: this.props.children }));
+  }
+
+  protected override unmountLayer(): void {
+    this.host = undefined;
+    super.unmountLayer();
+  }
+
+  protected override render(): void {
+    super.render();
+    for (const child of this.host?.getChildComponents() ?? []) {
+      if (child instanceof Marker && child.isInViewport()) child.paint();
+    }
   }
 }
 
@@ -100,15 +98,15 @@ function frames(count = 1) {
   for (let i = 0; i < count; i++) globalScheduler.performUpdate();
 }
 
-describe("Native viewport traversal through Graph", () => {
+describe("Viewport and hit testing through Graph", () => {
   let graph: Graph;
 
-  function start(config: TGraphConfig = {}) {
+  function start(config: TGraphConfig = {}, ticks = 4) {
     const root = document.createElement("div");
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
     graph = new Graph({ ...config, settings: { blockComponents: { TracedBlock }, ...config.settings } }, root);
     graph.start();
-    frames(4);
+    frames(ticks);
   }
 
   function view(id: string): TracedBlock {
@@ -118,7 +116,7 @@ describe("Native viewport traversal through Graph", () => {
   }
 
   function anchor(id: string, anchorId: string): TracedAnchor {
-    const result = graph.rootStore.blocksList.getBlockState(id)?.getAnchorById(anchorId)?.getViewComponent();
+    const result = view(id).getAnchor(anchorId);
     if (!(result instanceof TracedAnchor)) throw new Error(`Missing anchor ${anchorId}`);
     return result;
   }
@@ -128,24 +126,30 @@ describe("Native viewport traversal through Graph", () => {
     jest.restoreAllMocks();
   });
 
-  it("mounts offscreen ports and connection geometry without any paint lifecycle, including the first frame", () => {
-    start({
-      blocks: [block("near", 100, 100), block("far", 50_000, 50_000, [{ id: "out", blockId: "far", type: "OUT" }])],
-      connections: [{ id: "edge", sourceBlockId: "far", sourceAnchorId: "out", targetBlockId: "near" }],
-    });
+  it("publishes offscreen ports and connection geometry on the first frame", () => {
+    start(
+      {
+        blocks: [block("near", 100, 100), block("far", 50_000, 50_000, [{ id: "out", blockId: "far", type: "OUT" }])],
+        connections: [{ id: "edge", sourceBlockId: "far", sourceAnchorId: "out", targetBlockId: "near" }],
+      },
+      1
+    );
 
     // Anchors are created lazily: the offscreen block has no anchor component; it owns and positions the
     // anchor's port, so the connection keeps its endpoint.
-    expect(graph.rootStore.blocksList.getBlockState("far")?.getAnchorById("out")?.getViewComponent()).toBeUndefined();
+    expect(view("far").getAnchor("out")).toBeUndefined();
     expect(view("far").getInputPort().getPoint()).toEqual({ x: 50_000, y: 50_050 });
-    expect(view("far").getAnchorPort("out").component).toBe(view("far"));
-    expect(view("far").getAnchorPort("out").getPoint()).toEqual({ x: 50_100, y: 50_088 });
+    expect(view("far").requireAnchorPort("out").component).toBe(view("far"));
+    expect(view("far").requireAnchorPort("out").getPoint()).toEqual({ x: 50_100, y: 50_088 });
     expect(graph.rootStore.connectionsList.getConnectionState("edge")?.getViewComponent()?.connectionPoints).toEqual([
       { x: 50_100, y: 50_088 },
       { x: 100, y: 150 },
     ]);
-    expect(view("near").paint).toContain("render");
-    expect(view("far").paint).toEqual([]);
+    expect(view("near").isRendered()).toBe(true);
+    expect(view("far").preparations).toBe(1);
+    expect(view("far").isRendered()).toBe(false);
+    expect(graph.getElementOverPoint({ x: 130, y: 125 }, [Block])).toBe(view("near"));
+    expect(graph.getElementOverPoint({ x: 50_030, y: 50_025 }, [Block])).toBe(view("far"));
   });
 
   it("drops an offscreen block's anchors when its anchor list changes, keeping connection endpoints current", () => {
@@ -157,8 +161,9 @@ describe("Native viewport traversal through Graph", () => {
     const far = view("far");
     const oldAnchor = anchor("far", "old");
     const removed = jest.fn();
+    const oldPort = far.requireAnchorPort("old");
+    expect(oldPort.owner).toBe(oldAnchor);
     oldAnchor.onUnmounted(removed);
-    far.paint.length = 0;
     graph.api.updateBlock({
       id: "far",
       x: 60_000,
@@ -167,13 +172,15 @@ describe("Native viewport traversal through Graph", () => {
     });
     frames(4);
 
-    expect(far.state).toMatchObject({ x: 60_000, y: 70_000 });
+    expect(far.model).toMatchObject({ x: 60_000, y: 70_000 });
     expect(oldAnchor.isMounted()).toBe(false);
     expect(removed).toHaveBeenCalledTimes(1);
+    expect(graph.connections.getPort(oldPort.id)).toBeUndefined();
+    expect(graph.getElementOverPoint({ x: 500, y: 188 }, [Anchor])).toBeUndefined();
     // The new list is created lazily: no component while the block is offscreen, and the block positions the port.
-    expect(graph.rootStore.blocksList.getBlockState("far")?.getAnchorById("new")?.getViewComponent()).toBeUndefined();
-    expect(far.getAnchorPort("new").component).toBe(far);
-    expect(far.getAnchorPort("new").getPoint()).toEqual({ x: 60_100, y: 70_088 });
+    expect(far.getAnchor("new")).toBeUndefined();
+    expect(far.requireAnchorPort("new").component).toBe(far);
+    expect(far.requireAnchorPort("new").getPoint()).toEqual({ x: 60_100, y: 70_088 });
     // The block-point connection follows the block.
     expect(
       graph.rootStore.connectionsList.getConnectionState("edge")?.getViewComponent()?.connectionPoints?.[1]
@@ -181,7 +188,7 @@ describe("Native viewport traversal through Graph", () => {
       x: 60_000,
       y: 70_050,
     });
-    expect(far.paint).toEqual([]);
+    expect(far.isRendered()).toBe(false);
 
     const port = far.getInputPort();
     graph.setEntities({ blocks: [], connections: [] });
@@ -206,7 +213,7 @@ describe("Native viewport traversal through Graph", () => {
     expect(
       graph.scene.store.query({ minX: 190, minY: 90, maxX: 210, maxY: 110 }).map((element) => element.id)
     ).toContain(anchor("overflow", "out").getSceneElementId());
-    expect(view("overflow").paint).toEqual([]);
+    expect(view("overflow").isRendered()).toBe(false);
     expect(graph.getElementOverPoint({ x: 200, y: 100 }, [Anchor])).toBe(anchor("overflow", "out"));
   });
 
@@ -218,10 +225,10 @@ describe("Native viewport traversal through Graph", () => {
     graph.cameraService.set({ x: 0, y: 0 });
     frames(3);
     const target = anchor("far", "out");
-    const iterate = jest.spyOn(view("far"), "iterate");
+    const prepared = view("far").preparations;
     graph.getGraphLayer().performRender();
     frames(2);
-    expect(iterate).not.toHaveBeenCalled();
+    expect(view("far").preparations).toBe(prepared);
 
     for (const [x, y] of [
       [50_000, 50_000],
@@ -239,21 +246,21 @@ describe("Native viewport traversal through Graph", () => {
 
   it("raises a selected block that has never been painted above overlapping offscreen siblings", () => {
     start({ blocks: [block("first", 50_000, 50_000), block("second", 50_000, 50_000)] });
-    expect(view("first").paint).toEqual([]);
-    expect(view("second").paint).toEqual([]);
+    expect(view("first").isRendered()).toBe(false);
+    expect(view("second").isRendered()).toBe(false);
     expect(graph.getElementOverPoint({ x: 50_050, y: 50_050 }, [Block])).toBe(view("second"));
 
     graph.api.selectBlocks(["first"], true);
     frames(3);
 
-    expect(view("first").isSelected()).toBe(true);
-    expect(view("first").zIndex).toBeGreaterThan(view("second").zIndex);
+    expect(view("first").connectedState.isSelected()).toBe(true);
+    expect(graph.scene.tags.peekOf("block", "first").has(selectedTag)).toBe(true);
     expect(graph.scene.compareOrder(view("first"), view("second"))).toBeGreaterThan(0);
     expect(graph.getElementOverPoint({ x: 50_050, y: 50_050 }, [Block])).toBe(view("first"));
-    expect(view("first").paint).toEqual([]);
+    expect(view("first").isRendered()).toBe(false);
   });
 
-  it("automatically culls custom components nested in a custom container and processes their props", () => {
+  it("culls nested markers on a separate layer canvas and processes offscreen props", () => {
     start();
     const markers = new Map<string, Marker>();
     const layer = graph.addLayer(CustomLayer, {
@@ -270,34 +277,58 @@ describe("Native viewport traversal through Graph", () => {
     const far = markers.get("far");
     if (!near || !far) throw new Error("Missing custom markers");
     expect(far.isMounted()).toBe(true);
-    expect(far.paint).toEqual([]);
-    const iterate = jest.spyOn(far, "iterate");
-    near.paint.length = 0;
+    expect(far.paints).toBe(0);
+    expect(far.isInViewport()).toBe(false);
+    expect(near.context.canvas).toBe(layer.getCanvas());
+    expect(near.context.canvas === graph.getGraphLayer().getCanvas()).toBe(false);
+    expect(near.getParent()).toBeInstanceOf(CustomContainer);
+    const prepared = far.preparations;
+    near.paints = 0;
     layer.performRender();
     frames(2);
-    expect(near.paint).toContain("render");
-    expect(iterate).not.toHaveBeenCalled();
+    expect(near.paints).toBeGreaterThan(0);
+    expect(far.preparations).toBe(prepared);
 
     far.setProps({ x: 200 });
     frames(3);
     expect(far.props.x).toBe(200);
-    expect(far.paint).toContain("render");
+    expect(far.paints).toBeGreaterThan(0);
+    expect(far.preparations).toBe(prepared + 1);
+    expect(far.isInViewport()).toBe(true);
     expect(graph.getElementOverPoint({ x: 210, y: 110 }, [Marker])).toBe(far);
+    expect(graph.getElementOverPoint({ x: 50_010, y: 110 }, [Marker])).toBeUndefined();
+    expect(far.getSceneElementView()).toBeUndefined();
+
+    far.setProps({ x: 300 });
+    graph.detachLayer(layer);
+    frames(2);
+    expect(far.isMounted()).toBe(false);
+    expect(far.preparations).toBe(prepared + 1);
+    expect(graph.getElementsOverRect({ x: 0, y: 0, width: 400, height: 200 }, [Marker])).toEqual([]);
+    graph.attachLayer(layer);
+    frames(3);
+    const replacement = markers.get("near");
+    expect(replacement?.isMounted()).toBe(true);
+    expect(replacement === near).toBe(false);
+    expect(graph.getElementOverPoint({ x: 110, y: 110 }, [Marker])).toBe(replacement);
+    expect(graph.getElementOverPoint({ x: 310, y: 110 }, [Marker])).toBeUndefined();
   });
 
   it("begins painting when the camera arrives and stops again when it leaves", () => {
     start({ blocks: [block("far", 50_000, 50_000)] });
     const far = view("far");
-    expect(far.paint).toEqual([]);
+    expect(far.isRendered()).toBe(false);
 
     graph.cameraService.set({ x: -49_800, y: -49_800, scale: 1 });
     frames(3);
-    expect(far.paint).toContain("render");
-    const calls = far.paint.length;
+    expect(far.isRendered()).toBe(true);
+    const drawing = far.getSceneElementView()?.primitives;
+    expect(drawing?.length).toBeGreaterThan(0);
 
     graph.cameraService.set({ x: 0, y: 0, scale: 1 });
     frames(3);
-    expect(far.paint).toHaveLength(calls);
+    expect(far.isRendered()).toBe(false);
+    expect(far.getSceneElementView()?.primitives).toBe(drawing);
     expect(graph.getElementOverPoint({ x: 50_050, y: 50_050 }, [Block])).toBe(far);
   });
 
@@ -312,15 +343,15 @@ describe("Native viewport traversal through Graph", () => {
     );
     frames(4);
     markers.forEach((marker) => {
-      marker.paint.length = 0;
+      marker.paints = 0;
     });
-    const other = jest.spyOn(markers[1], "iterate");
+    const other = markers[1].preparations;
 
     layers[0].performRender();
     frames(1);
 
-    expect(markers[0].paint).toContain("render");
-    expect(markers[1].paint).toEqual([]);
-    expect(other).not.toHaveBeenCalled();
+    expect(markers[0].paints).toBeGreaterThan(0);
+    expect(markers[1].paints).toBe(0);
+    expect(markers[1].preparations).toBe(other);
   });
 });

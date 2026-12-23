@@ -1,4 +1,4 @@
-import type { GraphComponent } from "../../components/canvas/GraphComponent";
+import type { Component } from "../../lib/scene/Component";
 
 import { BaseSelectionBucket } from "./BaseSelectionBucket";
 
@@ -8,23 +8,23 @@ import { BaseSelectionBucket } from "./BaseSelectionBucket";
 export type TSelectionEntityId = string | number;
 
 /**
- * Interface for entities that can provide a GraphComponent view
- * @template T The type of GraphComponent
+ * Interface for entities that can provide a Component view
+ * @template T The type of Component
  */
-export interface IEntityWithComponent<T extends GraphComponent = GraphComponent> {
+export interface IEntityWithComponent<T extends Component = Component> {
   getViewComponent(): T | undefined;
 }
 
 /**
  * Valid entity types for selection buckets.
  * Entities should preferably be either:
- * - GraphComponent instances themselves
- * - Objects with getViewComponent() method that returns GraphComponent (e.g., BlockState, ConnectionState)
+ * - Component instances themselves
+ * - Objects with getViewComponent() method that returns Component (e.g., BlockState, ConnectionState)
  *
  * The constraint allows any object type for flexibility, but the $selectedComponents signal
  * will only resolve entities that actually implement the expected interface.
  */
-export type TSelectionEntity = GraphComponent | IEntityWithComponent | object;
+export type TSelectionEntity = Component | IEntityWithComponent | object;
 
 /**
  * Selection strategies for managing entity selections
@@ -57,7 +57,7 @@ export type TSelectionDiff<IDType extends TSelectionEntityId> = {
  * Interface defining the contract for components that manage selection state
  * for a specific entity type.
  * @template IDType The type of the unique identifier for the entities
- * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (GraphComponent or IEntityWithComponent).
+ * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (Component or IEntityWithComponent).
  */
 export interface ISelectionBucket<
   IDType extends TSelectionEntityId = TSelectionEntityId,

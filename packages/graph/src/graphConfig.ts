@@ -1,5 +1,5 @@
-import { GraphComponent } from "./components/canvas/GraphComponent";
 import { Block } from "./components/canvas/blocks/Block";
+import { Component } from "./lib/scene/Component";
 import { ESelectionStrategy } from "./services/selection";
 import { mergeDefined } from "./utils/functions/mergeDefined";
 import type { Class } from "./utils/types/classes";
@@ -110,7 +110,7 @@ export const initGraphColors: TGraphColors = {
 /**
  * Class identity for instanceof/selection filters; this class is not constructed by the filter.
  */
-export type GraphComponentConstructor = Class<GraphComponent>;
+export type GraphComponentConstructor = Class<Component>;
 
 export type TGraphConstants = {
   /**
@@ -129,13 +129,13 @@ export type TGraphConstants = {
      * @remarks
      * - By default, only `Block` entities are selectable
      * - You can extend this to include other entity types like connections, anchors, etc.
-     * - Each entry must be a constructor (class) that extends `GraphComponent`
+     * - Each entry must be a constructor (class) that extends `Component`
      *
      * @example
      * ```typescript
      * // Allow selecting both blocks and connections
      * selectionLayer: {
-     *   SELECTABLE_ENTITY_TYPES: [GraphComponent, Block, Connection]
+     *   SELECTABLE_ENTITY_TYPES: [Component, Block, Connection]
      * }
      * ```
      *

@@ -1,7 +1,8 @@
 // E1: today's path. Every frame walks NirvanaLikeBlock components and their core anchors; connections are
 // MultipointConnection on the Path2D batch; groups are a BlockGroups layer.
 import { batch } from "@preact/signals-core";
-import { BlockGroups, ECanDrag, Graph, Group, LegacyCanvasBlock, MultipointConnection } from "GRAPH";
+import * as GRAPH from "GRAPH";
+import { BlockGroups, ECanDrag, Graph, Group, MultipointConnection } from "GRAPH";
 import { drawElements } from "GRAPH_SRC/lib/scene/canvas/drawPrimitives";
 import type { TSceneElement } from "GRAPH_SRC/lib/scene/types";
 
@@ -70,7 +71,9 @@ interface IBlockBase {
   state: { id: string; x: number; y: number; meta: TBlockMeta; height: number };
   context: { camera: { getCameraScale(): number } };
 }
-const BlockBase = LegacyCanvasBlock as unknown as new (...args: unknown[]) => IBlockBase;
+// Only older revisions implement the imperative renderer. Keep the module importable for scene runs.
+const legacyBlock = Reflect.get(GRAPH, "LegacyCanvasBlock");
+const BlockBase = (legacyBlock ?? class {}) as new (...args: unknown[]) => IBlockBase;
 
 const counters = { blocks: 0 };
 
@@ -137,6 +140,7 @@ export function setupWalk(
   scene: TBenchScene,
   options: { anchors?: boolean } = {}
 ): TColumn {
+  if (!legacyBlock) throw new Error("The walk column requires a revision with LegacyCanvasBlock");
   const graph = new Graph(
     {
       settings: {

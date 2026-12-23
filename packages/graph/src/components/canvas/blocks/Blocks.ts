@@ -1,8 +1,7 @@
-import { computed, effect, signal, untracked } from "@preact/signals-core";
+import { effect, untracked } from "@preact/signals-core";
 
-import { Component } from "../../../lib/Component";
-import { CoreComponent } from "../../../lib/CoreComponent";
 import type { TTileRect } from "../../../lib/culling/TileIndex";
+import type { Component } from "../../../lib/scene/Component";
 import { isOnLevel, unionLevelMasks } from "../../../lib/scene/levels";
 import type { TSceneExportRequest, TSceneLevel } from "../../../services/scene/types";
 import { entityKey } from "../../../services/tags/TagStore";
@@ -47,83 +46,107 @@ export const exportAnchorStats = {
 
 const RELEASE_FAILED = "graph.scene.toImage(): dropping the anchors an export created failed";
 
-export class Blocks extends Component {
-  protected blocks: BlockState[] = [];
-  protected blocksView: TGraphSettingsConfig["blockComponents"] = {};
-
-  public declare context: TGraphLayerContext;
-
-  protected readonly unsubscribe: (() => void)[];
-
-  /** Disposes the lazy anchors' view test (`watchAnchorView`) on unmount. */
-  private anchorViewAbort?: AbortController;
+/** Adapts the model's existing ordered list and view bindings. No per-block ownership index. */
+export class BlockViews {
+  private blocks: BlockState[] = [];
+  private classes?: TGraphSettingsConfig["blockComponents"];
+  private revision = -1;
+  private fontScale?: number;
+  private anchorsEnabled?: boolean;
 
   private anchorRegion?: { bounds: TTileRect; blocks: Block[]; revision: number };
-
-  /** Removes the export preparer (`prepareExport`) on unmount. */
+  private anchorViewAbort?: AbortController;
   private removeExportPreparer?: () => void;
 
-  /** Set when the block list changes: the next reconcile recomputes the graph's largest anchor overflow. */
-  private blocksChanged = false;
-
-  private readonly $usesCustomParentProps = signal(false);
-
-  private font: string;
-
-  constructor(props: {}, context: CoreComponent) {
-    super(props, context);
-
-    this.unsubscribe = this.subscribe();
-
-    this.font = this.prepareFont(this.getFontScale());
-  }
-
-  protected getFontScale() {
-    return this.context.graph.rootStore.settings.getConfigFlag("scaleFontSize");
-  }
-
-  protected rerender() {
-    this.shouldRenderChildren = true;
-    this.shouldUpdateChildren = true;
-    this.performRender();
-  }
-
-  protected subscribe() {
-    const { blocksList: store, settings } = this.context.graph.rootStore;
-    this.blocks = store.$blocks.value;
-    this.blocksView = settings.getConfigFlag("blockComponents");
-    const viewBlocks = computed(() => {
-      // Extensions that decide what parent props to create or apply keep the list-driven lifecycle.
-      if (
-        this.$usesCustomParentProps.value ||
-        Object.values(settings.$blockComponents.value).some((type) => type && type.create !== Block.create)
-      ) {
-        return store.$blocks.value;
-      }
-      track(store.$viewRevision);
-      return store.$blocks.peek();
-    });
-    return [
-      viewBlocks.subscribe((blocks) => {
-        this.blocks = blocks;
-        this.blocksChanged = true;
-        this.rerender();
-      }),
-      settings.$blockComponents.subscribe((blockComponents) => {
-        this.blocksView = blockComponents;
-        this.blocksChanged = true;
-        this.rerender();
-      }),
-    ];
-  }
-
-  protected willMount(): void {
-    super.willMount();
+  constructor(private context: TGraphLayerContext) {
     this.watchAnchorView();
-    this.removeExportPreparer?.();
-    this.removeExportPreparer = this.context.graph.scene.addExportPreparer((request) => this.prepareExport(request));
+    this.removeExportPreparer = context.graph.scene.addExportPreparer((request) => this.prepareExport(request));
   }
 
+  public sync(context: TGraphLayerContext): boolean {
+    const { blocksList: store, settings } = context.graph.rootStore;
+    const runtime = context.graph.scene.runtime;
+    const next = store.$blocks.peek();
+    const classes = settings.$blockComponents.peek();
+    const revision = store.$viewRevision.peek();
+    const refresh = this.context !== context;
+    const scale = settings.getConfigFlag("scaleFontSize");
+    const enabled = settings.getConfigFlag("useBlocksAnchors");
+    const anchorsChanged = this.anchorsEnabled !== undefined && this.anchorsEnabled !== enabled;
+    const fontChanged = this.fontScale !== undefined && this.fontScale !== scale;
+    if (!anchorsChanged && !fontChanged && !refresh && this.classes === classes && this.revision === revision)
+      return false;
+    this.context = context;
+    this.releaseObsolete(context, classes);
+    const font = `bold ${Math.round(context.constants.text.BASE_FONT_SIZE * settings.getConfigFlag("scaleFontSize"))}px sans-serif`;
+    const previous = this.blocks;
+    this.blocks = next;
+    try {
+      for (let index = 0; index < next.length; index++) {
+        const model = next[index];
+        const type = classes[model.$state.peek().is] || Block;
+        const id = model.id;
+        const descriptor = type.create({ id, initialIndex: index, font }, { key: entityKey("block", id) });
+        const view = model.getViewComponent();
+        if (!view) runtime.bind(descriptor, context, index);
+        else {
+          if (refresh) runtime.refresh(view, context);
+          if (anchorsChanged || fontChanged) view.refreshSettings(anchorsChanged, fontChanged);
+          runtime.updateRoot(view, descriptor, index);
+        }
+      }
+    } catch (error) {
+      this.blocks = [...previous, ...next];
+      this.revision = -1;
+      throw error;
+    }
+    this.fontScale = scale;
+    this.anchorsEnabled = enabled;
+    this.revision = revision;
+    this.classes = classes;
+    this.refreshLimits();
+    return true;
+  }
+
+  private releaseObsolete(context: TGraphLayerContext, classes: TGraphSettingsConfig["blockComponents"]) {
+    const store = context.graph.rootStore.blocksList;
+    const runtime = context.graph.scene.runtime;
+
+    for (const old of this.blocks) {
+      const view = old.getViewComponent();
+      if (!view) continue;
+      const model = store.getBlockState(old.id);
+      if (model !== old || view.constructor !== (classes[model.$state.peek().is] || Block)) runtime.unmount(view);
+    }
+  }
+  public dispose(): void {
+    this.anchorRegion = undefined;
+    this.anchorViewAbort?.abort();
+    this.removeExportPreparer?.();
+    for (const state of this.blocks) {
+      const view = state.getViewComponent();
+      if (view) this.context.graph.scene.runtime.unmount(view);
+    }
+    this.blocks = [];
+  }
+
+  private refreshLimits(): void {
+    let overflow = 0;
+    let reach = STOCK_ANCHORS.reach;
+    let levels = STOCK_ANCHORS.levels;
+
+    for (const state of this.blocks) {
+      const block = state.getViewComponent();
+      if (!block) continue;
+      overflow = Math.max(overflow, block.getAnchorOverflow());
+      reach = Math.max(reach, block.getAnchorReach());
+      levels = unionLevelMasks(levels, block.getAnchorLevels());
+    }
+    const limits = anchorLimitsOf(this.context.graph);
+    limits.overflow = overflow;
+    limits.reach = reach;
+    limits.levels = levels;
+  }
   /**
    * Prepares `graph.scene.toImage()` (option A′, Task 17g): the blocks whose anchors would show in the export's rect at
    * its level and have no anchor components create them for the export (`Block.createExportAnchors`), so the picture
@@ -282,62 +305,5 @@ export class Blocks extends Component {
       anchorViewStats.ms += performance.now() - start;
       anchorViewStats.requested += requested;
     }
-  }
-
-  private prepareFont(scaleFontSize: number) {
-    return `bold ${Math.round(this.context.constants.text.BASE_FONT_SIZE * scaleFontSize)}px sans-serif`;
-  }
-
-  protected unmount() {
-    this.anchorViewAbort?.abort();
-    this.anchorViewAbort = undefined;
-    this.anchorRegion = undefined;
-    this.removeExportPreparer?.();
-    this.removeExportPreparer = undefined;
-    super.unmount();
-    this.unsubscribe.forEach((cb) => cb());
-  }
-
-  /**
-   * After a reconcile that followed a block list change (data replaced, blocks added or removed): the graph's largest
-   * anchor overflow and anchor look reach become the largest of the blocks it now has, and its anchor creation levels
-   * their union, so a removed outlier stops widening view searches.
-   */
-  protected didUpdateChildren(): void {
-    super.didUpdateChildren();
-    if (!this.blocksChanged) return;
-    this.blocksChanged = false;
-    let overflow = 0;
-    let reach = STOCK_ANCHORS.reach;
-    let levels = STOCK_ANCHORS.levels;
-    let usesCustomParentProps = false;
-    for (const state of this.blocks) {
-      const block = state.getViewComponent();
-      if (!block) continue;
-      overflow = Math.max(overflow, block.getAnchorOverflow());
-      reach = Math.max(reach, block.getAnchorReach());
-      levels = unionLevelMasks(levels, block.getAnchorLevels());
-      usesCustomParentProps ||= Component.hasParentPropsOverrides(block, Block.prototype);
-    }
-    const limits = anchorLimitsOf(this.context.graph);
-    limits.overflow = overflow;
-    limits.reach = reach;
-    limits.levels = levels;
-    this.$usesCustomParentProps.value = usesCustomParentProps;
-  }
-
-  protected updateChildren() {
-    return this.blocks.map((block, index) => {
-      return (this.blocksView[block.$state.value.is] || Block).create(
-        {
-          id: block.id,
-          initialIndex: index,
-          font: this.font,
-        },
-        {
-          key: entityKey("block", block.id),
-        }
-      );
-    });
   }
 }

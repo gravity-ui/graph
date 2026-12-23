@@ -86,12 +86,20 @@ describe("pointer activation", () => {
     expect(events).toEqual(["click"]);
   });
 
-  function replaceBlockKeepingView() {
-    const first = graph.blocks.getBlockState("a")?.getViewComponent();
+  function mountedBlock() {
+    const view = graph.blocks.getBlockState("a")?.getViewComponent();
+    if (!view?.isMounted()) throw new Error("Missing mounted block a");
+    return view;
+  }
+
+  function replaceBlockAtSameId() {
+    const first = mountedBlock();
     graph.blocks.deleteBlocks(["a"]);
     graph.api.addBlock({ id: "a", is: "Block", name: "New", x: 10, y: 10, width: 100, height: 80 });
     for (let i = 0; i < 3; i++) globalScheduler.performUpdate();
-    expect(graph.blocks.getBlockState("a")?.getViewComponent()).toBe(first);
+    const replacement = mountedBlock();
+    expect(replacement === first).toBe(false);
+    expect(first.isMounted()).toBe(false);
   }
 
   it.each([
@@ -270,22 +278,22 @@ describe("pointer activation", () => {
       expect(events).toEqual([]);
     });
 
-    it("does not deliver to a view rebound to another block with the same id", () => {
+    it("does not deliver to a replacement view with the same id", () => {
       click(50);
-      replaceBlockKeepingView();
+      replaceBlockAtSameId();
       click(50);
       jest.advanceTimersByTime(701);
       expect(events).toEqual(["click"]);
     });
   });
 
-  it.each(["longpress", "dragstart"] as const)("skips %s for a rebound press target", (gesture) => {
+  it.each(["longpress", "dragstart"] as const)("skips %s for a replaced press target", (gesture) => {
     graph.updateSettings({ input: { touchPolicy: "editor" } });
     const listener = jest.fn();
     graph.on(gesture, listener);
     const touch = { pointerType: "touch", pointerId: 3 };
     send("pointerdown", 50, touch);
-    replaceBlockKeepingView();
+    replaceBlockAtSameId();
     if (gesture === "longpress") jest.advanceTimersByTime(501);
     else send("pointermove", 65, touch);
     send("pointerup", 65, touch);
@@ -316,7 +324,7 @@ describe("pointer activation", () => {
 
   it("starts a fresh click pair after a target is replaced with the same block ID", () => {
     click(50);
-    const first = graph.blocks.getBlockState("a")!.getViewComponent();
+    const first = mountedBlock();
     graph.setEntities({ blocks: [], connections: [] });
     globalScheduler.performUpdate();
     graph.setEntities({
@@ -324,7 +332,7 @@ describe("pointer activation", () => {
       connections: [],
     });
     for (let i = 0; i < 3; i++) globalScheduler.performUpdate();
-    expect(graph.blocks.getBlockState("a")!.getViewComponent() !== first).toBe(true);
+    expect(mountedBlock() !== first).toBe(true);
     click(50);
     expect(events).toEqual(["click", "click"]);
   });
@@ -443,7 +451,7 @@ describe("pointer activation", () => {
 
     it("moves the block through the threshold crossing before returning", () => {
       graph.updateSettings({ canDrag: ECanDrag.ALL });
-      const block = graph.blocks.getBlockState("a")!.getViewComponent()!;
+      const block = mountedBlock();
       const handleDrag = jest.spyOn(block, "handleDrag");
       drag(50, 75, 50);
       expect(handleDrag.mock.calls.map(([, context]) => context.currentCoords[0])).toEqual([75, 50]);
@@ -717,7 +725,7 @@ describe("pointer activation", () => {
         document.dispatchEvent(new Event("visibilitychange"));
         visibility.mockRestore();
       }
-      if (reason === "replace") replaceBlockKeepingView();
+      if (reason === "replace") replaceBlockAtSameId();
       if (reason === "invalid buttons") send("pointermove", 70, { buttons: 0, button: -1 });
       if (reason === "same ID") send("pointerdown", 50);
       send("pointermove", 67, { button: -1 });
@@ -898,7 +906,7 @@ describe("pointer activation", () => {
 
   it.each(["touch", "pen"])("delivers one %s longpress to the original target at the deadline", (pointerType) => {
     const contact = { pointerType, pointerId: 4 };
-    const target = graph.blocks.getBlockState("a")!.getViewComponent()!;
+    const target = mountedBlock();
     const held = jest.fn();
     target.on("longpress", held);
     graph.on("longpress", ({ type }) => events.push(type));
@@ -939,7 +947,7 @@ describe("pointer activation", () => {
 
   it("keeps the pinch target and veto through a scene level change", () => {
     graph.updateSettings({ input: { touchPolicy: "editor" } });
-    const block = graph.blocks.getBlockState("a")!.getViewComponent()!;
+    const block = mountedBlock();
     const phases: string[] = [];
     const target = jest.fn();
     block.on("pinch", (event) => {

@@ -18,7 +18,7 @@ storyConfig.connections?.forEach((connection) => {
 
 export class CustomConnection extends BlockConnection<TConnection> {
   protected override renderLabelText(ctx: CanvasRenderingContext2D) {
-    if (!this.isVisible() || !this.state.label || !this.labelGeometry) {
+    if (!this.isVisible() || !this.model.label || !this.labelGeometry) {
       return;
     }
 
@@ -31,7 +31,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
       ctx.fillStyle = this.context.colors.connectionLabel.background;
     }
 
-    if (this.state.hovered && this.context.colors.connectionLabel?.hoverBackground) {
+    if (this.isHovered && this.context.colors.connectionLabel?.hoverBackground) {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
     }
 
@@ -50,7 +50,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
       ctx.fillStyle = this.context.colors.connectionLabel.text;
     }
 
-    if (this.state.hovered && this.context.colors.connectionLabel?.hoverText) {
+    if (this.isHovered && this.context.colors.connectionLabel?.hoverText) {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
     }
 
@@ -61,7 +61,7 @@ export class CustomConnection extends BlockConnection<TConnection> {
     ctx.textBaseline = "top";
     ctx.font = font;
     ctx.textAlign = "left";
-    ctx.fillText(this.state.label, rectX + labelInnerLeftPadding, rectY + labelInnerTopPadding);
+    ctx.fillText(this.model.label, rectX + labelInnerLeftPadding, rectY + labelInnerTopPadding);
   }
 }
 

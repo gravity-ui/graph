@@ -1,22 +1,22 @@
-import type { TGraphComponentProps } from "../../../components/canvas/GraphComponent";
 import { Block } from "../../../components/canvas/blocks/Block";
 import type { TBlock } from "../../../components/canvas/blocks/Block";
-import { SceneComponent } from "../../../components/canvas/scene/SceneComponent";
 import { frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import { Graph } from "../../../graph";
-import type { ChildDescriptor } from "../../../lib/CoreComponent";
+import { Component } from "../../../lib/scene/Component";
+import type { ComponentProps } from "../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../lib/scene/types";
 import { ECanDrag } from "../../../store/settings";
 import type { TGraphSettingsPatch } from "../../../store/settings";
 import { pointer } from "../../../test/pointer";
 
-type TButtonProps = TGraphComponentProps & { id: string; width: number };
+type TButtonProps = ComponentProps & { id: string; width: number };
 
 /** The run buttons of the mounted blocks, by block id. */
 const buttons = new Map<string, RunButton>();
 
 /** A block's run button: a 40 x 30 rect 8 units in from its top right, on the schematic level. It is not draggable. */
-class RunButton extends SceneComponent<TButtonProps> {
+class RunButton extends Component<TButtonProps> {
   public static override entityType = "runButton";
 
   public override getEntityId(): string {
@@ -38,7 +38,7 @@ class ButtonBlock extends Block {
     const ref = (component: RunButton): void => {
       buttons.set(id, component);
     };
-    return [RunButton.create({ id, width: this.state.width }, { key: "run", ref }), ...super.updateChildren()];
+    return [RunButton.create({ id, width: this.model.width }, { key: "run", ref }), ...(super.updateChildren() ?? [])];
   }
 }
 
@@ -176,7 +176,10 @@ describe("a press on a child that is not draggable", () => {
       graph.blocks.deleteBlocks([id]);
       graph.api.addBlock(blockAt(id, 700));
       frames();
-      expect(blockView(id)).toBe(original);
+      const replacement = blockView(id);
+      expect(replacement?.isMounted()).toBe(true);
+      expect(replacement === original).toBe(false);
+      expect(original.isMounted()).toBe(false);
 
       if (next === "scene") graph.cameraService.move(20, 0);
       else sample(next, [185, 75]);
@@ -302,14 +305,14 @@ describe("a press on a child that is not draggable", () => {
       expect(log).toEqual(["button:press", "block:press", "graph:press"]);
     });
 
-    it("starts no drag when the resolved component is not available, and stops nothing", () => {
+    it("treats a child of an unavailable owner as background before dispatching press", () => {
       mount({ canDrag: ECanDrag.ALL, camera: { navigation: false } });
       const block = blockView("a");
       if (!block) throw new Error("block a did not mount");
       jest.spyOn(block, "isEntityAvailable").mockReturnValue(false);
       expect(pressAndDrag(BUTTON_A)).toEqual([]);
       expect(positionOf("a")).toEqual([100, 100]);
-      expect(log).toEqual(["button:press", "block:press", "graph:press"]);
+      expect(log).toEqual(["graph:press"]);
     });
 
     it("drags the selected blocks through their child with a pen override", () => {

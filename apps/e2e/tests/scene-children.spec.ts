@@ -1,10 +1,10 @@
-import type { ChildDescriptor, TBlock, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
+import type { ChildDescriptor, ComponentProps, TBlock, TScenePrimitive } from "@gravity-ui/graph";
 import { expect, test } from "@playwright/test";
 
 import { GraphConfig, GraphPageObject } from "../page-objects/GraphPageObject";
 
 type TChildWindow = { __childLog: string[]; __nativeLog: string[] };
-type TButtonProps = TGraphComponentProps & { id: string; width: number; stop: boolean };
+type TButtonProps = ComponentProps & { id: string; width: number; stop: boolean };
 
 /** Blocks with a child scene component: a run button at the top right, drawn on the schematic and detailed levels. */
 class SceneChildrenPageObject extends GraphPageObject {
@@ -12,14 +12,14 @@ class SceneChildrenPageObject extends GraphPageObject {
     await this.page.evaluate((cfg) => {
       const rootEl = document.getElementById("root");
       if (!(rootEl instanceof HTMLDivElement)) throw new Error("Root element not found");
-      const { CanvasBlock, Graph, SceneComponent } = window.GraphModule;
+      const { CanvasBlock, Graph, Component } = window.GraphModule;
       const w = window as unknown as TChildWindow;
       w.__childLog = [];
       w.__nativeLog = [];
 
       const kindOf = (target: unknown): string => {
-        if (target instanceof RunButton) return "button";
-        return target instanceof CanvasBlock ? "block" : "none";
+        if (target instanceof CanvasBlock) return "block";
+        return target instanceof Component && target.getParent()?.getChild("run") === target ? "button" : "none";
       };
 
       /** The events a run button and its block log. */
@@ -30,19 +30,18 @@ class SceneChildrenPageObject extends GraphPageObject {
        * A 40 x 30 button 8 units in from the block's top right; `stop` stops its clicks there, not its presses. It
        * tags itself while it is the target.
        */
-      class RunButton extends SceneComponent<TButtonProps> {
+      class RunButton extends Component<TButtonProps> {
         public static override entityType = "runButton";
 
         public override readonly cursor = "pointer";
 
-        protected override willMount(): void {
-          super.willMount();
+        protected override onMount(): void {
           this.onHover();
           for (const type of [...gestures, ...hoverEvents]) {
             const log = ({ target }: { target: unknown }): void => {
               w.__childLog.push(`button:${type}:${this.props.id}:${kindOf(target)}`);
             };
-            if (type === "click" && this.props.stop) this.onClick(log);
+            if (type === "click" && this.props.stop) this.listenClick(log);
             else this.on(type, log);
           }
         }
@@ -64,8 +63,7 @@ class SceneChildrenPageObject extends GraphPageObject {
       }
 
       class ButtonBlock extends CanvasBlock {
-        protected override willMount(): void {
-          super.willMount();
+        protected override onMount(): void {
           for (const type of gestures) {
             this.on(type, (gesture) => {
               w.__childLog.push(`block:${type}:${this.props.id}:${kindOf(gesture.target)}`);
@@ -79,16 +77,11 @@ class SceneChildrenPageObject extends GraphPageObject {
           }
         }
 
-        protected override stateChanged(next: typeof this.state): void {
-          super.stateChanged(next);
-          if (next.width !== this.state.width) this.shouldUpdateChildren = true;
-        }
-
         protected override updateChildren(): ChildDescriptor[] {
           const id = String(this.props.id);
           return [
-            RunButton.create({ id, width: this.state.width, stop: id === "block-2" }, { key: "run" }),
-            ...super.updateChildren(),
+            RunButton.create({ id, width: this.model.width, stop: id === "block-2" }, { key: "run" }),
+            ...(super.updateChildren() ?? []),
           ];
         }
       }
@@ -198,7 +191,7 @@ test.describe("child scene components", () => {
     ]);
   });
 
-  for (const veto of [false, true]) {
+  [false, true].forEach((veto) => {
     test(`delivers a mouse press before camera pan (veto: ${veto})`, async () => {
       await po.evaluate((graph) => graph.updateSettings({ camera: { navigation: true }, input: { dragThreshold: 0 } }));
       const from = button(100);
@@ -216,7 +209,7 @@ test.describe("child scene components", () => {
       expect(after.y - camera.y).toBe(veto ? 0 : 20);
       expect(await po.block("block-1").getGeometry()).toEqual(block);
     });
-  }
+  });
 
   test("resolves a child drag claim after graph listeners and delivers its first move from the press", async ({
     page,
@@ -224,8 +217,8 @@ test.describe("child scene components", () => {
     const from = button(100);
     const entries = await page.evaluateHandle((world) => {
       const graph = window.graph;
-      const child = graph.getElementOverPoint(world);
-      if (!(child instanceof window.GraphModule.SceneComponent)) throw new Error("Missing button");
+      const child = graph.blocks.getBlockState("block-1")?.getViewComponent()?.getChild("run");
+      if (!child || graph.getElementOverPoint(world) !== child) throw new Error("Missing button");
       const log: string[] = [];
       graph.updateSettings({ camera: { navigation: true }, input: { dragThreshold: 5 } });
       child.on("dragstart", (gesture) => {
@@ -297,6 +290,31 @@ test.describe("child scene components", () => {
     ]);
   });
 
+  test("a width change repositions the same button and replaces its hit area", async () => {
+    const child = await po.page.evaluateHandle(() => {
+      const graph = window.graph;
+      const button = graph.blocks.getBlockState("block-1")?.getViewComponent()?.getChild("run");
+      if (!button) throw new Error("Missing button");
+      graph.api.updateBlock({ id: "block-1", width: 260 });
+      return button;
+    });
+    try {
+      await po.waitForFrames(2);
+      const positions = await child.evaluate((button) => {
+        const graph = window.graph;
+        const block = graph.blocks.getBlockState("block-1")?.getViewComponent();
+        return {
+          kept: block?.getChild("run") === button,
+          before: graph.getElementOverPoint({ x: 272, y: 123 }) === block,
+          after: graph.getElementOverPoint({ x: 332, y: 123 }) === button,
+        };
+      });
+      expect(positions).toEqual({ kept: true, before: true, after: true });
+    } finally {
+      await child.dispose();
+    }
+  });
+
   test("a button that stops its click keeps it from its block", async () => {
     await po.clickAt(button(400));
     // Its press and release still bubble up; the click stays with the button.
@@ -318,23 +336,29 @@ test.describe("child scene components", () => {
     await po.resetLog();
     await po.hoverAt(button(100));
     // The block's own leave (its relatedTarget is the button), then the button's enter, bubbling up to the block.
-    await expect.poll(() => po.log()).toEqual([
-      "block:pointerleave:block-1:block",
-      "button:pointerenter:block-1:button",
-      "block:pointerenter:block-1:button",
-    ]);
+    await expect
+      .poll(() => po.log())
+      .toEqual([
+        "block:pointerleave:block-1:block",
+        "button:pointerenter:block-1:button",
+        "block:pointerenter:block-1:button",
+      ]);
     await po.resetLog();
     await po.hoverAt(bodyBesideButton);
-    await expect.poll(() => po.log()).toEqual([
-      "button:pointerleave:block-1:button",
-      "block:pointerleave:block-1:button",
-      "block:pointerenter:block-1:block",
-    ]);
+    await expect
+      .poll(() => po.log())
+      .toEqual([
+        "button:pointerleave:block-1:button",
+        "block:pointerleave:block-1:button",
+        "block:pointerenter:block-1:block",
+      ]);
     await po.hoverAt(button(100));
     await expect.poll(() => po.hovered("runButton", "block-1")).toBe(true);
     await po.resetLog();
     await po.hoverAt({ x: 900, y: 600 });
-    await expect.poll(() => po.log()).toEqual(["button:pointerleave:block-1:button", "block:pointerleave:block-1:button"]);
+    await expect
+      .poll(() => po.log())
+      .toEqual(["button:pointerleave:block-1:button", "block:pointerleave:block-1:button"]);
   });
 
   test("the block stays tagged over its button, the button while it is the target; the cursor follows it", async () => {

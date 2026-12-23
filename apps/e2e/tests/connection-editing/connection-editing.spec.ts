@@ -71,7 +71,7 @@ async function setup(page: import("@playwright/test").Page, scale = 0.5): Promis
 
 async function isAnchorSelected(blockId: string, anchorId: string): Promise<boolean> {
   return graphPO.evaluate(
-    (graph, ids) => Boolean(graph.blocks.getBlockState(ids.blockId)?.getAnchorById(ids.anchorId)?.$selected.value),
+    (graph, ids) => graph.blocks.getBlockState(ids.blockId)?.isAnchorSelected(ids.anchorId) ?? false,
     { blockId, anchorId }
   );
 }
@@ -885,15 +885,73 @@ test.describe("ConnectionEditingLayer – ports and snapping", () => {
     expect(await graphPO.getConnections()).toEqual([]);
   });
 
+  test("a direct drop reports the proposed endpoints but snapCondition vetoes the default write", async () => {
+    await layerPO.addLayer();
+    await layerPO.recordEvents();
+    await layerPO.makeAnchorPortsSnappable(SNAPPABLE, { rejectAll: true });
+    const from = await layerPO.getAnchorPoint("block-a", "out-a");
+    const to = await layerPO.getAnchorPoint("block-b", "in-b");
+
+    await graphPO.drag(from, to);
+
+    expect(await graphPO.getConnections()).toEqual([]);
+    const proposals = (await layerPO.getEvents()).filter((event) => event.type === "connection-created");
+    expect(proposals).toEqual([
+      expect.objectContaining({
+        sourcePortId: await layerPO.anchorPortId("block-a", "out-a"),
+        targetPortId: await layerPO.anchorPortId("block-b", "in-b"),
+      }),
+    ]);
+  });
+
+  test("snapCondition still applies after moving a previously indexed target", async () => {
+    await layerPO.addLayer();
+    await layerPO.makeAnchorPortsSnappable(SNAPPABLE, { rejectAll: true });
+    const from = await layerPO.getAnchorPoint("block-a", "out-a");
+    const first = await layerPO.getAnchorPoint("block-b", "in-b");
+    await graphPO.drag(from, { x: first.x - 15, y: first.y + 5 });
+    expect(await graphPO.getConnections()).toEqual([]);
+    await graphPO.evaluate((graph) => {
+      graph.api.updateBlock({ id: "block-b", x: 400 });
+    });
+    await graphPO.waitForFrames(2);
+    const moved = await layerPO.getAnchorPoint("block-b", "in-b");
+    expect(moved.x).toBeLessThan(first.x - 40);
+    await graphPO.drag(from, moved);
+    expect(await graphPO.getConnections()).toEqual([]);
+  });
+
+  test("a port disabled during the gesture leaves the snapping search", async ({ page }) => {
+    await layerPO.addLayer();
+    await layerPO.makeAnchorPortsSnappable(SNAPPABLE);
+    const from = await layerPO.getAnchorPoint("block-a", "out-a");
+    const to = await layerPO.getAnchorPoint("block-b", "in-b");
+    await layerPO.pressAndMove(from, { x: to.x - 15, y: to.y + 5 });
+    await graphPO.evaluate((graph) => {
+      const { ConnectionEditingLayer, createAnchorPortId } = window.GraphModule;
+      const port = graph.connections.getPort(createAnchorPortId("block-b", "in-b"));
+      if (!port) throw new Error("Missing target");
+      port.updatePort({
+        meta: { [ConnectionEditingLayer.PortMetaKey]: { snappable: false, snapCondition: () => false } },
+      });
+    });
+    await page.mouse.up();
+    await graphPO.waitForFrames(2);
+    expect(await graphPO.getConnections()).toEqual([]);
+  });
+
   test("isConnectionAllowed rejects a snapping target", async () => {
     await layerPO.addLayer({ rejectTargetPortIds: [await layerPO.anchorPortId("block-b", "in-b")] });
     await layerPO.makeAnchorPortsSnappable(SNAPPABLE);
+    await layerPO.recordEvents();
     const from = await layerPO.getAnchorPoint("block-a", "out-a");
     const to = await layerPO.getAnchorPoint("block-b", "in-b");
 
     await graphPO.drag(from, { x: to.x - 15, y: to.y + 5 });
 
+    await graphPO.drag(from, to);
     expect(await graphPO.getConnections()).toEqual([]);
+    expect(await layerPO.getEventTypes()).not.toContain("connection-created");
   });
 
   test("canStart can restrict sources to connection ports", async () => {
@@ -938,7 +996,7 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
     await graphPO.drag(from, { x: from.x + dx, y: from.y + dy });
   }
 
-  for (const custom of [false, true]) {
+  [false, true].forEach((custom) => {
     test.describe(custom ? "non-draggable anchor" : "standard anchor", () => {
       test.beforeEach(async () => {
         await graphPO.evaluate(
@@ -964,12 +1022,12 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
         await graphPO.waitForFrames(3);
         expect(
           await graphPO.evaluate((g) =>
-            g.blocks.getBlockState("block-a")?.getAnchorById("out-a")?.getViewComponent()?.isDraggable()
+            g.blocks.getBlockState("block-a")?.getViewComponent()?.getAnchor("out-a")?.isDraggable()
           )
         ).toBe(!custom);
       });
 
-      for (const condition of [
+      const conditions = [
         "Control",
         "Meta",
         "Alt",
@@ -980,14 +1038,16 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
         "reject",
         "Shift",
         "plain",
-      ] as const) {
+      ] as const;
+      conditions.forEach((condition) => {
         test(`protects the anchor through ${condition}`, async ({ page }) => {
           await layerPO.addLayer({ portSourcesOnly: condition === "reject" });
           await layerPO.recordEvents();
           const log = await page.evaluateHandle((stop) => {
             const graph = window.graph;
             const events: string[] = [];
-            const anchor = graph.blocks.getBlockState("block-a")!.getAnchorById("out-a")!.getViewComponent()!;
+            const anchor = graph.blocks.getBlockState("block-a")?.getViewComponent()?.getAnchor("out-a");
+            if (!anchor) throw new Error("Missing mounted anchor");
             if (stop) anchor.on("dragstart", (event) => event.stopPropagation());
             graph.on("block-drag-start", () => events.push("block"));
             graph.on(
@@ -1016,7 +1076,7 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
           expect(await graphPO.camera().getState()).toEqual(camera);
           expect(await log.jsonValue()).toEqual(["protected"]);
         });
-      }
+      });
 
       test("keeps modified clicks, middle-button pan and unprotected drags independent", async ({ page }) => {
         await layerPO.addLayer();
@@ -1076,7 +1136,7 @@ test.describe("ConnectionEditingLayer – anchor drag contract", () => {
         });
       }
     });
-  }
+  });
 
   for (const action of [
     "disable",

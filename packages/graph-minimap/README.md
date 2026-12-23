@@ -27,9 +27,8 @@ With the default `settings.camera.navigation: true`, tapping the minimap centers
 
 The minimap draws the scene's block elements at the minimalistic level, without text, through the Canvas 2D
 interpreter (`drawInterpreted()`) using the scene's live rows, whatever the main view's renderer and level, in the order
-of the blocks list. Blocks handed to HTML and blocks in collapsed groups stay on it; anchors and other scene elements
-do not. Tags and style rules show on it. A `LegacyCanvasBlock` draws itself with
-`renderMinimalisticBlock(ctx, { text: false })`, in its place in the list.
+of the blocks list. Blocks handed to HTML and blocks in collapsed groups stay on it.
+The minimap applies tags and style rules and omits anchors and other scene elements.
 
 It caches its picture and redraws it only when what it shows changes:
 
@@ -42,8 +41,7 @@ It caches its picture and redraws it only when what it shows changes:
 - Block subclasses that declare their own `entityType` are drawn and followed like `Block`: the blocks list decides
   what is drawn.
 - Colour changes and changes of the minimap's size redraw it in the next frame.
-- A camera move only redraws the camera frame, unless a `LegacyCanvasBlock` is on the minimap: then every camera move
-  redraws the picture.
+- A camera move only redraws the camera frame.
 
 `@gravity-ui/graph` is a required peer dependency. This package uses its public `Layer` API and shares the consumer's core runtime. React is not required.
 

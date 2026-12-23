@@ -148,8 +148,7 @@ test.describe("MiniMap – styling", () => {
       const layer = window.graph.addLayer(window.GraphModule.MiniMapLayer, { location: "center" });
       const style = layer.context.canvas.style;
       const offsets = [style.top, style.left, style.bottom, style.right];
-      window.graph.detachLayer(layer);
-      window.GraphModule.Component.unmount(layer);
+      window.graph.removeLayer(layer);
       return offsets;
     })()`);
     expect(offsets).toEqual(["unset", "unset", "unset", "unset"]);
@@ -199,11 +198,10 @@ test.describe("MiniMap – styling", () => {
     const after = await graphPO.camera().getState();
     expect(after.x).not.toBe(before.x);
     await page.evaluate(() => {
-      const { MiniMapLayer, Component } = window.GraphModule;
+      const { MiniMapLayer } = window.GraphModule;
       const layer = window.graph.layers.getLayers().find((candidate) => candidate instanceof MiniMapLayer);
       if (!layer) throw new Error("Missing minimap layer");
-      window.graph.detachLayer(layer);
-      Component.unmount(layer);
+      window.graph.removeLayer(layer);
     });
   });
 });

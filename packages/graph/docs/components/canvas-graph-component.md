@@ -1,5 +1,9 @@
 # Canvas GraphComponent: The Foundation of Visual Rendering
 
+> **Earlier component tree.** This page describes the previous lifecycle. For the current hooks, state,
+> scene scheduling and examples, use [Migrating custom components](../migration-guides/scene-components.md)
+> and [Block component](../components/block-component.md).
+
 The `GraphComponent` class serves as the cornerstone for all visual elements within the graph system. Think of it as the "DNA" that all visible components share - blocks, connections, anchors, and interactive elements all inherit from this foundational class.
 
 ## What Makes GraphComponent Special?

@@ -4,7 +4,10 @@ import { TTileRect, TileIndex } from "./TileIndex";
 import type { TreeCulling } from "./TreeCulling";
 
 /** Whether a node's own bounds intersect the viewport; unknown bounds and a missing viewport always do. */
-export function intersects(node: Tree, viewport: TTileRect | undefined): boolean {
+export function intersects(
+  node: Pick<Tree, "boundsMinX" | "boundsMinY" | "boundsMaxX" | "boundsMaxY">,
+  viewport: TTileRect | undefined
+): boolean {
   return (
     !viewport ||
     Number.isNaN(node.boundsMinX) ||

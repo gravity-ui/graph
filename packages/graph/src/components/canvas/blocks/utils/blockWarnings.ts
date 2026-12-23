@@ -12,15 +12,10 @@ const REMOVED_ANCHOR_MEMBER = "renderAnchor";
 
 const checkedClasses = new WeakSet<object>();
 
-/**
- * Development check, once per class: a `Block` subclass that defines an imperative render
- * member draws nothing with it, unless it extends `LegacyCanvasBlock` (`static legacyCanvas`). A subclass that still
- * defines `renderAnchor`, legacy or not, is told that blocks never call it: `getAnchorClass` replaces it.
- */
+/** Report obsolete imperative hooks once per subclass in development builds. */
 export function warnLegacyMembers(klass: unknown, base: unknown): void {
   if (typeof klass !== "function" || checkedClasses.has(klass)) return;
   checkedClasses.add(klass);
-  const legacyCanvas = Boolean((klass as { legacyCanvas?: boolean }).legacyCanvas);
   const found = new Set<string>();
   let rendersAnchors = false;
   let current: unknown = klass;
@@ -29,7 +24,7 @@ export function warnLegacyMembers(klass: unknown, base: unknown): void {
     if (typeof prototype === "object" && prototype !== null) {
       const owns = (member: string): boolean => Object.prototype.hasOwnProperty.call(prototype, member);
       if (owns(REMOVED_ANCHOR_MEMBER)) rendersAnchors = true;
-      for (const member of legacyCanvas ? [] : LEGACY_MEMBERS) {
+      for (const member of LEGACY_MEMBERS) {
         if (owns(member)) found.add(member);
       }
     }
@@ -44,8 +39,7 @@ export function warnLegacyMembers(klass: unknown, base: unknown): void {
   }
   if (found.size === 0) return;
   console.warn(
-    `${klass.name}: blocks no longer draw imperatively, so ${[...found].join(", ")} never draw. Extend ` +
-      "LegacyCanvasBlock (deprecated: drawn on the GraphLayer canvas under scene blocks) to keep them for one " +
-      "release, or describe the look with the level methods minimalistic, schematic and detailed."
+    `${klass.name}: blocks no longer draw imperatively, so ${[...found].join(", ")} never draw. ` +
+      "Describe the look with the level methods minimalistic, schematic and detailed."
   );
 }

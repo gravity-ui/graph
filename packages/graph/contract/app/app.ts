@@ -2,6 +2,7 @@ import {
   CanvasBlock,
   BlockGroups,
   Component,
+  Scene,
   type BlockGroupsProps,
   type LayerProps,
   type GraphClassConstructor,
@@ -152,7 +153,7 @@ function checkNullableLookups(graph: Graph) {
   const block = graph.api.getBlockById("missing");
   const state = graph.rootStore.blocksList.getBlockState("missing");
   const connection = graph.rootStore.connectionsList.getConnectionState("missing");
-  const anchor = state?.getAnchorById("missing");
+  const anchor = state?.getAnchorData("missing");
   if (state) {
     // @ts-expect-error no anchor may be selected
     state.getSelectedAnchor().id;
@@ -161,9 +162,9 @@ function checkNullableLookups(graph: Graph) {
     // @ts-expect-error connection canvas views are absent until bound
     connection.getViewComponent().isMounted();
   }
-  if (anchor) {
+  if (anchor && state) {
     // @ts-expect-error anchor canvas views are absent until bound
-    anchor.getViewComponent().isMounted();
+    state.getViewComponent()?.getAnchor(anchor.id).isMounted();
   }
   // @ts-expect-error block data may be absent
   block.id;
@@ -185,9 +186,9 @@ type CustomBlockProps = TBlockProps & { accent: string };
 // Compile-only custom block: verify declared Meta and props survive CanvasBlock generics. Never registered at runtime.
 // The registry accepts this class, but the built-in renderer never supplies `accent`.
 // Custom block data belongs in TBlock meta; see packages/graph/docs/system/graph-settings.md.
-class CustomBlockTypeContract extends CanvasBlock<CustomBlockData, CustomBlockProps> {
+class CustomBlockTypeContract extends CanvasBlock<CustomBlockData, {}, CustomBlockProps> {
   getDescription(): string | undefined {
-    return this.state.meta?.description;
+    return this.model.meta?.description;
   }
   getAccent(): string {
     return this.props.accent;
@@ -206,10 +207,10 @@ type ComplexMeta = {
   format: (value: number) => string;
 };
 class GenericCustomBlock<M extends ComplexMeta = ComplexMeta> extends CanvasBlock<
-  TBlock<M>, TBlockProps & { tone?: "light" | "dark" }
+  TBlock<M>, {}, TBlockProps & { tone?: "light" | "dark" }
 > {
   getRows(): ReadonlyArray<{ key: string; values: readonly number[] }> | undefined {
-    return this.state.meta?.payload.rows;
+    return this.model.meta?.payload.rows;
   }
 }
 // Compile-only registrations; never called. Concrete, generic and specialized block classes must all be accepted.
@@ -357,11 +358,11 @@ function componentConstructionContracts(graph: Graph) {
   const unchecked: ChildDescriptor = { klass: RequiredPropsComponent, props: {}, options: {} };
   void children;
   void unchecked;
-  const mounted = Component.mount(RequiredPropsComponent, { label: "root" });
+  const mounted = new Scene().mount(RequiredPropsComponent.create({ label: "root" }));
   const label: string = mounted.getLabel();
   void label;
   // @ts-expect-error mount must require label props for this constructor.
-  Component.mount(RequiredPropsComponent);
+  new Scene().mount(RequiredPropsComponent.create({}));
   graph.setConstants({
     selectionLayer: { SELECTABLE_ENTITY_TYPES: [CanvasBlock, CustomBlockTypeContract, GenericCustomBlock] },
   });
@@ -421,8 +422,8 @@ class OptionalPropsComponent extends Component<{ label: string }> {
 }
 // Constructors with zero or optional arguments must remain callable through the factories.
 function optionalComponentConstructionContracts() {
-  NoPropsComponent.create(); Component.mount(NoPropsComponent);
-  OptionalPropsComponent.create(); Component.mount(OptionalPropsComponent);
+  NoPropsComponent.create(); new Scene().mount(NoPropsComponent.create());
+  OptionalPropsComponent.create(); new Scene().mount(OptionalPropsComponent.create());
   // @ts-expect-error Supplied optional props still need their required label field.
   OptionalPropsComponent.create({});
 }

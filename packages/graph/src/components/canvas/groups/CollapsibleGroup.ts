@@ -1,6 +1,7 @@
 import { batch, computed, signal } from "@preact/signals-core";
 import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
+import type { Component } from "../../../lib/scene/Component";
 import { DragContext, DragDiff } from "../../../services/drag";
 import { EAnchorType } from "../../../store/anchor/Anchor";
 import { BlockState } from "../../../store/block/Block";
@@ -11,7 +12,6 @@ import { track } from "../../../utils/functions/track";
 import { TRect } from "../../../utils/types/shapes";
 import type { Block } from "../blocks/Block";
 
-import { BlockGroups } from "./BlockGroups";
 import { Group, TGroupGeometry, TGroupProps, TGroupStyle } from "./Group";
 
 // ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ export class CollapsibleGroup<T extends TCollapsibleGroup = TCollapsibleGroup> e
     geometry?: Partial<TGroupGeometry>;
   }): typeof CollapsibleGroup {
     return class SpecificGroup<T extends TCollapsibleGroup = TCollapsibleGroup> extends this<T> {
-      constructor(props: TGroupProps, parent: BlockGroups) {
+      constructor(props: TGroupProps, parent?: Component) {
         super(
           {
             ...props,

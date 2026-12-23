@@ -28,7 +28,7 @@ With React, use `useLayer(graph, ConnectionEditingLayer, props)` from `@gravity-
 
 ## How connections start
 
-- **Ports.** Drag from a port whose meta has `{ [ConnectionEditingLayer.PortMetaKey]: { snappable: true } }`. The endpoint snaps to the nearest such port within `searchRadius`. Use `snapCondition` in the same meta to reject targets.
+- **Ports.** Drag from a port whose meta has `{ [ConnectionEditingLayer.PortMetaKey]: { snappable: true } }`. The endpoint snaps to the nearest such port within `searchRadius`. A false `snapCondition` in the same meta disables snapping and the automatic write. A direct drop on that port still delivers the cancelable `connection-created` proposal so an editor can show its own validation error. Use `isConnectionAllowed` to exclude a target completely, including direct drops.
 - **Anchors.** With `useBlocksAnchors` on, drag from an anchor to an anchor of another block.
 - **Blocks.** Hold Shift and drag from one block to another.
 

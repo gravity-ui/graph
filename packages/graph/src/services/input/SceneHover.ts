@@ -1,10 +1,8 @@
 import { signal } from "@preact/signals-core";
 import type { ReadonlySignal } from "@preact/signals-core";
 
-import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
-import { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { Graph } from "../../graph";
-import type { CoreComponent } from "../../lib/CoreComponent";
+import { Component } from "../../lib/scene/Component";
 import { reportListenerError } from "../../utils/eventListener";
 import type { CameraPoint } from "../camera/CameraPoint";
 
@@ -31,30 +29,27 @@ type TRetargetHold = { framesLeft: number; readonly onExpire?: () => void };
 type RetargetRequest = "pointer" | "scene" | "camera";
 
 /** The nearest graph component above `component` (a block above its anchor or child), if any. */
-function graphComponentAbove(component: EventedComponent): GraphComponent | undefined {
-  for (let node: CoreComponent | undefined = component.getParent(); node; node = node.getParent()) {
-    if (node instanceof GraphComponent) return node;
-  }
-  return undefined;
+function graphComponentAbove(component: Component): Component | undefined {
+  return component.getParent();
 }
 
 /** Tracks the scene target across movement, capture, geometry and camera changes. */
 export class SceneHover {
-  private readonly hoveredComponent = signal<GraphComponent | undefined>(undefined);
+  private readonly hoveredComponent = signal<Component | undefined>(undefined);
 
   /**
    * The graph component under the pointer (or captured), `undefined` over the camera or empty space.
    * Written only by pointer handling; no tag follows it (components write their own `hoveredTag`).
    */
-  public readonly $hoveredComponent: ReadonlySignal<GraphComponent | undefined> = this.hoveredComponent;
+  public readonly $hoveredComponent: ReadonlySignal<Component | undefined> = this.hoveredComponent;
 
-  public get target(): EventedComponent | undefined {
+  public get target(): Component | undefined {
     return this.targetComponent;
   }
 
-  private targetComponent?: EventedComponent;
+  private targetComponent?: Component;
 
-  private capturedTargetComponent?: EventedComponent;
+  private capturedTargetComponent?: Component;
   private lastPointer?: PointerEvent;
   private readonly motion: { event: PointerEvent; distance: number }[] = [];
   private firstMotion = 0;
@@ -69,19 +64,19 @@ export class SceneHover {
    * The nearest graph component above a target that unmounted (`forgetComponent`): the old side of the next target
    * change, so its hover ends when the pointer is not on it any more.
    */
-  private lostTargetOwner?: GraphComponent;
+  private lostTargetOwner?: Component;
 
   constructor(
     private readonly graph: Graph,
     private readonly dispatchChange: (
-      previous: EventedComponent | undefined,
-      next: EventedComponent | undefined,
+      previous: Component | undefined,
+      next: Component | undefined,
       event?: PointerEvent
     ) => void
   ) {}
 
   /** @internal Finds the target immediately at a pointer sample or a previously captured camera point. */
-  public resolveTarget(sample: PointerEvent | CameraPoint): { point: CameraPoint; target: GraphComponent | undefined } {
+  public resolveTarget(sample: PointerEvent | CameraPoint): { point: CameraPoint; target: Component | undefined } {
     const point = "world" in sample ? sample : this.graph.getPointInCameraSpace(sample);
     return { point, target: this.graph.getElementOverPoint(point) };
   }
@@ -129,13 +124,13 @@ export class SceneHover {
    * Capture element for future events
    * When element is captured, it will be used as target for future events
    * until releaseCapture is called
-   * A graph component transparent to pointer events (`GraphComponent.transparentToEvents`) is not captured: the
+   * A graph component transparent to pointer events (`Component.transparentToEvents`) is not captured: the
    * pointer keeps its normal target.
    * @param component - element to capture
    * @param event - the drag sample, which can cross the threshold after pointerleave cleared the last hover position
    */
-  public captureEvents(component: EventedComponent, event = this.lastPointer) {
-    if (component instanceof GraphComponent && component.isTransparentToEvents()) return;
+  public captureEvents(component: Component, event = this.lastPointer) {
+    if (component.isTransparentToEvents()) return;
     this.capturedTargetComponent = component;
     if (event && hasHover(event)) this.changeTargetTo(component, event);
   }
@@ -149,10 +144,10 @@ export class SceneHover {
   }
 
   /** @internal Drops an unmounted component from the pointer state, so no later event targets or re-publishes it. */
-  public forgetComponent(component: EventedComponent): void {
+  public forgetComponent(component: Component): void {
     const wasTarget = this.targetComponent === component;
     // The nearest graph component above an unmounted target takes its place as the old side of the next change. A
-    // parent's unmount() runs after its children's (`CoreComponent.__unmount`), so a parent forgotten next passes the
+    // parent's unmount() runs after its children's (`Component.__unmount`), so a parent forgotten next passes the
     // place on up.
     if (wasTarget || this.lostTargetOwner === component) this.lostTargetOwner = graphComponentAbove(component);
     if (wasTarget) this.targetComponent = undefined;
@@ -161,7 +156,7 @@ export class SceneHover {
     if (wasTarget) this.requestRetarget();
   }
 
-  private requestRetarget(): void {
+  public requestRetarget(): void {
     if (this.retargetRequest === "pointer") return;
     this.retargetRequest = this.lastPointer ? "scene" : undefined;
   }
@@ -195,10 +190,10 @@ export class SceneHover {
 
   private publishHovered(): void {
     const target = this.capturedTargetComponent ?? this.targetComponent;
-    this.hoveredComponent.value = target instanceof GraphComponent ? target : undefined;
+    this.hoveredComponent.value = target === this.graph.getGraphLayer().camera ? undefined : target;
   }
 
-  private changeTargetTo(next: EventedComponent | undefined, event?: PointerEvent): void {
+  private changeTargetTo(next: Component | undefined, event?: PointerEvent): void {
     const lost = this.lostTargetOwner;
     if (next === this.targetComponent && lost === undefined) return;
     const previous = this.targetComponent ?? (lost === next ? undefined : lost);
@@ -216,7 +211,7 @@ export class SceneHover {
     this.settleAt = undefined;
     this.retargetRequest = undefined;
     const { target } = this.resolveTarget(pointer);
-    this.changeTargetTo(target ?? this.graph.getGraphLayer().$.camera, request === "pointer" ? pointer : undefined);
+    this.changeTargetTo(target ?? this.graph.getGraphLayer().camera, request === "pointer" ? pointer : undefined);
   }
 
   private resetMotion(event?: PointerEvent): void {
@@ -310,11 +305,11 @@ export class SceneHover {
     else this.leave(event);
   }
 
-  public press(event: PointerEvent, hit?: GraphComponent): void {
+  public press(event: PointerEvent, hit?: Component): void {
     this.lastPointer = event;
     this.resetMotion(event);
     this.retargetRequest = undefined;
     this.settleAt = undefined;
-    this.changeTargetTo(this.capturedTargetComponent ?? hit ?? this.graph.getGraphLayer().$.camera, event);
+    this.changeTargetTo(this.capturedTargetComponent ?? hit ?? this.graph.getGraphLayer().camera, event);
   }
 }

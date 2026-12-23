@@ -1,14 +1,14 @@
 import { Graph } from "../../../../graph";
-import { Component } from "../../../../lib";
 import { HitTest } from "../../../../services/HitTest";
 import { TConnection } from "../../../../store/connection/ConnectionState";
 import { Anchor } from "../../anchors";
 import { Block } from "../../blocks/Block";
 import { BlockConnection } from "../BlockConnection";
-import { BlockConnections } from "../BlockConnections";
 import { MultipointConnection } from "../MultipointConnection";
 import type { ConnectionLine } from "../lines";
 import type { TMultipointConnection } from "../types";
+
+import { mountLine } from "./mountLine";
 
 class TestHitTest extends HitTest {
   public flush() {
@@ -49,14 +49,13 @@ class TestMultipointConnection extends MultipointConnection {
 
 test("missing endpoint geometry does not create an origin hitbox or visible path", () => {
   const graph = new Graph({ connections: [{ id: "c" }] });
-  const parent = new BlockConnections({}, graph.getGraphLayer());
-  const view = new TestConnection(props, parent);
+  const view = mountLine(graph, TestConnection.create(props));
   view.refresh();
   expect(view.connectionPoints).toBeUndefined();
   expect(view.bounds()).toEqual([0, 0, 0, 0]);
   expect(view.isPathVisible()).toBe(false);
   expect(view.getSceneKey()).toBeUndefined();
-  Component.unmount(view);
+  view.runtime.unmount(view);
   expect(view.isEntityAvailable()).toBe(false);
 });
 
@@ -65,15 +64,14 @@ test.each([{ points: [] }, { points: [{ x: 1, y: 2 }] }])(
   ({ points }) => {
     const connection = { id: "c", points };
     const graph = new Graph({ connections: [connection] });
-    const parent = new BlockConnections({}, graph.getGraphLayer());
-    const view = new TestMultipointConnection(props, parent);
+    const view = mountLine(graph, TestMultipointConnection.create(props));
     view.refresh();
     expect(view.getGeometry()).toBeUndefined();
     expect(view.lineItem.getPath()).toBeUndefined();
     expect(view.lineItem.getArrowPath()).toBeUndefined();
     expect(view.bounds().every(Number.isFinite)).toBe(true);
     expect(view.isPathVisible()).toBe(false);
-    Component.unmount(view);
+    view.runtime.unmount(view);
   }
 );
 
@@ -86,7 +84,7 @@ test("a geometry function that returns none leaves resolved endpoints invisible 
   if (!state) throw new Error("Expected connection");
   state.$sourcePortState.value.updatePort({ x: 10, y: 10, lookup: false });
   state.$targetPortState.value.updatePort({ x: 100, y: 100, lookup: false });
-  const view = new TestMultipointConnection(props, new BlockConnections({}, graph.getGraphLayer()));
+  const view = mountLine(graph, TestMultipointConnection.create(props));
   view.refresh();
   hitTest.flush();
   expect(view.connectionPoints).toBeDefined();
@@ -94,7 +92,7 @@ test("a geometry function that returns none leaves resolved endpoints invisible 
   expect(view.isPathVisible()).toBe(false);
   expect(view.getPathBounds()).toBeUndefined();
   expect(graph.hitTest.testBox({ minX: 0, minY: 0, maxX: 110, maxY: 110 })).not.toContain(view);
-  Component.unmount(view);
+  view.runtime.unmount(view);
 });
 
 test("restoring endpoint geometry at unchanged coordinates restores hits in the same draw order", () => {
@@ -106,8 +104,7 @@ test("restoring endpoint geometry at unchanged coordinates restores hits in the 
   const source = state.$sourcePortState.value;
   source.updatePort({ x: 10, y: 10, lookup: false });
   state.$targetPortState.value.updatePort({ x: 100, y: 100, lookup: false });
-  const parent = new BlockConnections({}, graph.getGraphLayer());
-  const view = new TestConnection(props, parent);
+  const view = mountLine(graph, TestConnection.create(props));
   const search = { minX: 0, minY: 0, maxX: 110, maxY: 110 };
   view.refresh();
   hitTest.flush();
@@ -126,7 +123,7 @@ test("restoring endpoint geometry at unchanged coordinates restores hits in the 
   hitTest.flush();
   expect(element()).toMatchObject({ hidden: false, order });
   expect(graph.hitTest.testBox(search)).toContain(view);
-  Component.unmount(view);
+  view.runtime.unmount(view);
 });
 
 test("multipoint without points falls back to resolved endpoint geometry without viewport culling", () => {
@@ -135,8 +132,7 @@ test("multipoint without points falls back to resolved endpoint geometry without
   if (!state) throw new Error("Expected connection");
   state.$sourcePortState.value.updatePort({ x: 10, y: 10, lookup: false });
   state.$targetPortState.value.updatePort({ x: 100, y: 100, lookup: false });
-  const parent = new BlockConnections({}, graph.getGraphLayer());
-  const view = new TestMultipointConnection(props, parent);
+  const view = mountLine(graph, TestMultipointConnection.create(props));
   view.refresh();
   const cameraCheck = jest.spyOn(graph.cameraService, "isRectVisible").mockReturnValue(false);
   expect(view.isPathVisible()).toBe(true);
@@ -144,7 +140,7 @@ test("multipoint without points falls back to resolved endpoint geometry without
   expect(view.bounds()).toEqual([10, 10, 100, 100]);
   expect(view.lineItem.getPath()?.lineTo).toHaveBeenCalled();
   expect(view.lineItem.getArrowPath()?.lineTo).toHaveBeenCalled();
-  Component.unmount(view);
+  view.runtime.unmount(view);
 });
 
 test("view endpoint points do not alias port geometry", () => {
@@ -153,15 +149,14 @@ test("view endpoint points do not alias port geometry", () => {
   if (!state) throw new Error("Expected connection");
   state.$sourcePortState.value.updatePort({ x: 10, y: 20, lookup: false });
   state.$targetPortState.value.updatePort({ x: 100, y: 200, lookup: false });
-  const parent = new BlockConnections({}, graph.getGraphLayer());
-  const view = new TestConnection(props, parent);
+  const view = mountLine(graph, TestConnection.create(props));
   view.refresh();
   if (!view.connectionPoints) throw new Error("Expected geometry");
   view.connectionPoints[0].x = -1;
   view.connectionPoints[1].y = -2;
   expect(state.$sourcePortState.value.$point.value).toEqual({ x: 10, y: 20 });
   expect(state.$targetPortState.value.$point.value).toEqual({ x: 100, y: 200 });
-  Component.unmount(view);
+  view.runtime.unmount(view);
 });
 
 test("legacy block getters resolve anchor-owned endpoints", () => {
@@ -190,23 +185,18 @@ test("legacy block getters resolve anchor-owned endpoints", () => {
     ],
     connections: [{ id: "c", sourceBlockId: "s", sourceAnchorId: "out", targetBlockId: "t", targetAnchorId: "in" }],
   });
-  const source = new Block({ id: "s" }, graph.getGraphLayer());
-  const target = new Block({ id: "t" }, graph.getGraphLayer());
+  const source = graph.scene.runtime.mount(Block.create({ id: "s" }), graph.getGraphLayer().context);
+  const target = graph.scene.runtime.mount(Block.create({ id: "t" }), graph.getGraphLayer().context);
   const state = graph.connections.getConnectionState("c");
   if (!state) throw new Error("Expected connection");
-  const sourceAnchor = new Anchor(
-    { id: "out", blockId: "s", type: "OUT", size: 10, lineWidth: 1, zIndex: 1, port: state.$sourcePortState.value },
-    source
-  );
-  const targetAnchor = new Anchor(
-    { id: "in", blockId: "t", type: "IN", size: 10, lineWidth: 1, zIndex: 1, port: state.$targetPortState.value },
-    target
-  );
-  state.$sourcePortState.value.setOwner(sourceAnchor);
-  state.$targetPortState.value.setOwner(targetAnchor);
-  const view = new TestConnection(props, new BlockConnections({}, graph.getGraphLayer()));
+  graph.updateSettings({ useBlocksAnchors: true });
+  graph.cameraService.set({ x: 0, y: 0, scale: 1, width: 1000, height: 800 });
+  graph.scene.runtime.flush();
+  expect(source.getAnchor("out")).toBeInstanceOf(Anchor);
+  expect(target.getAnchor("in")).toBeInstanceOf(Anchor);
+  const view = mountLine(graph, TestConnection.create(props));
   expect(view.endpointBlocks()).toEqual([source, target]);
-  Component.unmount(view);
-  Component.unmount(source);
-  Component.unmount(target);
+  view.runtime.unmount(view);
+  source.runtime.unmount(source);
+  target.runtime.unmount(target);
 });

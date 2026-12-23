@@ -3,6 +3,7 @@ import type { TBlock } from "../../../components/canvas/blocks/Block";
 import { Graph } from "../../../graph";
 import { globalScheduler } from "../../../lib/Scheduler";
 import { ESelectionStrategy } from "../../../services/selection";
+import { selectedTag } from "../../../services/tags/builtinTags";
 
 describe("block selection is not block data", () => {
   it("selecting a block preserves its data and its serialized form", () => {
@@ -52,19 +53,19 @@ describe("legacy selected in raw block data", () => {
     const state = graph.rootStore.blocksList.getBlockState("a");
     const view = state?.getViewComponent();
     if (!(view instanceof CanvasBlock)) throw new Error("Missing block view");
-    expect(view.isSelected()).toBe(false);
-    expect(view.state).not.toHaveProperty("selected");
-    // A data update spreads the raw data into the component state again.
+    const selected = () => graph.scene.tags.peekOf("block", "a").has(selectedTag);
+    const local = view.state;
+    expect("selected" in local).toBe(false);
+    expect([view.connectedState.isSelected(), selected()]).toEqual([false, false]);
+    // The persisted field stays separate from live selection after a model update.
     state?.updateBlock({ x: 20 });
     globalScheduler.performUpdate();
-    expect(view.state.x).toBe(20);
-    expect(view.isSelected()).toBe(false);
-    expect(view.state).not.toHaveProperty("selected");
+    expect(view.model.x).toBe(20);
+    expect([view.connectedState.isSelected(), selected()]).toEqual([false, false]);
     graph.selectionService.select("block", ["a"], ESelectionStrategy.REPLACE);
     globalScheduler.performUpdate();
-    expect(view.isSelected()).toBe(true);
-    expect(view.state).not.toHaveProperty("selected");
-    expect(legacy.selected).toBe(true);
+    expect([view.connectedState.isSelected(), selected()]).toEqual([true, true]);
+    expect(view.state).toBe(local);
     graph.unmount();
   });
 });

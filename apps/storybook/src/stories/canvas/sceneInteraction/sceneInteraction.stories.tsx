@@ -1,24 +1,17 @@
 import React, { useEffect, useState } from "react";
 
-import {
-  Anchor,
-  CanvasBlock,
-  ECanDrag,
-  GraphComponent,
-  SceneComponent,
-  defineTag,
-  hoveredTag,
-} from "@gravity-ui/graph";
+import { Anchor, CanvasBlock, Component, ECanDrag, GraphComponent, defineTag, hoveredTag } from "@gravity-ui/graph";
 import type {
   ChildDescriptor,
+  ChildInputs,
+  ComponentProps,
   Graph,
   GraphClickEvent,
   TAnchor,
   TAnchorClass,
   TBlock,
-  TBlockComponentState,
+  TBlockProps,
   TConnection,
-  TGraphComponentProps,
   TSceneLevel,
   TScenePrimitive,
   TStyleParts,
@@ -27,6 +20,10 @@ import { MiniMapLayer } from "@gravity-ui/graph-minimap";
 import { GraphBlock, GraphCanvas, useGraph, useGraphEvent, useLayer, useSignal } from "@gravity-ui/graph-react";
 import { Button, Flex, Text, ThemeProvider } from "@gravity-ui/uikit";
 import type { Meta, StoryFn } from "@storybook/react-webpack5";
+import { useArgs } from "storybook/preview-api";
+
+import { OperationEditor } from "./OperationEditor";
+import { OperationLodEditor } from "./OperationLod";
 
 import "@gravity-ui/graph-minimap/styles.css";
 import "@gravity-ui/uikit/styles/styles.css";
@@ -65,10 +62,10 @@ const BUTTON_GLYPH = {
 
 const HTML_BUTTON_INSET = `calc(${BUTTON_INSET}px - var(--graph-block-wrapper-border))`;
 
-type TRunButtonProps = TGraphComponentProps & { blockId: string; width: number };
+type TRunButtonProps = ComponentProps & { blockId: string; width: number };
 
 /** A run button at the block's top right: a rounded square and a dot, on the schematic and detailed levels. */
-class RunButton extends SceneComponent<TRunButtonProps> {
+class RunButton extends GraphComponent<TRunButtonProps> {
   public static override entityType = "runButton";
   public declare readonly __styleParts?: TStyleParts<"button" | "glyph">;
   public override readonly cursor = "pointer";
@@ -77,10 +74,9 @@ class RunButton extends SceneComponent<TRunButtonProps> {
     return this.props.blockId;
   }
 
-  protected override willMount(): void {
-    super.willMount();
+  protected override onMount(): void {
     this.onHover();
-    this.onClick(() => toggleRunning(this.context.graph, this.getEntityId()));
+    this.listenClick(() => toggleRunning(this.context.graph, this.getEntityId()));
   }
 
   protected override minimalistic(): readonly TScenePrimitive[] {
@@ -108,22 +104,23 @@ class SquareAnchor extends Anchor {
   }
 }
 
+type StageInputs = ChildInputs<Record<string, unknown>, TBlockProps, TBlock>;
+
 /** The default block's look, a run button child that toggles the `running` tag, and square OUT anchors. */
 class StageBlock extends CanvasBlock {
   protected override getAnchorClass(anchor: TAnchor): TAnchorClass {
     return anchor.type === "OUT" ? SquareAnchor : Anchor;
   }
 
-  protected override stateChanged(next: TBlockComponentState): void {
-    if (this.state.width !== next.width) this.shouldUpdateChildren = true;
-    super.stateChanged(next);
+  protected override shouldUpdateChildren(prev: StageInputs, next: StageInputs): boolean {
+    return prev.model.width !== next.model.width || prev.model.anchors !== next.model.anchors;
   }
 
   /** The run button first, so the anchors draw over it. */
   protected override updateChildren(): ChildDescriptor[] {
     return [
-      RunButton.create({ blockId: String(this.props.id), width: this.state.width }, { key: "run" }),
-      ...super.updateChildren(),
+      RunButton.create({ blockId: String(this.props.id), width: this.model.width }, { key: "run" }),
+      ...(super.updateChildren() ?? []),
     ];
   }
 }
@@ -133,7 +130,9 @@ function describeTarget(target: GraphClickEvent["target"]): string {
   if (target instanceof RunButton) return `the run button of ${target.getEntityId()}`;
   if (target instanceof StageBlock) return `block ${target.getEntityId()}`;
   if (target instanceof Anchor) return `anchor ${target.getEntityId()}`;
-  return target instanceof GraphComponent ? "another component" : "background";
+  return target instanceof Component && target !== target.runtime.scene.eventRoot?.()
+    ? "another component"
+    : "background";
 }
 
 const blocks: TBlock[] = Array.from({ length: 6 }, (_, i) => ({
@@ -290,3 +289,17 @@ export default meta;
 
 export const SceneInteraction: StoryFn<SceneInteractionArgs> = (args) => <SceneInteractionApp {...args} />;
 SceneInteraction.storyName = "HTML handover and picking";
+
+export const OperationScene: StoryFn<SceneInteractionArgs> = ({ renderer, html }) => (
+  <OperationEditor renderer={renderer} html={html} />
+);
+OperationScene.storyName = "Чтение и запись";
+OperationScene.parameters = { controls: { exclude: ["minimap"] } };
+
+export const OperationLod: StoryFn<SceneInteractionArgs> = function OperationLodStory({ renderer, html }) {
+  const [, updateArgs] = useArgs<SceneInteractionArgs>();
+  return <OperationLodEditor renderer={renderer} html={html} onOptions={updateArgs} />;
+};
+OperationLod.storyName = "Якоря и масштаб";
+OperationLod.args = { html: false, renderer: "canvas" };
+OperationLod.argTypes = { minimap: { control: false, table: { disable: true } } };

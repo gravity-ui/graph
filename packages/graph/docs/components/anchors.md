@@ -36,7 +36,7 @@ not hit: the block under it is.
 - A subclass is hit on the levels its own look is drawn on, or on those its `static hitLevels` declares.
 - The anchors of a block that a collapsed group hides take no hits on any level.
 
-**Lazy creation.** A block creates its anchor components once the camera shows it (its rect, an anchor point outside
+**Lazy creation.** By default a block creates its anchor components once the camera shows it (its rect, an anchor point outside
 it, or an anchor's look within the `LOOK_EXTENT` of its class, as an export finds them) on the levels its anchor
 class's `static CREATION_LEVELS` lists (schematic and detailed by default). A class whose look draws at the
 minimalistic level declares that level there; development builds warn when it does not. The block keeps them until
@@ -48,10 +48,12 @@ in the cache still waits for the actual view before creating anchors. When a por
 coordinates, the built-in connection keeps its route. Port and geometry subscribers still receive the ownership
 change, and custom connections can recompute their routes.
 
-Consequences:
+**Early creation.** Override `describeAnchor(anchor)` and return, for example,
+`SquareAnchor.create({}, { lod: ["schematic"] })` to mount with the block and defer presentation.
+This allocates the instance up front. Omit `lod` to keep lazy creation. See
+[choosing when to create anchors](../migration-guides/scene-components.md#choose-when-to-create-anchors).
 
-- `AnchorState.getViewComponent()` is `undefined` for a block the camera never showed on a level of its anchor
-  classes' `CREATION_LEVELS`. It is reactive: it reads `$viewComponentReady`.
+- `block.getAnchor(id)` may be `undefined` before creation. Find the data with `blockState.getAnchorData(id)`.
 - Read an anchor's position from its port (`block.getAnchorPort(anchorId).getPoint()`), not from its component.
 - An anchor port's `owner` is the `Block` until the anchor component exists.
 - `graph.getElementsOverPoint()`, `graph.getElementsOverRect()` and the anchor selection bucket's
@@ -73,19 +75,10 @@ creates the component with the anchor's data, its port and the class's statics:
 - `LOOK_EXTENT` (default 11.5, the stock dot and ring): how far its look reaches from the anchor's point;
 - `CREATION_LEVELS` (default schematic and detailed): the levels blocks create it on.
 
-Creating anchors at the minimalistic level is costly at a far zoom, where the camera shows many blocks. Measured on an
-Apple M3 Pro with 10,000 blocks and about 40,000 anchors, all of a class created at the minimalistic level, at scale
-0.038: each Canvas 2D pan frame takes about 31 ms more (45 ms instead of 14 ms), and the page heap grows by about
-200 MB. WebGL pan frames take no longer. Add the minimalistic level only to anchor classes that must show there.
-
-A class describes its look with level methods declared on its prototype. A look that reaches farther than
-`LOOK_EXTENT` from the anchor's point declares its own extent:
-`public static override LOOK_EXTENT = 40;`. An anchor class has no props of its own. It reads what it needs from the
-anchor (`this.props.type`, `this.props.index`) and from its block's data in a method of its own, and it shows states
-with tags. The block can return a different anchor class as its own data changes.
-If the same custom anchor draws from a parent field, read that field in the level method and call
-`this.invalidateChildren()` in the block's `stateChanged(next)` when that field changes. This also updates an
-anchor drawing from local block state that is absent from the model.
+Creating anchors at far zoom can be expensive because many blocks are visible. Only opt in if
+the anchor has a purpose at that level. Declare a larger `LOOK_EXTENT` if its drawing extends past
+the default radius. Read anchor data from `this.model` and pass extra props in `describeAnchor`.
+The block can replace an instance by describing a different class for that ID.
 
 ```typescript
 import { Anchor, CanvasBlock } from "@gravity-ui/graph";
@@ -229,21 +222,9 @@ const blockId = graph.api.addBlock({
 
 ## Anchor Selection
 
-Anchors can be selected programmatically or through user interaction. The selection state is managed by the `AnchorState` class:
-
-```typescript
-// Get the anchor state
-const anchorState = block.getAnchorState("anchorId");
-
-// Select the anchor
-anchorState.setSelection(true);
-
-// Deselect the anchor
-anchorState.setSelection(false);
-
-// Or by block and anchor ID
-graph.api.setAnchorSelection("block1", "out1", true);
-```
+Use `graph.api.setAnchorSelection(blockId, anchorId, selected)` and read
+`blockState.isAnchorSelected(anchorId)`. `blockState.getSelectedAnchor()` returns the selected
+`TAnchor` or `undefined`, even when the data has no corresponding view yet.
 
 ## Anchor entity IDs
 
@@ -267,17 +248,11 @@ The entity ID is used by:
   `blocksList.anchorSelectionBucket` and `graph.selectionService.select("anchor", [anchorEntityId(blockId, anchorId)])`;
 - tags: `selectedTag` and `hoveredTag` members of type `"anchor"`, `graph.scene.tags.add(tag, { anchor: [id] })`,
   `graph.scene.tags.$of("anchor", id)` and `graph.scene.explain("anchor", id)`;
-- `AnchorState.entityId` and the canvas `Anchor.getEntityId()` (the anchor's own ID stays in `AnchorState.id`,
-  `Anchor.props.id` and `TAnchor.id`).
+- `Anchor.getEntityId()` on the live instance. Its local ID is `this.model.id`.
 
-`graph.api.setAnchorSelection(blockId, anchorId, selected)`, `AnchorState.setSelection()`, `AnchorState.$selected`,
-`BlockState.$selectedAnchors` and the `block-anchor-selection-change` event (its `event.anchor` is the `TAnchor`, with
-`blockId` and `id`) take or give the block and anchor IDs as before.
-
-The built-in canvas `Anchor` displays its selection ring through `selectedTag`. It reads
-`anchor.connectedState.$selected.peek()` when toggling, so two toggles before the next frame cancel each other.
-Use `AnchorState.$selected` to subscribe to one anchor. Only custom anchor subclasses mirror selection in the
-optional `state.selected` field for their drawing code.
+Subscribe through `graph.selectionService.$selection` or `blockState.$selectedAnchors`. Style an
+anchor using `selectedTag`. Declare `static override geometryTags = [selectedTag]` on a subclass
+whose geometry depends on selection.
 
 ## Anchor Positioning
 
@@ -297,7 +272,7 @@ The vertical position of anchors is determined by the block's constants, specifi
 // From Block.ts - getAnchorPosition method
 const offset = this.context.constants.block.HEAD_HEIGHT + this.context.constants.block.BODY_PADDING;
 return {
-  x: anchor.type === EAnchorType.OUT ? this.state.width : 0,
+  x: anchor.type === EAnchorType.OUT ? this.model.width : 0,
   y: offset + index * this.context.constants.system.GRID_SIZE * 2,
 };
 ```

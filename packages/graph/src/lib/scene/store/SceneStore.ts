@@ -72,9 +72,9 @@ type TNode = {
   kids: readonly TNode[];
   /**
    * An owner's child elements in draw order: each kid, then what is nested in it (pre-order). A new array on every
-   * change; empty for a child.
+   * change. Undefined between a structural change and the next read, empty for a child.
    */
-  children: readonly TSceneElement[];
+  children: readonly TSceneElement[] | undefined;
   /** A child's index in its owner's `children`: its place in `compareOrder`. */
   childIndex: number;
   /** When a child was added: siblings of an equal child order keep this order. */
@@ -276,7 +276,7 @@ export class SceneStore {
   public childrenOf(id: string): readonly TSceneElement[] {
     const node = this.nodes.get(id);
     if (!node) return NO_ELEMENTS;
-    if (node.parent === undefined) return node.children;
+    if (node.parent === undefined) return this.orderedChildren(node);
     if (node.kids.length === 0) return NO_ELEMENTS;
     const list: TSceneElement[] = [];
     const visit = (current: TNode): void => {
@@ -311,7 +311,7 @@ export class SceneStore {
    * Registers a style row and returns its id: a freed row when there is one, else a new one. Replaces the style list,
    * so a consumer sees the change by identity. Development builds warn once per store about a width unbounded in world
    * units (`warnUnboundedWidth`).
-   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a SceneComponent.
+   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a Component.
    */
   public defineStyle(style: TSceneStyle): number {
     validateStyleEffects(style);
@@ -322,9 +322,11 @@ export class SceneStore {
       this.emitStyles("define");
       return freed;
     }
+    // A listener can define another row before this call returns.
+    const id = this.styles.length;
     this.styles = Object.freeze([...this.styles, style]);
     this.emitStyles("define");
-    return this.styles.length - 1;
+    return id;
   }
 
   public getStyles(): readonly TSceneStyle[] {
@@ -511,7 +513,7 @@ export class SceneStore {
    * Sets the element's row. An owner draws with it, and its children get their drawn rows again. A child keeps it as
    * its own row (`ownStyleOf`) and draws with it composed with its scene parent's element values (`composeChildStyle`);
    * what is nested in it gets its drawn rows again.
-   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a SceneComponent.
+   * @deprecated Use graph.scene.styles rules with graph.scene.entities or a Component.
    */
   public setStyle(id: string, styleId: number): void {
     const node = this.requireNode(id);
@@ -676,7 +678,7 @@ export class SceneStore {
     for (const owner of owners) {
       if (owner.self) found.push(owner.element);
       if (owner.found === 0) continue;
-      const children = owner.children;
+      const children = this.orderedChildren(owner);
       if (owner.found === children.length) {
         for (const child of children) found.push(child);
         continue;
@@ -813,7 +815,10 @@ export class SceneStore {
 
   /** Place of an element under its root: 0 for the root, 1 + its index in `childrenOf` for a child. */
   private childRank(element: TSceneElement): number {
-    return element.parent === undefined ? 0 : 1 + (this.nodes.get(element.id)?.childIndex ?? 0);
+    if (element.parent === undefined) return 0;
+    const node = this.nodes.get(element.id);
+    if (node?.parent) this.orderedChildren(node.parent);
+    return 1 + (node?.childIndex ?? 0);
   }
 
   private isNodeHidden(node: TNode): boolean {
@@ -823,16 +828,21 @@ export class SceneStore {
     return false;
   }
 
-  private sortKids(kids: readonly TNode[]): readonly TNode[] {
-    return [...kids].sort((a, b) => a.element.childOrder - b.element.childOrder || a.added - b.added);
-  }
-
-  /** Puts a child among its scene parent's kids and rebuilds its owner's draw list. */
+  /** Appending in order (including a tie) needs no sort. Keep snapshots held by readers intact. */
   private insertKid(node: TNode): void {
     const up = node.up;
     if (!up) return;
-    up.kids = this.sortKids([...up.kids, node]);
-    this.rebuildChildren(node.parent);
+    const previous = up.kids;
+    const kids = new Array<TNode>(previous.length + 1);
+    let at = previous.length;
+    while (at > 0 && previous[at - 1].element.childOrder > node.element.childOrder) {
+      kids[at] = previous[at - 1];
+      at--;
+    }
+    kids[at] = node;
+    for (let i = 0; i < at; i++) kids[i] = previous[i];
+    up.kids = kids;
+    (up.parent ?? up).children = undefined;
   }
 
   private removeKid(node: TNode): void {
@@ -840,30 +850,38 @@ export class SceneStore {
     if (!up) return;
     const kids = up.kids.filter((kid) => kid !== node);
     up.kids = kids.length > 0 ? kids : NO_NODES;
-    this.rebuildChildren(node.parent);
+    (up.parent ?? up).children = undefined;
   }
 
   /** After a child-order change: its subtree moves with it. */
   private reorderKid(node: TNode): void {
     const up = node.up;
     if (!up) return;
-    up.kids = this.sortKids(up.kids);
-    this.rebuildChildren(node.parent);
+    up.kids = [...up.kids].sort((a, b) => a.element.childOrder - b.element.childOrder || a.added - b.added);
+    (up.parent ?? up).children = undefined;
   }
 
-  /** An owner's draw list, the pre-order of its nesting, and each child's rank in it; O(its children). */
-  private rebuildChildren(owner: TNode | undefined): void {
-    if (!owner) return;
-    const list: TSceneElement[] = [];
+  /** Build the draw order and hit ranks together, once for all edits since the last read.
+   * A synchronous observer of any edit can still read the complete order immediately.
+   */
+  private orderedChildren(owner: TNode): readonly TSceneElement[] {
+    return owner.children ?? this.rebuildChildren(owner);
+  }
+
+  private rebuildChildren(owner: TNode): readonly TSceneElement[] {
+    // Most owners only have direct children. Reserve their exact length and grow for deeper subtrees.
+    const list = new Array<TSceneElement>(owner.kids.length);
+    let index = 0;
     const visit = (current: TNode): void => {
       for (const kid of current.kids) {
-        kid.childIndex = list.length;
-        list.push(kid.element);
-        visit(kid);
+        kid.childIndex = index;
+        list[index++] = kid.element;
+        if (kid.kids.length) visit(kid);
       }
     };
     visit(owner);
     owner.children = list.length > 0 ? list : NO_ELEMENTS;
+    return owner.children;
   }
 
   /**

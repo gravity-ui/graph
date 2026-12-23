@@ -1,9 +1,9 @@
-import { GraphComponent } from "../../../components/canvas/GraphComponent";
-import type { TGraphComponentProps } from "../../../components/canvas/GraphComponent";
 import { Box, BoxDot, TestLayer, boxSource, frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import type { TBoxDotProps } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import { Graph } from "../../../graph";
-import type { ChildDescriptor } from "../../../lib/CoreComponent";
+import type { ComponentProps } from "../../../lib/scene/Component";
+import { Component } from "../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../lib/scene/descriptors";
 import { pointer, pointerRoot } from "../../../test/pointer";
 import { entityKey } from "../../tags/TagStore";
 
@@ -11,8 +11,7 @@ import { entityKey } from "../../tags/TagStore";
 class HitDot extends BoxDot {
   public static override entityType = "dot";
 
-  protected willMount(): void {
-    super.willMount();
+  protected onMount(): void {
     this.setHitBox(96, 6, 104, 14);
   }
 }
@@ -25,11 +24,14 @@ class HitBox extends Box {
   }
 }
 
-type TPlainProps = TGraphComponentProps & { id: string };
+type TPlainProps = ComponentProps & { id: string };
 
 /** A non-scene component at zIndex 200, the same as the boxes. */
-class Plain extends GraphComponent<TPlainProps> {
-  constructor(props: TPlainProps, parent: ConstructorParameters<typeof GraphComponent>[1]) {
+class Plain extends Component<TPlainProps> {
+  protected override usesSceneLevels() {
+    return false;
+  }
+  constructor(props: TPlainProps, parent: ConstructorParameters<typeof Component>[1]) {
     super(props, parent);
     this.zIndex = 200;
   }
@@ -38,8 +40,7 @@ class Plain extends GraphComponent<TPlainProps> {
     return this.props.id;
   }
 
-  protected willMount(): void {
-    super.willMount();
+  protected onMount(): void {
     this.setHitBox(0, 0, 200, 50);
   }
 }

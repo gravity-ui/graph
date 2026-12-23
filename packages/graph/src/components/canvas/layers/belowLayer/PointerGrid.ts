@@ -26,7 +26,7 @@ export class PointerGrid extends Component<TRect, TBelowLayerContext> {
 
     this.props = props;
 
-    this.shouldUpdateChildren = false;
+    this.childrenDirty = false;
     this.shouldRenderChildren = false;
     this.currentDotsColor = this.context.colors.canvas.dots;
 

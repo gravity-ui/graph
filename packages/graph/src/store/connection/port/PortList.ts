@@ -1,8 +1,9 @@
 import { computed, signal } from "@preact/signals-core";
 
-import { GraphComponent } from "../../../components/canvas/GraphComponent";
 import { Graph } from "../../../graph";
-import { Component, ESchedulerPriority } from "../../../lib";
+import { ESchedulerPriority } from "../../../lib";
+import { Component } from "../../../lib/scene/Component";
+import { GraphComponent } from "../../../lib/scene/GraphComponent";
 import { vectorDistance } from "../../../utils/functions";
 import { TPoint } from "../../../utils/types/shapes";
 import { debounce } from "../../../utils/utils/schedule";
@@ -100,15 +101,15 @@ export class PortsStore {
     }
   );
 
-  public getPortsByComponent(component: GraphComponent): PortState[] {
+  public getPortsByComponent(component: Component): PortState[] {
     return this.$ports.value.filter((port) => port.component === component);
   }
 
-  public ownPort(port: PortState, component: GraphComponent): void {
+  public ownPort(port: PortState, component: Component): void {
     port.addObserver(component);
   }
 
-  public unownPort(port: PortState, component: GraphComponent): void {
+  public unownPort(port: PortState, component: Component): void {
     port.removeObserver(component);
     if (this.getPort(port.id) === port && port.observers.size === 0 && !port.component) {
       this.deletePort(port.id);
@@ -145,7 +146,7 @@ export class PortsStore {
     filter?: (port: PortState) => boolean
   ): PortState | undefined {
     // A spatial query: components transparent to pointer events keep their ports (`getElementOverPoint` skips them).
-    const component = this.graph.getElementsOverPoint(point, [GraphComponent])[0];
+    const component = this.graph.getElementsOverPoint(point, [Component])[0];
     if (!component) {
       return undefined;
     }
@@ -162,11 +163,12 @@ export class PortsStore {
    * @returns Nearest port within radius, or undefined if none found
    */
   public findPortAtPointByComponent(
-    component: GraphComponent,
+    component: Component,
     point: TPoint,
     searchRadius = 0,
     filter?: (port: PortState) => boolean
   ): PortState | undefined {
+    if (!(component instanceof GraphComponent)) return undefined;
     const ports = component.getPorts();
 
     for (const port of ports) {

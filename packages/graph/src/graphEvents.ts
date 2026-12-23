@@ -1,11 +1,11 @@
-import type { EventedComponent, TGraphHoverDetail } from "./components/canvas/EventedComponent/EventedComponent";
 import type { Graph, GraphState } from "./graph";
 import type { TGraphColors, TGraphConstants } from "./graphConfig";
+import type { Component, TGraphHoverDetail } from "./lib/scene/Component";
 import type { TCameraState } from "./services/camera/CameraService";
 import type { GestureEvents } from "./services/input/press";
 import type { TSceneState } from "./services/scene/types";
 
-export type GraphEventTarget = Graph | EventedComponent;
+export type GraphEventTarget = Graph | Component;
 
 export interface GraphEventContext<K extends string, T extends GraphEventTarget = GraphEventTarget> {
   readonly type: K;
@@ -31,7 +31,7 @@ export interface GraphEventsDefinitions extends Record<HoverName, TGraphHoverDet
 
 export type GraphEventMap = GestureEvents & {
   [K in keyof GraphEventsDefinitions]: GraphEventsDefinitions[K] &
-    GraphEventContext<K, K extends HoverName ? EventedComponent : Graph>;
+    GraphEventContext<K, K extends HoverName ? Component : Graph>;
 };
 
 export type GraphHoverEvents = Pick<GraphEventMap, HoverName>;

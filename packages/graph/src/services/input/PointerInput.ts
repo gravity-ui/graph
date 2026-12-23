@@ -1,10 +1,9 @@
 import { batch, computed, effect } from "@preact/signals-core";
 
-import { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
-import type { TGraphHoverDetail } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
 import type { GraphHoverEvents } from "../../graphEvents";
-import type { CoreComponent } from "../../lib/CoreComponent";
+import type { TGraphHoverDetail } from "../../lib/scene/Component";
+import { Component } from "../../lib/scene/Component";
 import { ECanDrag } from "../../store/settings";
 import type { TInputSettings } from "../../store/settings";
 import { GRAPH_ROOT_CLASS_NAME } from "../../utils/graphInstance";
@@ -74,7 +73,7 @@ export class PointerInput {
     private readonly eventDispatcher: GraphEventDispatcher
   ) {
     this.hover = new SceneHover(graph, (previous, next, event) => {
-      const camera = graph.getGraphLayer().$.camera;
+      const camera = graph.getGraphLayer().camera;
       batch(() => {
         this.dispatchHover("pointerleave", previous, next === camera ? undefined : next, event);
         this.dispatchHover("pointerout", previous, next === camera ? undefined : next, event);
@@ -95,10 +94,15 @@ export class PointerInput {
     });
   }
 
-  public forgetComponent(component: EventedComponent): void {
+  /** @internal LOD can change the scene beneath a stationary pointer. */
+  public onPresentationChange(): void {
+    for (const press of this.activePresses.values()) this.live(press);
+    this.hover.requestRetarget();
+  }
+  public forgetComponent(component: Component): void {
     this.clicks.forgetComponent(component);
     for (const session of this.activePresses.values()) {
-      if (this.pinch ? this.pinch.includes(component) : session.snapshot.hit === component)
+      if (this.pinch ? !this.pinch.isFinishing && this.pinch.includes(component) : session.snapshot.hit === component)
         this.cancel(session, session.latest, component);
     }
     this.hover.forgetComponent(component);
@@ -254,10 +258,10 @@ export class PointerInput {
 
   private beginPress(event: PointerEvent, touchPolicy?: TInputSettings["touchPolicy"]): PressSession {
     const { point, target: hit } = this.hover.resolveTarget(event);
-    const path: EventedComponent[] = [];
-    const camera = this.graph.getGraphLayer().$.camera;
-    for (let node: CoreComponent | undefined = hit; node && node !== camera; node = node.getParent()) {
-      if (node instanceof EventedComponent) path.push(node);
+    const path: Component[] = [];
+    const camera = this.graph.getGraphLayer().camera;
+    for (let node: Component | undefined = hit; node && node !== camera; node = node.getParent()) {
+      path.push(node);
     }
     const input = this.graph.rootStore.settings.$settings.peek().input;
     const session = new PressSession(event, {
@@ -275,7 +279,7 @@ export class PointerInput {
     this.activePresses.set(event.pointerId, session);
     if (hasHover(event)) this.hover.press(event, hit);
     else this.hover.leave();
-    if (!this.current(session)) return session;
+    if (!this.live(session)) return session;
     const press = this.eventDispatcher.dispatchGesture(path, event, point, {
       type: "press",
       signal: session.pressLifetime.signal,
@@ -510,7 +514,7 @@ export class PointerInput {
           for (const node of path) {
             if (node.isInteractive() && node.applyClickDefault(click)) return;
           }
-          if (!hit) this.graph.getGraphLayer().$.camera?.handleBackgroundClick();
+          if (!hit) this.graph.getGraphLayer().camera?.handleBackgroundClick();
         },
       }
     );
@@ -518,8 +522,8 @@ export class PointerInput {
 
   private dispatchHover(
     type: keyof GraphHoverEvents,
-    target?: EventedComponent,
-    relatedTarget?: EventedComponent,
+    target?: Component,
+    relatedTarget?: Component,
     sourceEvent?: PointerEvent
   ): void {
     if (!target) return;
@@ -550,7 +554,7 @@ export class PointerInput {
     return false;
   }
 
-  private cancel(session: PressSession, event = session.latest, removing?: EventedComponent): void {
+  private cancel(session: PressSession, event = session.latest, removing?: Component): void {
     const pinch = this.pinch;
     if (pinch) {
       this.pinch = undefined;

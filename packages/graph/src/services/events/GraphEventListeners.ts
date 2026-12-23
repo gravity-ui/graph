@@ -10,6 +10,9 @@ import { reportListenerError } from "../../utils/eventListener";
 import { GraphEvent } from "./GraphEvent";
 import type { EventDeliveryPhase } from "./GraphEvent";
 
+/** @internal Used to avoid constructing unobserved drag snapshots. */
+export const observesEvent = Symbol("observesEvent");
+
 export type DeliveryOptions = { rethrow?: boolean; isCurrent?: (target: GraphEventTarget) => boolean };
 
 type EventSubscription = {
@@ -84,6 +87,14 @@ export class GraphEventListeners {
 
   public has(type: string): boolean {
     return this.phases.get("normal")?.has(type) ?? false;
+  }
+
+  public observes(type: string): boolean {
+    return (
+      this.has(type) ||
+      Boolean(this.phases.get("capture")?.has(type)) ||
+      Boolean(this.phases.get("afterDispatch")?.has(type))
+    );
   }
 
   public clear(): void {

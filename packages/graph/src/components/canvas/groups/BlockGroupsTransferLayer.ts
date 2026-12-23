@@ -196,9 +196,7 @@ export class BlockGroupsTransferLayer<
    */
   protected activateTransfer(dragState: DragState): void {
     // Find all blocks among the dragged components
-    const blocks = dragState.components
-      .filter((c): c is Block => c instanceof Block)
-      .map((block) => block.state as TBlock);
+    const blocks = dragState.components.filter((c): c is Block => c instanceof Block).map((block) => block.model);
 
     if (blocks.length === 0) return;
 

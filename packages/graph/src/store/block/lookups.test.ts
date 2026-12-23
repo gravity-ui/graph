@@ -3,7 +3,7 @@ import { Graph } from "../../graph";
 test("lookups and updates tolerate missing and removed IDs", () => {
   const graph = new Graph({});
   expect(graph.rootStore.blocksList.getBlockState("missing")).toBeUndefined();
-  expect(graph.rootStore.blocksList.getBlockState("missing")?.getAnchorById("anchor")).toBeUndefined();
+  expect(graph.rootStore.blocksList.getBlockState("missing")?.getAnchorData("anchor")).toBeUndefined();
   expect(graph.rootStore.connectionsList.getConnectionState("missing")).toBeUndefined();
   expect(graph.api.getBlockById("missing")).toBeUndefined();
   expect(() => graph.api.updateConnection("missing", {})).not.toThrow();
@@ -22,7 +22,7 @@ test("lookups and updates tolerate missing and removed IDs", () => {
     ],
   });
   expect(graph.rootStore.blocksList.getBlockState("block")?.id).toBe("block");
-  expect(graph.rootStore.blocksList.getBlockState("block")?.getAnchorById("anchor")?.id).toBe("anchor");
+  expect(graph.rootStore.blocksList.getBlockState("block")?.getAnchorData("anchor")?.id).toBe("anchor");
   graph.api.addConnection({ id: "connection", sourceBlockId: "block", targetBlockId: "block" });
   expect(graph.rootStore.connectionsList.getConnectionState("connection")?.id).toBe("connection");
   expect(graph.rootStore.connectionsList.getConnectionStates(["connection", "missing"])).toHaveLength(1);
@@ -31,5 +31,5 @@ test("lookups and updates tolerate missing and removed IDs", () => {
   expect(graph.rootStore.connectionsList.getConnectionStates(["connection"])).toEqual([]);
   expect(graph.rootStore.blocksList.getBlockState("block")).toBeUndefined();
   expect(graph.api.getBlockById("block")).toBeUndefined();
-  expect(graph.rootStore.blocksList.getBlockState("block")?.getAnchorById("anchor")).toBeUndefined();
+  expect(graph.rootStore.blocksList.getBlockState("block")?.getAnchorData("anchor")).toBeUndefined();
 });

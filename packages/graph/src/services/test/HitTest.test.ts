@@ -174,3 +174,76 @@ describe("HitTest.destroy", () => {
     expect((ht as unknown as { processQueue: { isScheduled(): boolean } }).processQueue.isScheduled()).toBe(false);
   });
 });
+
+describe("HitTest index membership", () => {
+  class TestHitTest extends HitTest {
+    public flush() {
+      this.processQueue.flush();
+    }
+  }
+
+  const item = { zIndex: 0 } as unknown as ConstructorParameters<typeof HitBox>[0];
+  const a = { minX: 1, minY: 2, maxX: 5, maxY: 6 };
+  const b = { minX: 11, minY: 12, maxX: 15, maxY: 16 };
+
+  it("keeps the previous index until flush and applies only the final position, including after a bulk load", () => {
+    const hit = new TestHitTest({} as Graph);
+    const box = new HitBox(item, hit);
+    box.updateRect({ ...a, x: 0, y: 0 });
+    hit.load([box]);
+    box.update(11, 12, 15, 16);
+    expect(box.getRect()).toEqual([11, 12, 4, 4]);
+    expect(hit.testBox(a)).toEqual([item]);
+    expect(hit.testBox(b)).toEqual([]);
+    box.update(1, 2, 5, 6);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([item]);
+    expect(hit.testBox(b)).toEqual([]);
+    expect(hit.getUsableRect()).toEqual({ x: 1, y: 2, width: 4, height: 4 });
+    box.update(11, 12, 15, 16);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([]);
+    expect(hit.testBox(b)).toEqual([item]);
+    expect(hit.getUsableRect()).toEqual({ x: 11, y: 12, width: 4, height: 4 });
+    hit.destroy();
+  });
+
+  it("does not resurrect a removed box on a Fit flag change, and indexes a restored box exactly once", () => {
+    const hit = new TestHitTest({} as Graph);
+    const box = new HitBox(item, hit);
+    const restore = () => box.update(1, 2, 5, 6, true);
+    restore();
+    hit.flush();
+    box.remove();
+    box.setAffectsUsableRect(false);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([]);
+    box.setAffectsUsableRect(true);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([]);
+    restore();
+    hit.flush();
+    box.remove();
+    restore();
+    box.setAffectsUsableRect(false);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([item]);
+    expect(hit.getUsableRect().width).toBe(0);
+    box.setAffectsUsableRect(true);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([item]);
+    expect(hit.getUsableRect().width).toBe(4);
+    hit.clear();
+    box.setAffectsUsableRect(false);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([]);
+    restore();
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([item]);
+    box.destroy();
+    box.setAffectsUsableRect(true);
+    hit.flush();
+    expect(hit.testBox(a)).toEqual([]);
+    hit.destroy();
+  });
+});

@@ -38,7 +38,7 @@ test.describe("MiniMap – block text", () => {
         protected override minimalistic(): readonly TScenePrimitive[] {
           const name: TScenePrimitive = {
             kind: "text",
-            text: this.state.name,
+            text: this.model.name,
             family: "sans-serif",
             size: 12,
             cameraAware: { maxWorld: 40 },

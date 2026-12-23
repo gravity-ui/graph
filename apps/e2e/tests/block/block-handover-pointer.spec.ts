@@ -54,7 +54,7 @@ test.describe("The handover under a still pointer on an anchor", () => {
         const log: string[] = [];
         const nameOf = (target: unknown): string => {
           const state = graph.rootStore.blocksList.getBlockState("block-1");
-          if (target !== undefined && target === state?.getAnchorById("out")?.getViewComponent()) return "anchor";
+          if (target !== undefined && target === state?.getViewComponent()?.getAnchor("out")) return "anchor";
           return target !== undefined && target === state?.getViewComponent() ? "block" : "other";
         };
         graph.on("pointerenter", (event) => {

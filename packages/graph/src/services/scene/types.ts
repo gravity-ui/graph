@@ -1,6 +1,6 @@
 import type { ReadonlySignal } from "@preact/signals-core";
 
-import type { CoreComponent } from "../../lib/CoreComponent";
+import type { Component as SceneTarget } from "../../lib/scene/Component";
 import type {
   TSceneElement,
   TSceneRenderer,
@@ -76,7 +76,7 @@ export type TSceneQueryOptions = {
   readonly entityTypes?: readonly string[];
 };
 
-/** A component whose level methods measured text (SceneComponent.measureText). */
+/** A component whose level methods measured text (Component.measureText). */
 export interface ITextMeasurer {
   invalidateTextMeasures(): void;
 }
@@ -121,7 +121,7 @@ type TSceneData = Pick<TSceneElement, "id" | "x" | "y" | "zIndex" | "primitives"
 type TMutableSceneData = Omit<TSceneData, "id" | "parent" | "entityType">;
 
 export interface IGraphScene {
-  /** Write scene data directly. Use SceneComponent for behavior and query() for snapshots. */
+  /** Write scene data directly. Use Component for behavior and query() for snapshots. */
   readonly entities: {
     /**
      * Adds a record and binds its style. The ID must be free and the optional parent must exist.
@@ -207,7 +207,7 @@ export interface IGraphScene {
    */
   revisionOf(entityType: string): ReadonlySignal<number>;
   /** Scene order of two components, shared by drawing and hit-testing: negative when `a` draws below `b`. */
-  compareOrder(a: CoreComponent, b: CoreComponent): number;
+  compareOrder(a: SceneTarget, b: SceneTarget): number;
   /**
    * Calls the listener at the end of every graph frame, after every layer and the scene updated (the scene drew).
    * The input service finds the pointer's target again there, and a layer that switches HTML with the scene (ReactLayer) does

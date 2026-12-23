@@ -20,28 +20,43 @@ export const STOCK_ANCHORS: TAnchorLook = {
   hasCustomClass: false,
 };
 
-/** Cache which classes the block selected. Their public LOOK_EXTENT can change between camera or export queries. */
-export function describeAnchorClasses(list: readonly TAnchorClass[]): TResolvedAnchorClasses {
-  const classes = new Set(list);
-  let levels = 0;
-  let hasCustomClass = false;
-  for (const klass of classes) {
-    levels = unionLevelMasks(levels, Anchor.creationLevelsOf(klass));
-    hasCustomClass ||= klass !== Anchor;
+// Keep only the most recent homogeneous layout per class. A wide graph
+// usually repeats a handful of shapes. Mixed lists remain per owner.
+const homogeneous = new WeakMap<TAnchorClass, TResolvedAnchorClasses>();
+class Layout implements TResolvedAnchorClasses {
+  constructor(
+    public readonly list: readonly TAnchorClass[],
+    public readonly levels: number,
+    public readonly hasCustomClass: boolean
+  ) {}
+  public get reach(): number {
+    let reach = 0;
+    for (const klass of this.list) reach = Math.max(reach, klass.LOOK_EXTENT);
+    return reach;
   }
-  return {
-    list,
-    levels,
-    hasCustomClass,
-    get reach() {
-      let reach = 0;
-      for (const klass of classes) {
-        const extent = klass.LOOK_EXTENT;
-        if (extent > reach) reach = extent;
-      }
-      return reach;
-    },
-  };
+}
+class UniformLayout extends Layout {
+  public override get reach(): number {
+    return this.list[0].LOOK_EXTENT;
+  }
+}
+export function describeAnchorClasses(list: readonly TAnchorClass[]): TResolvedAnchorClasses {
+  const first = list[0];
+  if (first && list.every((klass) => klass === first)) {
+    const levels = Anchor.creationLevelsOf(first);
+    const cached = homogeneous.get(first);
+    if (cached && cached.levels === levels && cached.list.length === list.length) return cached;
+    const next = new UniformLayout(Object.freeze(list), levels, first !== Anchor);
+    homogeneous.set(first, next);
+    return next;
+  }
+  let levels = 0;
+  let custom = false;
+  for (const klass of list) {
+    levels = unionLevelMasks(levels, Anchor.creationLevelsOf(klass));
+    custom ||= klass !== Anchor;
+  }
+  return new Layout(list, levels, custom);
 }
 
 type TAnchorLimits = { overflow: number; reach: number; levels: number };

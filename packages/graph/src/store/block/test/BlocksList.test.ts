@@ -1,7 +1,17 @@
+import { batch, computed } from "@preact/signals-core";
+
+import { Anchor, TAnchor } from "../../../components/canvas/anchors";
 import { TBlock } from "../../../components/canvas/blocks/Block";
+import {
+  FAR,
+  NEAR,
+  anchored,
+  frames,
+  startAnchoredGraph,
+} from "../../../components/canvas/blocks/test/utils/anchoredGraph";
 import { Graph } from "../../../graph";
 import { ESelectionStrategy } from "../../../services/selection/types";
-import { AnchorState, EAnchorType } from "../../anchor/Anchor";
+import { EAnchorType } from "../../anchor/Anchor";
 import { anchorEntityId, parseAnchorEntityId } from "../../anchor/anchorEntityId";
 import { BlockListStore } from "../BlocksList";
 
@@ -94,20 +104,20 @@ describe("BlocksList", () => {
     };
     store.setBlocks([previous]);
     const state = store.getBlockState(block.id);
-    const anchor = state?.getAnchorById("out");
+    const anchor = state?.getAnchorData("out");
     expect(anchor).toBeDefined();
     store.updateBlocksSelection([block.id], true);
 
     const next = { ...block, x: 75 };
     store.updateBlocks([next]);
     expect(store.toJSON()).toEqual([{ ...previous, ...next }]);
-    expect(state?.getAnchorById("out")).toBe(anchor);
+    expect(state?.getAnchorData("out")).toBe(anchor);
 
     store.setBlocks([next]);
     expect(store.getBlockState(block.id)).toBe(state);
     expect(store.toJSON()).toEqual([next]);
     expect(state?.$anchors.value).toEqual([]);
-    expect(anchor?.isAttached()).toBe(false);
+    expect(state?.getAnchorData("out")).toBeUndefined();
     expect(state?.isSelected()).toBe(true);
   });
 
@@ -133,6 +143,170 @@ describe("BlocksList", () => {
   it.todo("should change block position");
   it.todo("should emit event on block change");
   it.todo("should recompute usableRect on change block");
+});
+
+describe("anchor data and view lifetimes", () => {
+  const input = { id: "in", type: "IN", blockId: "a" };
+  const output = { id: "out", type: "OUT", blockId: "a" };
+  const block = { ...anchored("a", 100), anchors: [input, output] };
+  let graph: Graph;
+
+  function model(id = "a") {
+    const state = graph.blocks.getBlockState(id);
+    if (!state) throw new Error(`Missing block ${id}`);
+    return state;
+  }
+
+  afterEach(() => graph.unmount());
+
+  it("uses raw anchors for indexes, snapshots, cancelable selection and scene raises", () => {
+    graph = new Graph({ blocks: [block, anchored("b", 500)] });
+    const state = model();
+    expect(state.$anchors.value).toBe(state.$state.value.anchors);
+    expect(state.getAnchorData("out")).toBe(output);
+    expect(state.$anchorIndexs.value).toEqual(
+      new Map([
+        ["in", 0],
+        ["out", 0],
+      ])
+    );
+    expect(graph.blocks.toJSON()[0].anchors).toEqual([input, output]);
+    expect(state.getAnchorData("missing")).toBeUndefined();
+    const stop = graph.on("block-anchor-selection-change", (event) => {
+      expect(event.anchor).toBe(output);
+      event.preventDefault();
+    });
+    graph.api.setAnchorSelection("a", "out", true);
+    expect(graph.blocks.anchorSelectionBucket.$selected.value.size).toBe(0);
+    stop();
+    graph.api.setAnchorSelection("a", "out", true);
+    expect(graph.blocks.anchorSelectionBucket.$selected.value.has(anchorEntityId("a", "out"))).toBe(true);
+    expect(graph.selectionService.$selectedComponents.value).toEqual([]);
+    expect(model("b").$selectedAnchors.value).toEqual([]);
+    const selected = state.getSelectedAnchor();
+    expect(selected?.id).toBe("out");
+    expect(graph.blocks.$selectedAnchor.value).toBe(selected);
+    expect(selected).toBe(output);
+    state.onAnchorSelected("out", false);
+    expect(state.getSelectedAnchor()).toBeUndefined();
+  });
+
+  it("updates reactive data by address through reorder and replacement", () => {
+    graph = new Graph({ blocks: [block] });
+    const state = model();
+    const changes: number[] = [];
+    const stop = computed(() => state.getAnchorData("out")?.index ?? 0).subscribe((index) => changes.push(index));
+    const changed = { ...output, index: 4 };
+    graph.api.updateBlock({ id: "a", anchors: [changed, input] });
+    expect(state.getAnchorData("out")).toBe(changed);
+    state.updateAnchors([{ ...output, index: 3 }, input]);
+    expect(changes).toEqual([0, 4, 3]);
+    expect(state.getAnchorData("out")?.index).toBe(3);
+    expect(state.asTBlock().anchors?.[0].index).toBe(3);
+    stop();
+
+    const lists: TAnchor[][] = [];
+    const stopList = state.$anchors.subscribe((items) => lists.push(items));
+    state.updateAnchors([input, output]);
+    expect(lists).toHaveLength(2);
+    expect(lists[1][0]).toBe(lists[0][1]);
+    expect(lists[1][1]).toBe(output);
+    stopList();
+    state.updateAnchors([{ ...input, id: "new" }]);
+    expect(state.getAnchorData("out")).toBeUndefined();
+    expect(state.asTBlock().anchors?.[0].id).toBe("new");
+  });
+
+  it("isolates array membership and retains immutable snapshots for previous model reads", () => {
+    const anchors = [input, output];
+    const meta = { ports: { size: 12 } };
+    graph = new Graph({ blocks: [{ ...block, anchors, meta }] });
+    const state = model();
+    const first = state.$state.peek();
+    anchors.pop();
+    expect(first.anchors).toEqual([input, output]);
+    expect(state.getAnchorData("out")).toBe(output);
+    state.updateXY(100, 120);
+    const moved = state.$state.peek();
+    expect(moved).not.toBe(first);
+    expect(moved.anchors).toBe(first.anchors);
+    expect(moved.meta).toBe(first.meta);
+    const finalMeta = { ports: { size: 16 } };
+    graph.api.updateBlock({ id: "a", anchors, meta: finalMeta });
+    expect(state.$state.peek().meta).toBe(finalMeta);
+    expect(first.meta).toEqual({ ports: { size: 12 } });
+    expect(first.anchors).toEqual([input, output]);
+    expect(state.getAnchorData("out")).toBeUndefined();
+  });
+
+  it("retains selection by address but isolates a removed block from a new one with the same id", () => {
+    graph = new Graph({ blocks: [block] });
+    const state = model();
+    const selected: boolean[] = [];
+    const stop = computed(() => state.isAnchorSelected("out")).subscribe((value) => selected.push(value));
+    state.onAnchorSelected("out", true);
+    batch(() => {
+      state.updateAnchors([input]);
+      expect(state.isAnchorSelected("out")).toBe(false);
+      expect(state.getAnchorData("out")).toBeUndefined();
+      state.updateAnchors(block.anchors);
+    });
+    expect(state.isAnchorSelected("out")).toBe(true);
+    graph.blocks.deleteBlocks(["a"]);
+    graph.blocks.addBlock(block);
+    const replacement = model();
+    expect(replacement).not.toBe(state);
+    expect(state.isAnchorSelected("out")).toBe(false);
+    state.onAnchorSelected("out", false);
+    state.updateAnchors([{ ...output, index: 9 }]);
+    expect(replacement.isAnchorSelected("out")).toBe(true);
+    expect(replacement.getAnchorData("out")).toBe(output);
+    expect(selected).toEqual([false, true, false]);
+    stop();
+    graph.setEntities({ blocks: [] });
+    expect(replacement.isAttached()).toBe(false);
+  });
+
+  it("resolves selected views across lazy mount, removal, replacement and teardown", () => {
+    graph = startAnchoredGraph([block, anchored("b", 500)], FAR);
+    graph.api.addConnection({
+      id: "c",
+      sourceBlockId: "a",
+      sourceAnchorId: "out",
+      targetBlockId: "b",
+      targetAnchorId: "in",
+    });
+    frames();
+    const state = model();
+    const view = state.getViewComponent();
+    if (!view) throw new Error("Missing block view");
+    expect(view.requireAnchorPort("out").getPoint()).toEqual({ x: 300, y: 188 });
+    graph.api.setAnchorSelection("a", "out", true);
+    expect(graph.selectionService.$selectedComponents.value).toEqual([]);
+    graph.cameraService.set({ scale: NEAR });
+    frames(1);
+    const mounted = view.getAnchor("out");
+    expect(mounted).toBeInstanceOf(Anchor);
+    expect(state.isAnchorSelected("out")).toBe(true);
+    expect(graph.selectionService.$selectedComponents.value[0]).toBe(mounted);
+    expect(graph.connections.getConnectionState("c")?.$sourceBlock.value).toBe(state);
+    expect(state.getSelectedAnchor()).toBe(output);
+    graph.api.updateBlock({ id: "a", anchors: [input] });
+    graph.api.updateBlock({ id: "a", anchors: block.anchors });
+    expect(view.getAnchor("out")).toBeUndefined();
+    expect(mounted?.isEntityAvailable()).toBe(false);
+    expect(graph.selectionService.$selectedComponents.value).toEqual([]);
+    frames();
+    const next = view.getAnchor("out");
+    expect(next).toBeInstanceOf(Anchor);
+    expect(next).not.toBe(mounted);
+    expect(next?.port.owner).toBe(next);
+    expect(graph.selectionService.$selectedComponents.value[0]).toBe(next);
+    graph.blocks.deleteBlocks(["a"]);
+    expect(graph.selectionService.$selectedComponents.value).toEqual([]);
+    frames();
+    expect(next?.isMounted()).toBe(false);
+  });
 });
 
 describe("Blocks selection", () => {
@@ -300,12 +474,10 @@ describe("Anchors selection", () => {
     expect(store.$selectedAnchor.value?.id).toBe("anchor-2");
     // anchor-1 больше не должен быть выбран
     const blockAState = store.getBlockState(blockA.id);
-    const anchor1State = blockAState?.getAnchorState("anchor-1");
-    expect(anchor1State?.$selected.value).toBe(false);
+    expect(blockAState?.isAnchorSelected("anchor-1")).toBe(false);
     // anchor-2 должен быть выбран
     const blockBState = store.getBlockState(blockB.id);
-    const anchor2State = blockBState?.getAnchorState("anchor-2");
-    expect(anchor2State?.$selected.value).toBe(true);
+    expect(blockBState?.isAnchorSelected("anchor-2")).toBe(true);
   });
 });
 
@@ -318,8 +490,9 @@ describe("Block-qualified anchor selection", () => {
     id,
     anchors: [{ id: "out", blockId: id, type: EAnchorType.OUT, index: 0 }],
   });
-  const outOf = (blockId: TBlock["id"]): AnchorState => {
-    const state = store.getBlockState(blockId)?.getAnchorById("out");
+  const isSelected = (id: TBlock["id"]) => store.getBlockState(id)?.isAnchorSelected("out");
+  const outOf = (blockId: TBlock["id"]): TAnchor => {
+    const state = store.getBlockState(blockId)?.getAnchorData("out");
     if (!state) throw new Error(`no anchor "out" in ${String(blockId)}`);
     return state;
   };
@@ -333,7 +506,7 @@ describe("Block-qualified anchor selection", () => {
   it("selects the anchor of one block only, though both blocks have an anchor 'out'", () => {
     store.setAnchorSelection("A", "out", true);
     expect(store.anchorSelectionBucket.$selected.value).toEqual(new Set([anchorEntityId("A", "out")]));
-    expect([outOf("A").$selected.value, outOf("B").$selected.value]).toEqual([true, false]);
+    expect([isSelected("A"), isSelected("B")]).toEqual([true, false]);
     expect(store.$selectedAnchor.value).toBe(outOf("A"));
     expect(store.anchorSelectionBucket.$selectedEntities.value).toEqual([outOf("A")]);
   });
@@ -348,9 +521,11 @@ describe("Block-qualified anchor selection", () => {
     expect(store.getBlockState("B")?.$selectedAnchors.value).toEqual([]);
   });
 
-  it("gives each anchor state its block-qualified entity id", () => {
-    expect(outOf("A").entityId).toBe(anchorEntityId("A", "out"));
-    expect(outOf("B").entityId).toBe(anchorEntityId("B", "out"));
+  it("uses the owner address even when the input row names another block", () => {
+    store.setBlocks([{ ...blockWithOut("A"), anchors: [{ ...outOf("A"), blockId: "B" }] }, blockWithOut("B")]);
+    store.setAnchorSelection("A", "out", true);
+    expect([isSelected("A"), isSelected("B")]).toEqual([true, false]);
+    expect(store.anchorSelectionBucket.$selected.value).toEqual(new Set([anchorEntityId("A", "out")]));
   });
 
   it("round-trips through the public selection API", () => {
@@ -360,15 +535,15 @@ describe("Block-qualified anchor selection", () => {
     expect(parseAnchorEntityId(selected[0])).toEqual({ blockId: "B", anchorId: "out" });
     // Deselecting the other block's "out" leaves the selection alone.
     graph.api.setAnchorSelection("A", "out", false);
-    expect(outOf("B").$selected.value).toBe(true);
+    expect(isSelected("B")).toBe(true);
     // The selection service takes the same ids.
     graph.selectionService.select("anchor", [anchorEntityId("A", "out")], ESelectionStrategy.REPLACE);
-    expect([outOf("A").$selected.value, outOf("B").$selected.value]).toEqual([true, false]);
+    expect([isSelected("A"), isSelected("B")]).toEqual([true, false]);
     graph.api.setAnchorSelection("A", "out", false);
     expect(graph.selectionService.$selection.value.get("anchor")?.size).toBe(0);
     // A bare anchor id names no anchor.
     graph.selectionService.select("anchor", ["out"], ESelectionStrategy.REPLACE);
-    expect([outOf("A").$selected.value, outOf("B").$selected.value]).toEqual([false, false]);
+    expect([isSelected("A"), isSelected("B")]).toEqual([false, false]);
     expect(store.$selectedAnchor.value).toBeUndefined();
   });
 
@@ -376,7 +551,7 @@ describe("Block-qualified anchor selection", () => {
     store.setBlocks([blockWithOut(1), blockWithOut("1")]);
     graph.api.setAnchorSelection(1, "out", true);
     expect(store.$selectedAnchor.value).toBe(outOf(1));
-    expect([outOf(1).$selected.value, outOf("1").$selected.value]).toEqual([true, false]);
+    expect([isSelected(1), isSelected("1")]).toEqual([true, false]);
   });
 
   it("selects a number anchor id with its events and entities (TAnchorId is string | number)", () => {
@@ -385,15 +560,17 @@ describe("Block-qualified anchor selection", () => {
     store.setBlocks([
       { ...generateBlock(), id: "N", anchors: [{ id, blockId: "N", type: EAnchorType.OUT, index: 0 }] },
     ]);
-    const state = store.getBlockState("N")?.getAnchorById(7);
-    expect(state?.entityId).toBe('["N",7]');
+    const owner = store.getBlockState("N");
+    const state = owner?.getAnchorData(7);
+    expect(state?.id).toBe(7);
     const handler = jest.fn();
     graph.on("block-anchor-selection-change", handler);
-    state?.setSelection(true);
-    expect(state?.$selected.value).toBe(true);
+    owner?.onAnchorSelected(7, true);
+    expect(owner?.isAnchorSelected(7)).toBe(true);
+    expect(store.anchorSelectionBucket.$selected.value).toEqual(new Set(['["N",7]']));
     expect(store.$selectedAnchor.value).toBe(state);
     expect(store.anchorSelectionBucket.$selectedEntities.value).toEqual([state]);
-    state?.setSelection(false);
+    owner?.onAnchorSelected(7, false);
     expect(handler.mock.calls.map(([{ anchor, selected }]) => ({ anchor, selected }))).toEqual([
       { anchor: { id: 7, blockId: "N", type: EAnchorType.OUT, index: 0 }, selected: true },
       { anchor: { id: 7, blockId: "N", type: EAnchorType.OUT, index: 0 }, selected: false },

@@ -338,6 +338,50 @@ describe("ReactLayer", () => {
   });
 
   describe("lifecycle", () => {
+    it("resumes the current size and pixel grid once after a camera move during detachment", () => {
+      const layer = graph.addLayer(ReactLayer, {});
+      const html = readHTMLElement(layer);
+      const resize = jest.spyOn(layer, "updateSize");
+      const ratio = jest.spyOn(graph.layers, "getDPR");
+      graph.attach(rootElement);
+      graph.start();
+      const size = (width: number, dpr: number) => {
+        Object.defineProperty(rootElement, "clientWidth", { configurable: true, value: width });
+        ratio.mockReturnValue(dpr);
+        graph.layers.updateSize();
+      };
+      size(800, 1);
+      camera.set({ x: 10.4, y: 30.4, scale: 1 });
+      graph.scheduler.performUpdate();
+      expect(html.style.transform).toBe("matrix(1, 0, 0, 1, 10, 30)");
+      graph.detachLayer(layer);
+      expect(html.isConnected).toBe(false);
+      expect(html.classList.contains("layer-with-camera-moving")).toBe(false);
+      resize.mockClear();
+      size(900, 2);
+      camera.set({ x: 18.4, y: 26.4 });
+      graph.scheduler.performUpdate();
+      expect(resize).not.toHaveBeenCalled();
+      expect(html.style.transform).toBe("matrix(1, 0, 0, 1, 10, 30)");
+      graph.attachLayer(layer);
+      graph.scheduler.performUpdate();
+      expect(readHTMLElement(layer)).toBe(html);
+      expect(html.style.transform).toBe("matrix(1, 0, 0, 1, 18.5, 26.5)");
+      expect(rootElement.querySelectorAll(".graph-react-layer")).toHaveLength(1);
+      resize.mockClear();
+      size(1000, 1);
+      graph.scheduler.performUpdate();
+      expect(resize).toHaveBeenCalledTimes(1);
+      expect(html.style.transform).toBe("matrix(1, 0, 0, 1, 18, 26)");
+      graph.removeLayer(layer);
+      resize.mockClear();
+      size(1200, 2);
+      graph.scheduler.performUpdate();
+      expect(resize).not.toHaveBeenCalled();
+      expect(html.isConnected).toBe(false);
+      graph.unmount();
+    });
+
     it("should apply blockListClassName when attachLayer is called", () => {
       const className = "test-class";
       const layer = createUnattachedLayer(className);

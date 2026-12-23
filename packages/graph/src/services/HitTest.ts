@@ -3,7 +3,7 @@ import RBush from "rbush";
 
 import { Graph } from "../graph";
 import { ESchedulerPriority } from "../lib";
-import { Component } from "../lib/Component";
+import { Component } from "../lib/scene/Component";
 import { Emitter } from "../utils/Emitter";
 import { isBlock, noop } from "../utils/functions";
 import type { TRect } from "../utils/types/shapes";
@@ -11,6 +11,17 @@ import { debounce } from "../utils/utils/schedule";
 
 import { IncrementalBoundingBoxTracker } from "./IncrementalBoundingBoxTracker";
 import type { CameraPoint } from "./camera/CameraPoint";
+
+// A box keeps its applied bounds until flush, independently of any queued update.
+// A fresh token on clear invalidates membership without walking the old tree.
+const indexedIn = Symbol("indexedIn");
+
+export function hasLiveOwner(target: Component): boolean {
+  for (let view: Component | undefined = target; view; view = view.getParent?.()) {
+    if (view.isEntityAvailable?.() === false) return false;
+  }
+  return true;
+}
 
 export interface IWithHitTest {
   hitBox: IHitBox;
@@ -54,6 +65,8 @@ export interface IHitBox extends HitBoxData {
 export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   // RBush tree for interactive elements (spatial search)
   private interactiveTree = new RBush<HitBox>(9);
+  private indexToken = {};
+  private indexedCount = 0;
 
   private blockRevision = 0;
 
@@ -74,7 +87,10 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   // Single queue replaces all complex state tracking
   protected queue = new Map<HitBox, HitBoxData | null>();
 
-  constructor(protected graph: Graph) {
+  constructor(
+    protected graph?: Graph,
+    private readonly compare?: (a: Component, b: Component) => number
+  ) {
     super();
   }
 
@@ -109,6 +125,9 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   }
 
   /** @internal Whether hit boxes wait in the queue: queries see them only after it is processed. */
+  public flush(): void {
+    this.processQueue.flush();
+  }
   public hasPendingUpdates(): boolean {
     return this.processQueue.isScheduled() || this.queue.size > 0;
   }
@@ -122,13 +141,38 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
     // For usableRectTracker use incremental addition (optimal)
     this.usableRectTracker.clear();
     for (const item of items) {
+      item[indexedIn] = this.indexToken;
       if (item.affectsUsableRect) {
         this.usableRectTracker.add(item);
       }
     }
 
-    this.interactiveTree.load(items);
+    this.insertBoxes(items);
     this.blockRevision++;
+  }
+
+  private insertBoxes(items: HitBox[]): void {
+    this.interactiveTree.load(items);
+    this.indexedCount += items.length;
+  }
+
+  private clearIndex(): void {
+    this.interactiveTree.clear();
+    this.blockRevision++;
+    this.indexedCount = 0;
+    this.indexToken = {};
+    this.usableRectTracker.clear();
+  }
+
+  private coversIndex(): boolean {
+    let remaining = this.indexedCount;
+    if (remaining === 0 || this.queue.size < remaining) return false;
+    // Queue keys are unique. A new box or a stale removal can inflate the queue
+    // without replacing an indexed box, so size alone cannot prove coverage.
+    for (const item of this.queue.keys()) {
+      if (item[indexedIn] === this.indexToken && --remaining === 0) return true;
+    }
+    return false;
   }
 
   /** Disposers of pending waitUsableRectUpdate subscriptions. */
@@ -143,9 +187,19 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
       const interactiveItems = [];
       let blocksChanged = false;
 
+      // When the whole graph moves, the incremental path would empty the tree
+      // one search at a time and then bulk-load exactly the same queue order.
+      if (this.coversIndex()) this.clearIndex();
+
       for (const [item, bbox] of this.queue) {
         blocksChanged ||= isBlock(item.item);
-        this.interactiveTree.remove(item);
+        // A newly mounted box has never been in the tree. Searching for it at (0, 0)
+        // walks the same occupied branches for every new anchor.
+        if (item[indexedIn] === this.indexToken) {
+          this.interactiveTree.remove(item);
+          this.indexedCount--;
+        }
+        item[indexedIn] = bbox ? this.indexToken : undefined;
 
         if (bbox) {
           let shouldUpdate = true;
@@ -169,7 +223,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
         }
       }
 
-      this.interactiveTree.load(interactiveItems);
+      this.insertBoxes(interactiveItems);
       if (blocksChanged) this.blockRevision++;
 
       this.queue.clear();
@@ -193,7 +247,12 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   public update(item: HitBox, bbox: HitBoxData, _force = false): void {
     if (this.isDestroyed) return;
     this.queue.set(item, bbox);
-    this.processQueue();
+    if (!this.processQueue.isScheduled()) this.processQueue();
+  }
+
+  /** @internal A pending update already reads the flag. Never undo a removal by refreshing the flag. */
+  public refreshUsableRect(item: HitBox): void {
+    if (item[indexedIn] === this.indexToken && !this.queue.has(item)) this.add(item);
   }
 
   /**
@@ -202,9 +261,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   public clear(): void {
     this.processQueue.cancel();
     this.queue.clear();
-    this.interactiveTree.clear();
-    this.blockRevision++;
-    this.usableRectTracker.clear();
+    this.clearIndex();
     this.updateUsableRect();
     this.$pendingEntitiesUpdate.value = false;
   }
@@ -232,7 +289,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
       return;
     }
     this.queue.set(item, item);
-    this.processQueue();
+    if (!this.processQueue.isScheduled()) this.processQueue();
   }
 
   /**
@@ -305,7 +362,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
   public remove(item: HitBox): void {
     if (this.isDestroyed) return;
     this.queue.set(item, null);
-    this.processQueue();
+    if (!this.processQueue.isScheduled()) this.processQueue();
   }
 
   /**
@@ -332,6 +389,7 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
    */
   public testBox(item: Omit<HitBoxData, "x" | "y">): Component[] {
     // Use interactive elements tree for hit testing
+    // Visibility consumers still need the last published geometry during a model handover.
     return this.interactiveTree.search(item).map((hitBox) => hitBox.item);
   }
 
@@ -382,13 +440,13 @@ export class HitTest extends Emitter<{ update: (hitTest: HitTest) => void }> {
     const result = [];
 
     for (let i = 0; i < hitBoxes.length; i++) {
-      if (hitBoxes[i].item.onHitBox(item)) {
+      if (hitBoxes[i].item.onHitBox(item) && hasLiveOwner(hitBoxes[i].item)) {
         result.push(hitBoxes[i].item);
       }
     }
 
-    const scene = (this.graph as Partial<Graph>).scene;
-    return result.sort(scene ? (a, b): number => scene.compareOrder(b, a) : compareByZIndex);
+    const scene = this.graph?.scene;
+    return result.sort(scene ? (a, b): number => scene.compareOrder(b, a) : this.compare ?? compareByZIndex);
   }
 }
 
@@ -402,6 +460,8 @@ function compareByZIndex(a: Component, b: Component): number {
 }
 
 export class HitBox implements IHitBox {
+  public [indexedIn]?: object;
+
   public destroyed = false;
 
   public maxX = 0;
@@ -493,16 +553,6 @@ export class HitBox implements IHitBox {
 
   public setAffectsUsableRect(affectsUsableRect: boolean) {
     this.affectsUsableRect = affectsUsableRect;
-    if (this.unstable) {
-      return;
-    }
-    this.hitTest.update(this, {
-      minX: this.minX,
-      minY: this.minY,
-      maxX: this.maxX,
-      maxY: this.maxY,
-      x: this.x,
-      y: this.y,
-    });
+    if (!this.unstable) this.hitTest.refreshUsableRect(this);
   }
 }

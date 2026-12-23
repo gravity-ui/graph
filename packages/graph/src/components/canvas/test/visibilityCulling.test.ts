@@ -1,9 +1,9 @@
 import { Graph } from "../../../graph";
 import { globalScheduler } from "../../../lib/Scheduler";
+import { selectedTag } from "../../../services/tags/builtinTags";
 import { TBlockId } from "../../../store/block/Block";
 import { Anchor } from "../anchors";
 import { Block, TBlock } from "../blocks/Block";
-import { LegacyCanvasBlock } from "../blocks/LegacyCanvasBlock";
 import { BlockConnection } from "../connections/BlockConnection";
 
 const block = (id: string, x: number, y: number): TBlock => ({
@@ -21,12 +21,19 @@ function frames(count = 1): void {
   for (let i = 0; i < count; i++) globalScheduler.performUpdate();
 }
 
+class ObservedBlock extends Block {
+  public preparations = 0;
+  protected override onPrepared(): void {
+    this.preparations++;
+  }
+}
+
 describe("Visibility culling of graph components", () => {
   let graph: Graph;
 
-  const view = (id: TBlockId): Block => {
+  const view = (id: TBlockId): ObservedBlock => {
     const component = graph.rootStore.blocksList.getBlockState(id)?.getViewComponent();
-    if (!component) throw new Error(`no view for ${String(id)}`);
+    if (!(component instanceof ObservedBlock)) throw new Error(`no view for ${String(id)}`);
     return component;
   };
 
@@ -36,8 +43,7 @@ describe("Visibility culling of graph components", () => {
   };
 
   beforeEach(() => {
-    // The walk tests use the walked (legacy) block; scene blocks are covered by Block.scene.test.ts.
-    graph = new Graph({ settings: { blockComponents: { Block: LegacyCanvasBlock } } }, document.createElement("div"));
+    graph = new Graph({ settings: { blockComponents: { Block: ObservedBlock } } }, document.createElement("div"));
     graph.setEntities({
       blocks: [block("near", 100, 100), block("far", 50_000, 50_000)],
       connections: [{ id: "near-far", sourceBlockId: "near", targetBlockId: "far" }],
@@ -55,46 +61,25 @@ describe("Visibility culling of graph components", () => {
     graph.unmount();
   });
 
-  it("raises a preselected legacy block on mount and lowers it on deselection", () => {
-    graph.rootStore.blocksList.addBlock(block("extra", 400, 200));
-    graph.api.selectBlocks(["extra"], true);
-    frames(2);
-    const extra = view("extra");
-    const base = graph.$graphConstants.peek().block.DEFAULT_Z_INDEX;
-    expect(extra.zIndex).toBe(base + 1);
-    graph.api.unsetSelection();
-    frames(2);
-    expect(extra.zIndex).toBe(base);
-    graph.api.selectBlocks(["near"], true);
-    frames(2);
-    expect(view("near").zIndex).toBe(base + 1);
-  });
+  it.each([true, false])(
+    "draws the near component without preparing unchanged views when viewportCulling is %s",
+    (enabled) => {
+      graph.updateSettings({ viewportCulling: enabled });
+      frames(2);
+      const near = view("near"),
+        far = view("far");
+      const prepared = [near.preparations, far.preparations];
+      graph.getGraphLayer().performRender();
+      frames(3);
 
-  it("walks only components near the viewport", () => {
-    const near = jest.spyOn(view("near"), "iterate");
-    const far = jest.spyOn(view("far"), "iterate");
-    graph.getGraphLayer().performRender();
-    frames(3);
-
-    expect(near.mock.calls.length).toBeGreaterThan(0);
-    expect(far).not.toHaveBeenCalled();
-    expect(view("near").isRendered()).toBe(true);
-    expect(view("far").isRendered()).toBe(false);
-  });
-
-  it("walks every component and paints only what the camera sees when viewportCulling is off", () => {
-    graph.updateSettings({ viewportCulling: false });
-    frames(2);
-    const far = jest.spyOn(view("far"), "iterate");
-    const farRender = jest.spyOn(view("far") as unknown as { render(): void }, "render");
-    graph.getGraphLayer().performRender();
-    frames(2);
-
-    expect(far).toHaveBeenCalled();
-    expect(farRender).not.toHaveBeenCalled();
-    expect(view("near").isRendered()).toBe(true);
-    expect(view("far").isRendered()).toBe(false);
-  });
+      expect([near.preparations, far.preparations]).toEqual(prepared);
+      expect(near.isRendered()).toBe(true);
+      expect(far.isRendered()).toBe(false);
+      const ids = graph.scene.store.query({ minX: 0, minY: 0, maxX: 1000, maxY: 800 }).map((element) => element.id);
+      expect(ids).toContain(near.getSceneElementId());
+      expect(ids).not.toContain(far.getSceneElementId());
+    }
+  );
 
   it("renders a component once the camera reaches it and stops when it leaves", () => {
     lookAt(49_800, 49_800);
@@ -108,14 +93,14 @@ describe("Visibility culling of graph components", () => {
     expect(view("near").isRendered()).toBe(true);
   });
 
-  it("processes state changes of components out of view", () => {
+  it("updates selection and visual order out of view", () => {
     graph.api.selectBlocks(["far"], true);
     frames(2);
 
-    expect(view("far").isSelected()).toBe(true);
-    // Raising the selected block moved it to the end of the draw order.
-    expect(view("far").renderOrder).toBe(1);
-    expect(view("near").renderOrder).toBe(0);
+    expect(view("far").connectedState.isSelected()).toBe(true);
+    expect(graph.scene.tags.peekOf("block", "far").has(selectedTag)).toBe(true);
+    expect(graph.scene.compareOrder(view("far"), view("near"))).toBeGreaterThan(0);
+    expect(view("far").isRendered()).toBe(false);
   });
 
   it("keeps out-of-view components hittable", () => {
@@ -151,7 +136,7 @@ describe("Visibility culling of graph components", () => {
     });
     graph.cameraService.set({ x: 0, y: 0, scale: 0.5 });
     frames(8);
-    const anchor = graph.rootStore.blocksList.getBlockState("overflow")?.getAnchorById("a15")?.getViewComponent();
+    const anchor = view("overflow").getAnchor("a15");
     expect(anchor?.getPosition()).toEqual({ x: 200, y: 168 });
 
     graph.getGraphLayer().performRender();
@@ -167,31 +152,31 @@ describe("Visibility culling of graph components", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("keeps point and rectangle queries consistent for anchors in a skipped branch", () => {
+  it("keeps point and rectangle queries consistent for anchors outside the viewport", () => {
     graph.api.updateBlock({ id: "far", anchors: [{ id: "out", blockId: "far", type: "OUT" }] });
     // The camera shows the block once, so it creates its anchor, and leaves it again.
     lookAt(49_800, 49_800);
     frames(3);
     lookAt(0, 0);
     frames(5);
-    const anchor = graph.rootStore.blocksList.getBlockState("far")?.getAnchorById("out")?.getViewComponent();
+    const anchor = view("far").getAnchor("out");
     expect(anchor).toBeInstanceOf(Anchor);
-    const far = jest.spyOn(view("far"), "iterate");
+    const prepared = view("far").preparations;
 
     graph.getGraphLayer().performRender();
     frames(3);
 
-    expect(far).not.toHaveBeenCalled();
+    expect(view("far").preparations).toBe(prepared);
     const rect = { x: 50_099, y: 50_087, width: 2, height: 2 };
     // Scale 1 is the detailed level: without an HTML view the stock anchor is not shown, so neither query finds it
     // and the point finds its block.
     expect(graph.getElementsOverRect(rect, [Anchor])).toEqual([]);
     expect(graph.getElementOverPoint({ x: 50_100, y: 50_088 }, [Anchor])).toBeUndefined();
     expect(graph.getElementOverPoint({ x: 50_100, y: 50_088 }) === view("far")).toBe(true);
-    // The schematic level shows it: both queries find it in the skipped branch (no frame runs in between).
+    // The schematic level shows it: both queries find it there (no frame runs in between).
     graph.cameraService.set({ scale: 0.5 });
     expect(graph.getElementsOverRect(rect, [Anchor])).toContain(anchor);
     expect(graph.getElementOverPoint({ x: 50_100, y: 50_088 }, [Anchor])).toBe(anchor);
-    expect(far).not.toHaveBeenCalled();
+    expect(view("far").preparations).toBe(prepared);
   });
 });

@@ -1,0 +1,108 @@
+.dense-playground {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  color: #fff;
+  background: #251b25;
+  --g-color-base-brand: #ffbe5c;
+  --g-color-base-background: #160d1b;
+}
+
+.dense-playground header,
+.dense-summary,
+.dense-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.dense-playground header {
+  padding: 12px 18px;
+  justify-content: space-between;
+  border-bottom: 1px solid #ffffff1a;
+}
+
+.dense-summary {
+  font-variant-numeric: tabular-nums;
+  color: #d3c7d6;
+  font-size: 13px;
+}
+
+/* Switching size again can cancel a transition while Storybook is awaiting its finished promise. */
+.dense-summary .g-segmented-radio-group__option,
+.dense-summary .g-segmented-radio-group__option::after {
+  transition: none;
+}
+
+.dense-summary strong {
+  font-size: 18px;
+  font-weight: 600;
+  color: white;
+  margin-right: 6px;
+}
+
+.dense-actions {
+  gap: 6px;
+}
+
+.dense-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dense-snap {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 20px;
+  background: #ffbe5c;
+  color: #241625;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 20;
+}
+
+@media (max-width: 850px) {
+  .dense-playground header {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .dense-summary {
+    gap: 8px;
+    font-size: 12px;
+  }
+  /* Switching size again can cancel a transition while Storybook is awaiting its finished promise. */
+.dense-summary .g-segmented-radio-group__option,
+.dense-summary .g-segmented-radio-group__option::after {
+  transition: none;
+}
+
+.dense-summary strong {
+    font-size: 16px;
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Switching size again can cancel a transition while Storybook is awaiting its finished promise. */
+.dense-summary .g-segmented-radio-group__option,
+.dense-summary .g-segmented-radio-group__option::after {
+  transition: none;
+}
+
+.dense-summary strong {
+    display: none;
+  }
+
+  .dense-stage .graph-tools {
+    left: 8px;
+  }
+}

@@ -1,195 +1,127 @@
 import { ReadonlySignal, computed, signal } from "@preact/signals-core";
 
-import { Component, TComponentState } from "../../../lib/Component";
-import { CoreComponentProps } from "../../../lib/CoreComponent";
-import { ESchedulerPriority } from "../../../lib/Scheduler";
 import type { TTileRect } from "../../../lib/culling/TileIndex";
 import { entityKey } from "../../../services/tags/TagStore";
-import { ConnectionState } from "../../../store/connection/ConnectionState";
+import { ConnectionState, TConnection } from "../../../store/connection/ConnectionState";
 import { getFontSize } from "../../../utils/functions/text";
-import { track } from "../../../utils/functions/track";
-import { debounce } from "../../../utils/utils/schedule";
 import { TGraphLayerContext } from "../layers/graphLayer/GraphLayer";
 
-import { BaseConnection } from "./BaseConnection";
 import { BatchPath2DRenderer } from "./BatchPath2D";
 import { BlockConnection, TConnectionProps } from "./BlockConnection";
 import { ConnectionLabelRenderer } from "./Label";
 import type { IConnectionBatch } from "./batch";
-
 export type TGraphConnectionsContext = TGraphLayerContext & {
   batch: IConnectionBatch;
-  /** Draws connection labels after the batch. */
+  requestBatch?: () => void;
   labels: ConnectionLabelRenderer;
   connectionLabelFontSize: ReadonlySignal<number>;
 };
+export class ConnectionViews {
+  private previous: ConnectionState[] = [];
+  private revision = -1;
 
-/** Replacement keys cannot match an entity key. */
-const REPLACEMENT_PREFIX = "\u0000r";
+  private settings?: object;
+  private type?: typeof BlockConnection<TConnection>;
+  private readonly font = signal(0);
+  private readonly unsubscribe: () => void;
+  private readonly batch: BatchPath2DRenderer;
+  private readonly labels: ConnectionLabelRenderer;
+  public context: TGraphConnectionsContext;
+  private layer: TGraphLayerContext;
+  public dirty = false;
 
-/** Owns connection views and the Canvas batch for imperative connection extensions. */
-export class BlockConnections extends Component<CoreComponentProps, TComponentState, TGraphConnectionsContext> {
-  public get connections(): ConnectionState[] {
-    return this.context.graph.rootStore.connectionsList.$connections.value;
+  constructor(context: TGraphLayerContext) {
+    this.layer = context;
+    const { PATH2D_CHUNK_SIZE, PATH2D_CHUNK_TILES } = context.constants.connection;
+    const cell = context.constants.system.VISIBILITY_TILE_SIZE * PATH2D_CHUNK_TILES;
+    const invalidate = (): void => {
+      this.dirty = true;
+    };
+    this.batch = new BatchPath2DRenderer(invalidate, PATH2D_CHUNK_SIZE || 200, cell);
+    this.labels = new ConnectionLabelRenderer(invalidate, PATH2D_CHUNK_SIZE || 200, cell);
+    this.context = this.withSurface(context);
+    const { graph } = context;
+    this.unsubscribe = computed(() => {
+      const scale = graph.$camera.value.scale;
+      return scale < graph.$graphConstants.value.connection.MIN_ZOOM_FOR_CONNECTION_ARROW_AND_LABEL
+        ? 0
+        : Math.max(14, getFontSize(9, scale));
+    }).subscribe((size) => {
+      this.font.value = size;
+    });
   }
-
-  protected readonly unsubscribe: (() => void)[];
-
-  protected readonly batch: BatchPath2DRenderer;
-
-  protected labels: ConnectionLabelRenderer;
-
-  /** Reused every frame by `getCameraRect()`. */
-  private readonly cameraRect: TTileRect = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-
-  private readonly connectionLabelFontSize = signal(0);
-
-  /** The component keys of connection states that replaced another state of their id (`keyReplacements`). */
-  private readonly replacementKeys = new WeakMap<ConnectionState, string>();
-
-  /** Makes each replacement key unique. */
-  private replacementCount = 0;
-
-  private readonly $usesCustomParentProps = signal(false);
-
-  /**
-   * Debounced update to batch multiple changes into a single render cycle.
-   * Uses high priority and single frame interval for responsive updates.
-   */
-  private scheduleUpdate = debounce(
-    () => {
-      this.performRender();
-      this.shouldUpdateChildren = true;
-    },
-    {
-      priority: ESchedulerPriority.HIGHEST,
-      frameInterval: 1,
-    }
-  );
-
-  constructor(props: CoreComponentProps, parent: Component) {
-    super(props, parent);
-    const { chunkSize, cellSize } = this.getChunking();
-    this.batch = new BatchPath2DRenderer(() => this.performRender(), chunkSize, cellSize);
-    this.labels = new ConnectionLabelRenderer(() => this.performRender(), chunkSize, cellSize);
-    this.unsubscribe = this.subscribe();
-    this.setContext({
+  private withSurface(layer: TGraphLayerContext): TGraphConnectionsContext {
+    return {
+      ...layer,
       batch: this.batch,
       labels: this.labels,
-      connectionLabelFontSize: this.connectionLabelFontSize,
-    });
-  }
-
-  /** Items per chunk and the world size of a grid cell, shared by the batches and the label pass. */
-  private getChunking(): { chunkSize: number; cellSize: number } {
-    const { PATH2D_CHUNK_SIZE, PATH2D_CHUNK_TILES } = this.context.constants.connection;
-    return {
-      chunkSize: PATH2D_CHUNK_SIZE || 200,
-      cellSize: this.context.constants.system.VISIBILITY_TILE_SIZE * PATH2D_CHUNK_TILES,
+      connectionLabelFontSize: this.font,
+      requestBatch: () => {
+        this.dirty = true;
+      },
     };
   }
-
-  protected subscribe() {
-    const { connectionsList: store, settings } = this.context.graph.rootStore;
-    const viewConnections = computed(() => {
-      const type = settings.$connection.value;
-      if (this.$usesCustomParentProps.value || (type && type.create !== BlockConnection.create)) {
-        return store.$connections.value;
+  public sync(layer: TGraphLayerContext): boolean {
+    const { connectionsList: store, settings } = layer.graph.rootStore;
+    const runtime = layer.graph.scene.runtime;
+    const options = settings.$connectionsSettings.peek();
+    const type = settings.$connection.peek() || BlockConnection;
+    const revision = store.$viewRevision.peek();
+    const refresh = this.layer !== layer;
+    const next = store.$connections.peek();
+    if (!refresh && this.revision === revision && this.settings === options && this.type === type) return false;
+    if (refresh) {
+      this.layer = layer;
+      this.context = this.withSurface(layer);
+    }
+    this.releaseObsolete(type);
+    this.previous = next;
+    {
+      for (let index = 0; index < next.length; index++) {
+        const model = next[index];
+        const props: TConnectionProps = {
+          id: model.id,
+          useBezier: options.useBezierConnections,
+          bezierDirection: options.bezierConnectionDirection,
+          useTightBezierBounds: options.useTightBezierBounds,
+          showConnectionLabels: options.showConnectionLabels,
+          showConnectionArrows: options.showConnectionArrows,
+        };
+        const descriptor = type.create(props, { key: entityKey("connection", model.id) });
+        const view = model.getViewComponent();
+        if (view) {
+          if (refresh) runtime.refresh(view, this.context);
+          runtime.updateRoot(view, descriptor, index);
+        } else runtime.bind(descriptor, this.context, index);
       }
-      track(store.$viewRevision);
-      return store.$connections.peek();
-    });
-    return [
-      computed(() => {
-        const scale = this.context.graph.$camera.value.scale;
-        const threshold = this.context.graph.$graphConstants.value.connection.MIN_ZOOM_FOR_CONNECTION_ARROW_AND_LABEL;
-        return scale < threshold ? 0 : Math.max(14, getFontSize(9, scale));
-      }).subscribe((fontSize) => {
-        // An eager signal stops unchanged camera updates before they reach individual connections.
-        this.connectionLabelFontSize.value = fontSize;
-      }),
-      settings.$connectionsSettings.subscribe(() => this.scheduleUpdate()),
-      viewConnections.subscribe(() => this.scheduleUpdate()),
-      settings.$connection.subscribe(() => this.scheduleUpdate()),
-    ];
+    }
+    this.type = type;
+    this.revision = revision;
+    this.settings = options;
+    return true;
   }
-
-  protected unmount(): void {
-    super.unmount();
-    this.scheduleUpdate.cancel();
-    this.unsubscribe.forEach((dispose) => dispose());
-  }
-
-  protected updateChildren() {
-    if (!this.connections) return [];
-    const settings = this.context.graph.rootStore.settings.$connectionsSettings.value;
-    const ConnectionCtop = this.context.graph.rootStore.settings.$connection.value || BlockConnection;
-    this.keyReplacements();
-    return this.connections.map((connection) => {
-      const props: TConnectionProps = {
-        id: connection.id,
-        useBezier: settings.useBezierConnections,
-        bezierDirection: settings.bezierConnectionDirection,
-        useTightBezierBounds: settings.useTightBezierBounds,
-        showConnectionLabels: settings.showConnectionLabels,
-        showConnectionArrows: settings.showConnectionArrows,
-      };
-      return ConnectionCtop.create(props, { key: this.keyOf(connection) });
-    });
-  }
-
-  protected override didUpdateChildren(): void {
-    super.didUpdateChildren();
-    const type = this.context.graph.rootStore.settings.$connection.peek();
-    this.$usesCustomParentProps.value =
-      type !== undefined &&
-      type !== BlockConnection &&
-      this.connections.some((state) => {
-        const view = state.getViewComponent();
-        return view && Component.hasParentPropsOverrides(view, BlockConnection.prototype);
-      });
-  }
-
-  private keyOf(connection: ConnectionState): string {
-    return this.replacementKeys.get(connection) ?? entityKey("connection", connection.id);
-  }
-
-  /**
-   * Gives a key of its own to each connection state that replaced another state of its id while that state's
-   * component is still mounted: the connection was removed and added back with its id before a frame (the store
-   * destroyed the old state and made a new one). Keyed by the id, the kept component would stay bound to the
-   * destroyed state, and the new one would get none. With its own key, the reconcile unmounts the old component and
-   * mounts one for the new state, as when a frame passes between the removal and the re-add. Other states are keyed
-   * by their id, and a state keeps its key for as long as it lives.
-   */
-  private keyReplacements(): void {
-    const store = this.context.graph.rootStore.connectionsList;
-    // A replacement has no component yet: a reconcile in which every state has one has nothing to look for.
-    if (this.connections.every((connection) => connection.getViewComponent() !== undefined)) return;
-    for (const child of this.getChildComponents()) {
-      if (!(child instanceof BaseConnection)) continue;
-      // A mounted component whose id the store registers under a state without a component: it is bound to another
-      // state of that id, which the registered one replaced.
-      const registered = store.getConnectionState(child.props.id);
-      if (!registered || registered.getViewComponent() !== undefined || this.replacementKeys.has(registered)) continue;
-      this.replacementKeys.set(registered, `${REPLACEMENT_PREFIX}${++this.replacementCount}`);
+  private releaseObsolete(type: typeof BlockConnection<TConnection>) {
+    const { graph } = this.layer;
+    const store = graph.rootStore.connectionsList;
+    const runtime = graph.scene.runtime;
+    for (const model of this.previous) {
+      const view = model.getViewComponent();
+      if (view && (view.constructor !== type || store.getConnectionState(model.id) !== model)) runtime.unmount(view);
     }
   }
-
-  protected render(): void {
-    const viewport = this.getCullingViewport();
+  public paint(viewport: TTileRect | undefined, showLabels: boolean): void {
+    this.dirty = false;
     this.batch.render(this.context.ctx, viewport);
-    if (this.shouldRenderChildren) this.labels.render(this.context.ctx, viewport ?? this.getCameraRect());
+    if (!showLabels) return;
+    const { relativeX: x, relativeY: y, relativeWidth: w, relativeHeight: h } = this.context.camera.getCameraState();
+    this.labels.render(this.context.ctx, viewport ?? { minX: -x, minY: -y, maxX: w - x, maxY: h - y });
   }
-
-  /** The camera's world rectangle (the full viewport, insets ignored, like CameraService.isRectVisible). */
-  private getCameraRect(): TTileRect {
-    const { relativeX, relativeY, relativeWidth, relativeHeight } = this.context.camera.getCameraState();
-    const rect = this.cameraRect;
-    rect.minX = -relativeX;
-    rect.minY = -relativeY;
-    rect.maxX = -relativeX + relativeWidth;
-    rect.maxY = -relativeY + relativeHeight;
-    return rect;
+  public dispose(): void {
+    this.unsubscribe();
+    for (const model of this.previous) {
+      const view = model.getViewComponent();
+      if (view) this.context.graph.scene.runtime.unmount(view);
+    }
+    this.previous = [];
   }
 }

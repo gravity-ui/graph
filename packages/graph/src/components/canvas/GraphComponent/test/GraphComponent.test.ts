@@ -1,15 +1,13 @@
 import { Graph } from "../../../../graph";
 import type { EventObserver, GraphEventMap, GraphEventName, GraphEventOptions } from "../../../../graphEvents";
-import { Component } from "../../../../lib/Component";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import { HitBox, HitBoxData } from "../../../../services/HitTest";
+import { Component } from "../../../../lib/scene/Component";
+import type { ComponentDispatchEvent } from "../../../../lib/scene/Component";
+import { GraphComponent } from "../../../../lib/scene/GraphComponent";
 import { GraphEvent } from "../../../../services/events/GraphEvent";
 import { EAnchorType } from "../../../../store/anchor/Anchor";
-import type { ComponentDispatchEvent } from "../../EventedComponent/EventedComponent";
-import { EventedComponent } from "../../EventedComponent/EventedComponent";
 import { Anchor } from "../../anchors";
 import { Block, TBlock } from "../../blocks/Block";
-import { GraphComponent, GraphComponentContext } from "../index";
 
 class TestGraphComponent extends GraphComponent {
   public getEntityId(): string {
@@ -37,63 +35,26 @@ class TestGraphComponent extends GraphComponent {
   }
 }
 
-type TestSetup = {
-  component: TestGraphComponent;
-  graphOn: jest.Mock<() => void, Parameters<Graph["on"]>>;
-  graphOff: jest.Mock<void, []>;
-  rootEl: HTMLDivElement;
-  hitTestRemove: jest.Mock<void, [HitBox]>;
-  hitTestUpdate: jest.Mock<void, [HitBox, HitBoxData, boolean | undefined]>;
-};
+const graphs: Graph[] = [];
+afterEach(() => {
+  jest.restoreAllMocks();
+  graphs.splice(0).forEach((graph) => graph.unmount());
+});
 
-function createTestComponent(root?: HTMLDivElement): TestSetup {
+function createTestComponent(rootEl = document.createElement("div")) {
+  const graph = new Graph({}, rootEl);
+  graphs.push(graph);
+  graph.start();
+  const component = graph.scene.runtime.mount(TestGraphComponent.create({}));
+  globalScheduler.performUpdate();
   const graphOff = jest.fn();
-  const graphOn = jest.fn<() => void, Parameters<Graph["on"]>>().mockReturnValue(graphOff);
-
-  const hitTestRemove = jest.fn();
-  const hitTestUpdate = jest.fn<void, [HitBox, HitBoxData, boolean | undefined]>();
-  const fakeGraph = {
-    on: graphOn,
-    hitTest: {
-      remove: hitTestRemove,
-      update: hitTestUpdate,
-    },
-    // The rest of Graph API is not needed for these tests
-  };
-
-  const rootEl = root ?? document.createElement("div");
-
-  const parent = new Component({}, undefined);
-
-  parent.setContext({
-    graph: fakeGraph,
-    root: rootEl,
-    canvas: document.createElement("canvas"),
-    ctx: document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D,
-    ownerDocument: document,
-    camera: {
-      isRectVisible: () => true,
-    },
-    constants: {} as GraphComponentContext["constants"],
-    colors: {} as GraphComponentContext["colors"],
-    graphCanvas: document.createElement("canvas"),
-    layer: {} as GraphComponentContext["layer"],
-    affectsUsableRect: true,
-  } as unknown as GraphComponentContext);
-
-  const component = new TestGraphComponent({}, parent);
-
-  return {
-    component,
-    graphOn,
-    graphOff,
-    rootEl,
-    hitTestRemove,
-    hitTestUpdate,
-  };
+  const graphOn = jest.spyOn(graph, "on").mockReturnValue(graphOff);
+  const hitTestRemove = jest.spyOn(graph.hitTest, "remove");
+  const hitTestUpdate = jest.spyOn(graph.hitTest, "update");
+  return { component, graph, graphOff, graphOn, hitTestRemove, hitTestUpdate };
 }
 
-describe("GraphComponent.setVisibility", () => {
+describe("Component.setVisibility", () => {
   it("restores the same hit box when re-shown with removeHitbox", () => {
     const { component, hitTestRemove, hitTestUpdate } = createTestComponent();
     component.setHitBox(10, 20, 110, 70);
@@ -114,7 +75,7 @@ describe("GraphComponent.setVisibility", () => {
   });
 });
 
-describe("GraphComponent event helpers", () => {
+describe("Component event helpers", () => {
   it("subscribes to graph events via onGraphEvent and cleans up on unmount", () => {
     const { component, graphOn, graphOff } = createTestComponent();
 
@@ -125,17 +86,16 @@ describe("GraphComponent event helpers", () => {
     expect(graphOn).toHaveBeenCalledTimes(1);
     expect(graphOn).toHaveBeenCalledWith("camera-change", handler, undefined);
 
-    Component.unmount(component);
+    component.runtime.unmount(component);
 
     expect(graphOff).toHaveBeenCalledTimes(1);
   });
 
   it("subscribes to root DOM events via onRootEvent and cleans up on unmount", () => {
     const rootEl = document.createElement("div");
+    const { component } = createTestComponent(rootEl);
     const addSpy = jest.spyOn(rootEl, "addEventListener");
     const removeSpy = jest.spyOn(rootEl, "removeEventListener");
-
-    const { component } = createTestComponent(rootEl);
 
     const handler = jest.fn((event: MouseEvent) => {
       // Use event to keep types happy
@@ -153,7 +113,7 @@ describe("GraphComponent event helpers", () => {
     rootEl.dispatchEvent(event);
     expect(handler).toHaveBeenCalledTimes(1);
 
-    Component.unmount(component);
+    component.runtime.unmount(component);
 
     expect(removeSpy).toHaveBeenCalledTimes(1);
     const [removedEventName, removeListener] = removeSpy.mock.calls[0];
@@ -162,7 +122,7 @@ describe("GraphComponent event helpers", () => {
   });
 });
 
-describe("GraphComponent.onUnmounted", () => {
+describe("Component.onUnmounted", () => {
   const block: TBlock = {
     id: "b1",
     is: "Block",
@@ -173,12 +133,6 @@ describe("GraphComponent.onUnmounted", () => {
     name: "b1",
     anchors: [],
   };
-
-  const graphs: Graph[] = [];
-
-  afterEach(() => {
-    graphs.splice(0).forEach((graph) => graph.unmount());
-  });
 
   async function mountBlock(data: TBlock = block): Promise<{ graph: Graph; view: Block }> {
     const graph = new Graph({ blocks: [data], connections: [] }, document.createElement("div"));
@@ -193,7 +147,7 @@ describe("GraphComponent.onUnmounted", () => {
   function getAnchorViews(graph: Graph, ids: string[]): Anchor[] {
     const blockState = graph.rootStore.blocksList.getBlockState(block.id);
     return ids.map((id) => {
-      const anchorView = blockState?.getAnchorState(id)?.getViewComponent();
+      const anchorView = blockState?.getViewComponent()?.getAnchor(id);
       if (!(anchorView instanceof Anchor)) throw new Error(`Expected anchor ${id} to be mounted`);
       return anchorView;
     });
@@ -294,11 +248,11 @@ describe("GraphComponent.onUnmounted", () => {
 
   it("does not dispatch again when a callback unmounts its own component", async () => {
     const { view } = await mountBlock();
-    const onUnmounted = jest.fn(() => Component.unmount(view));
+    const onUnmounted = jest.fn(() => view.runtime.unmount(view));
     view.onUnmounted(onUnmounted);
 
-    // The view stays in its parent's children, so afterEach unmounts it a second time.
-    expect(() => Component.unmount(view)).not.toThrow();
+    // Graph cleanup may try to release the same view a second time.
+    expect(() => view.runtime.unmount(view)).not.toThrow();
     expect(onUnmounted).toHaveBeenCalledTimes(1);
 
     dispatchUnmounted(view);
@@ -306,15 +260,22 @@ describe("GraphComponent.onUnmounted", () => {
   });
 
   it("still bubbles the event to evented ancestors", () => {
-    const { component } = createTestComponent();
-    const parent = component.getParent();
-    if (!(parent instanceof Component)) throw new Error("Expected a component parent");
-    const evented = new EventedComponent({}, parent);
-    const child = new TestGraphComponent({}, evented);
+    class Parent extends Component {
+      protected override updateChildren() {
+        return [TestGraphComponent.create({}, { key: "child" })];
+      }
+    }
+    const graph = new Graph({}, document.createElement("div"));
+    graphs.push(graph);
+    graph.start();
+    const evented = graph.scene.runtime.mount(Parent.create({}));
+    globalScheduler.performUpdate();
+    const child = evented.getChild("child");
+    if (!(child instanceof TestGraphComponent)) throw new Error("Missing child");
     const ancestorListener = jest.fn<void, [ComponentDispatchEvent]>();
     evented.addEventListener("graph-component-unmounted", ancestorListener);
 
-    Component.unmount(child);
+    graph.scene.runtime.unmount(child);
 
     expect(ancestorListener).toHaveBeenCalledTimes(1);
     expect(ancestorListener.mock.calls[0][0].target).toBe(child);
@@ -327,8 +288,8 @@ describe("GraphComponent.onUnmounted", () => {
     });
     view.onUnmounted(failing);
 
-    // The view stays in its parent's children, so afterEach unmounts it a second time.
-    expect(() => Component.unmount(view)).toThrow("listener failed");
+    // Graph cleanup may try to release the same view a second time.
+    expect(() => view.runtime.unmount(view)).toThrow("listener failed");
     expect(failing).toHaveBeenCalledTimes(1);
 
     dispatchUnmounted(view);

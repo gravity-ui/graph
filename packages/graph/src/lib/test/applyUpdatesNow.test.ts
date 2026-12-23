@@ -42,7 +42,7 @@ class Group extends Retained {
 
   public showChild(): void {
     this.withChild = true;
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
   }
 
@@ -101,7 +101,7 @@ class Host extends Retained {
   }
 
   public reconcileNow(): void {
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
     CoreComponent.applyUpdatesNow(this);
   }
@@ -117,7 +117,7 @@ class Walked extends Component<TProps> {
 
   public showChild(): void {
     this.withChild = true;
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
   }
 

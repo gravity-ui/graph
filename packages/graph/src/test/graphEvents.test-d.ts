@@ -1,11 +1,11 @@
 // Checked by the graph package typecheck.
-import type { EventedComponent } from "../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../graph";
+import type { Component } from "../lib/scene/Component";
 
 declare const graph: Graph;
-declare const component: EventedComponent;
+declare const component: Component;
 
-declare const related: (target: EventedComponent | undefined) => void;
+declare const related: (target: Component | undefined) => void;
 declare const pointer: (native: PointerEvent | undefined) => void;
 
 for (const type of ["pointerenter", "pointerleave", "pointerover", "pointerout"] as const) {

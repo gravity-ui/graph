@@ -34,9 +34,9 @@ Wheel and trackpad scroll input go through the [camera's wheel intent](./wheel-i
 | Event                                                                  | Order of delivery                                                                              |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Scene gesture such as `press`, `click`, `dragstart` or `pinch`         | Graph capture → target component → its interactive ancestors → ordinary graph listeners        |
-| Hover such as `pointerenter` or `pointerleave`                         | Graph capture → ordinary graph listeners → target component → its `EventedComponent` ancestors |
+| Hover such as `pointerenter` or `pointerleave`                         | Graph capture → ordinary graph listeners → target component → its `Component` ancestors |
 | Event published on the graph such as `camera-change` or `block-change` | Graph capture → ordinary graph listeners                                                       |
-| Component lifecycle event such as `graph-component-unmounted`          | Target component → its `EventedComponent` ancestors                                            |
+| Component lifecycle event such as `graph-component-unmounted`          | Target component → its `Component` ancestors                                            |
 
 Use `graph.on(name, handler, { capture: true })` to observe an event in graph capture. A gesture on the empty scene targets the graph directly. A gesture with a component target can also reach the component's parents. For example, a block's click listener can receive a click on its anchor and can check `event.target` if it only handles clicks on the block itself.
 

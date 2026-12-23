@@ -1,6 +1,8 @@
+import type { TScenePrimitive } from "@gravity-ui/graph";
 import { Page, expect, test } from "@playwright/test";
 
 import { GraphPageObject } from "../../page-objects/GraphPageObject";
+
 import { MiniMapPageObject } from "./MiniMapPageObject";
 
 const block = (id: string, x: number, y: number, anchors = false) => ({
@@ -169,10 +171,9 @@ test.describe("MiniMap – scene elements", () => {
         { id: "group-1", rect: { x: 80, y: -20, width: 240, height: 140 }, component: CollapsibleGroup },
       ]);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      for (const layer of graph.layers.getLayers()) {
-        const group = (layer as unknown as { $?: Record<string, unknown> }).$?.["group-1"];
-        if (group instanceof CollapsibleGroup) group.collapse();
-      }
+      const group = graph.rootStore.groupsList.getGroupState("group-1")?.getViewComponent();
+      if (!(group instanceof CollapsibleGroup)) throw new Error("Missing group");
+      group.collapse();
       await new Promise((resolve) => setTimeout(resolve, 100));
       return graph.rootStore.blocksList.getBlockState("over")?.getViewComponent()?.isHiddenForOtherReason() ?? false;
     });
@@ -229,9 +230,14 @@ test.describe("MiniMap – scene elements", () => {
       // The anchor's own hover event, as PointerInput dispatches it to a target: the anchor and its block tag themselves.
       const start = window.graph.scene.revisionOf("anchor").value;
       const state = window.graph.rootStore.blocksList.getBlockState("block-1");
-      const anchor = state?.getAnchorById("out")?.getViewComponent();
+      const anchor = state?.getViewComponent()?.getAnchor("out");
       anchor?.dispatchEvent(
-        window.graph.emit("pointerenter", { target: anchor, relatedTarget: undefined, cause: "scene", pointerPressed: false })
+        window.graph.emit("pointerenter", {
+          target: anchor,
+          relatedTarget: undefined,
+          cause: "scene",
+          pointerPressed: false,
+        })
       );
       return { exists: anchor !== undefined, start };
     });
@@ -244,55 +250,64 @@ test.describe("MiniMap – scene elements", () => {
     expect((await draws(page)).length).toBe(before);
   });
 
-  test("keeps the list order between a LegacyCanvasBlock and a scene block where they overlap", async ({ page }) => {
-    const overlap = async (order: string[]): Promise<{ legacyOnly: boolean; shared: boolean }> => {
+  test("keeps the list order where a custom body and a styled stock block overlap", async ({ page }) => {
+    const overlap = async (order: ("custom" | "scene")[]) => {
       await page.evaluate((ids) => {
-        const { CanvasBlock, LegacyCanvasBlock } = window.GraphModule;
-        window.graph.updateSettings({ blockComponents: { Legacy: LegacyCanvasBlock } });
+        const { CanvasBlock } = window.GraphModule;
+        class BlueBlock extends CanvasBlock {
+          protected override minimalistic(): readonly TScenePrimitive[] {
+            const { width, height } = this.model;
+            return [{ kind: "rect", x: 0, y: 0, width, height, fill: "#0000ff" }];
+          }
+        }
+        window.graph.updateSettings({ blockComponents: { Blue: BlueBlock } });
         const all = {
-          legacy: { id: "legacy", is: "Legacy", x: 0, y: 0, width: 200, height: 100, name: "L", anchors: [] },
+          custom: { id: "blue", is: "Blue", x: 0, y: 0, width: 200, height: 100, name: "B", anchors: [] },
           scene: { id: "scene", is: "Block", x: 100, y: 0, width: 200, height: 100, name: "S", anchors: [] },
         };
         window.graph.scene.styles.add([{ target: CanvasBlock, style: { parts: { body: { color: "#ff0000" } } } }]);
-        window.graph.setEntities({ blocks: ids.map((id) => all[id as keyof typeof all]), connections: [] });
+        window.graph.setEntities({ blocks: ids.map((id) => all[id]), connections: [] });
       }, order);
       await waitForMinimap(page, graphPO);
       return {
-        legacyOnly: isRed(await minimapPixel(page, 50, 50)),
-        shared: isRed(await minimapPixel(page, 150, 50)),
+        custom: await minimapPixel(page, 50, 50),
+        shared: await minimapPixel(page, 150, 50),
+        stock: await minimapPixel(page, 250, 50),
       };
     };
-    // The legacy block draws the theme's colour, the scene block the rule's red: the later one in the list is on top.
-    expect(await overlap(["legacy", "scene"])).toEqual({ legacyOnly: false, shared: true });
-    expect(await overlap(["scene", "legacy"])).toEqual({ legacyOnly: false, shared: false });
+    const blue = [0, 0, 255, 255];
+    const red = [255, 0, 0, 255];
+    expect(await overlap(["custom", "scene"])).toEqual({ custom: blue, shared: red, stock: red });
+    expect(await overlap(["scene", "custom"])).toEqual({ custom: blue, shared: blue, stock: red });
   });
 
-  test("draws a LegacyCanvasBlock with renderMinimalisticBlock, and again on every camera move", async ({ page }) => {
+  test("reuses custom minimalistic output on a camera move and refreshes it on resize", async ({ page }) => {
     const calls = await page.evaluate(async () => {
-      const { LegacyCanvasBlock } = window.GraphModule;
-      const original = LegacyCanvasBlock.prototype.renderMinimalisticBlock;
-      let count = 0;
-      LegacyCanvasBlock.prototype.renderMinimalisticBlock = function (
-        this: InstanceType<typeof LegacyCanvasBlock>,
-        ctx: CanvasRenderingContext2D,
-        options?: { text?: boolean }
-      ): void {
-        count++;
-        original.call(this, ctx, options);
-      };
-      window.graph.updateSettings({ blockComponents: { Legacy: LegacyCanvasBlock } });
+      const { CanvasBlock } = window.GraphModule;
+      const widths: number[] = [];
+      class CustomBlock extends CanvasBlock {
+        protected override minimalistic(): readonly TScenePrimitive[] {
+          widths.push(this.model.width);
+          return this.schematic();
+        }
+      }
+      window.graph.updateSettings({ blockComponents: { Custom: CustomBlock } });
       window.graph.setEntities({
-        blocks: [{ id: "legacy", is: "Legacy", x: 300, y: 300, width: 200, height: 100, name: "Legacy", anchors: [] }],
+        blocks: [{ id: "custom", is: "Custom", x: 300, y: 300, width: 200, height: 100, name: "Custom", anchors: [] }],
         connections: [],
       });
       await new Promise((resolve) => setTimeout(resolve, 300));
-      const afterMount = count;
+      const afterMount = widths.slice();
       window.graph.cameraService.move(10, 0);
       await new Promise((resolve) => setTimeout(resolve, 200));
-      LegacyCanvasBlock.prototype.renderMinimalisticBlock = original;
-      return { afterMount, afterMove: count };
+      const afterMove = widths.slice();
+      window.graph.api.updateBlock({ id: "custom", width: 230 });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return { afterMount, afterMove, afterResize: widths };
     });
-    expect(calls.afterMount).toBeGreaterThan(0);
-    expect(calls.afterMove).toBeGreaterThan(calls.afterMount);
+    expect(calls.afterMount).toEqual([200]);
+    expect(calls.afterMove).toEqual(calls.afterMount);
+    expect(calls.afterResize).toEqual([200, 230]);
+    expect((await draws(page)).at(-1)).toEqual(["block\u0000custom"]);
   });
 });

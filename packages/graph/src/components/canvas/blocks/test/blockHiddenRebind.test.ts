@@ -6,13 +6,10 @@ import { createBlockPointPortId } from "../../../../store/connection/port/utils"
 import { BlockGroups } from "../../groups/BlockGroups";
 import { CollapsibleGroup } from "../../groups/CollapsibleGroup";
 import type { TCollapsibleGroup } from "../../groups/CollapsibleGroup";
-import type { Block, TBlock } from "../Block";
+import { Block } from "../Block";
+import type { TBlock } from "../Block";
 
-/**
- * A block removed and added back with its id before a frame keeps its component, which binds to the new
- * block state. The component takes the new state's hidden value, the default `false` included: a hide that came
- * from the old state does not stay.
- */
+/** Same-id replacements own a fresh view and their own requested hidden value. */
 
 const block = (id: string, x: number, group?: string): TBlock => ({
   is: "Block",
@@ -76,6 +73,23 @@ describe("a kept block takes the hidden value of its replacement state", () => {
     jest.restoreAllMocks();
   });
 
+  it("keeps a collapsed member hidden and delegated when its class changes", () => {
+    class Replacement extends Block {}
+    start([{ id: "link", sourceBlockId: "a", targetBlockId: "o" }]);
+    collapse();
+    const before = viewOf("a");
+    graph.updateSettings({ blockComponents: { Block: Replacement } });
+    frames(1);
+    const next = viewOf("a");
+    expect(next).toBeInstanceOf(Replacement);
+    expect(before.isMounted()).toBe(false);
+    expect(stateOf("a").$hidden.peek()).toBe(true);
+    expect(next.isHiddenForOtherReason()).toBe(true);
+    expect(next.getSceneElementView()?.hidden).toBe(true);
+    expect(graph.getElementOverPoint({ x: 150, y: 380 })).not.toBe(next);
+    expect(next.getOutputPort().isDelegated).toBe(true);
+  });
+
   it("shows and hits a block that left its collapsed group by a re-add", () => {
     start();
     collapse();
@@ -85,10 +99,11 @@ describe("a kept block takes the hidden value of its replacement state", () => {
     expect(graph.getElementOverPoint({ x: 150, y: 380 }) === component).toBe(false);
     readd(block("a", 100));
     frames();
-    expect(viewOf("a") === component).toBe(true);
+    expect(viewOf("a")).not.toBe(component);
     expect(stateOf("a").$hidden.value).toBe(false);
-    expect(component.isHiddenForOtherReason()).toBe(false);
-    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === component).toBe(true);
+    expect(component.isMounted()).toBe(false);
+    expect(viewOf("a").isHiddenForOtherReason()).toBe(false);
+    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === viewOf("a")).toBe(true);
     // Its group member b stays hidden by the collapse.
     expect(viewOf("b").isHiddenForOtherReason()).toBe(true);
   });
@@ -101,8 +116,9 @@ describe("a kept block takes the hidden value of its replacement state", () => {
     expect(component.isHiddenForOtherReason()).toBe(true);
     readd(block("a", 100));
     frames();
-    expect(component.isHiddenForOtherReason()).toBe(false);
-    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === component).toBe(true);
+    expect(component.isMounted()).toBe(false);
+    expect(viewOf("a").isHiddenForOtherReason()).toBe(false);
+    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === viewOf("a")).toBe(true);
   });
 
   it("applies a hide requested on the replacement state before the rebind", () => {
@@ -111,21 +127,23 @@ describe("a kept block takes the hidden value of its replacement state", () => {
     readd(block("a", 100));
     stateOf("a").requestHidden(true);
     frames();
-    expect(component.isHiddenForOtherReason()).toBe(true);
-    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === component).toBe(false);
+    expect(component.isMounted()).toBe(false);
+    expect(viewOf("a").isHiddenForOtherReason()).toBe(true);
+    expect(graph.getElementOverPoint({ x: 150, y: 380 }) === viewOf("a")).toBe(false);
   });
 
   it("keeps a hidden block hidden when its replacement state is hidden too", () => {
     start();
     collapse();
     const component = viewOf("a");
-    const setHidden = jest.spyOn(component, "setHiddenBlock");
+    const setHidden = jest.spyOn(Block.prototype, "setHiddenBlock");
     readd(block("a", 100, "g"));
     // A hide requested on the replacement state before the frame, as a grouping layer that sets its groups again on
     // every block change does (`withBlockGrouping`). The group here is set once, so the test requests it itself.
     stateOf("a").requestHidden(true);
     frames();
-    expect(component.isHiddenForOtherReason()).toBe(true);
+    expect(component.isMounted()).toBe(false);
+    expect(viewOf("a").isHiddenForOtherReason()).toBe(true);
     // Only the replacement's hide reaches the component: it is never shown in between.
     expect(setHidden.mock.calls).toEqual([[true]]);
   });

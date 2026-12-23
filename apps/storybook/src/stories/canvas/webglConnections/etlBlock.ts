@@ -23,7 +23,7 @@ export class EtlBlock extends CanvasBlock<TEtlBlock> {
   private schematicPrimitives?: readonly TScenePrimitive[];
 
   protected override minimalistic(): TScenePrimitive[] {
-    return this.card(etlStatusTints[this.state.status], 24);
+    return this.card(etlStatusTints[this.model.status], 24);
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
@@ -38,7 +38,7 @@ export class EtlBlock extends CanvasBlock<TEtlBlock> {
 
   /** The card, the status stripe on its left and the border (1 screen pixel; the selected width is a rule). */
   private card(fill: string | undefined, stripe: number): TScenePrimitive[] {
-    const { width, height, status } = this.state;
+    const { width, height, status } = this.model;
     return [
       { kind: "rect", part: "body", x: 0, y: 0, width, height, radius, fill },
       {
@@ -69,7 +69,7 @@ export class EtlBlock extends CanvasBlock<TEtlBlock> {
    */
   private content(): TScenePrimitive[] {
     const measure: TMeasure = (text, cssFont) => this.measureText(text, cssFont);
-    const { width, name, kind, status, rowsPerSecond, error } = this.state;
+    const { width, name, kind, status, rowsPerSecond, error } = this.model;
     const left = paddingLeft;
     const right = width - paddingRight;
     const badge = etlKindBadges[kind];

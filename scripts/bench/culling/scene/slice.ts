@@ -10,7 +10,7 @@ import {
   CanvasBlock,
   CollapsibleGroup,
   Graph,
-  SceneComponent,
+  GraphComponent,
   createBlockPointPortId,
   hoveredTag,
   pointerTargetAfter,
@@ -20,9 +20,8 @@ import type {
   TAnchor,
   TAnchorClass,
   TBlock,
-  TBlockComponentState,
   TCollapsibleGroup,
-  TGraphComponentProps,
+  ComponentProps,
   TSceneLevel,
 } from "GRAPH";
 import { dashFlow } from "GRAPH_SRC/lib/scene/effects/library";
@@ -86,10 +85,10 @@ class SliceShapesBlock extends CanvasBlock {
   }
 }
 
-type TSliceChipProps = TGraphComponentProps & { id: string; x: number; color: string; inner?: ChildDescriptor[] };
+type TSliceChipProps = ComponentProps & { id: string; x: number; color: string; inner?: ChildDescriptor[] };
 
 /** C31: a 40 x 30 rect at (x, 60) in its block's frame, and what is nested in it, drawn on every level. */
-class SliceChip extends SceneComponent<TSliceChipProps> {
+class SliceChip extends GraphComponent<TSliceChipProps> {
   public static override entityType = "sliceChip";
 
   public override getEntityId(): string {
@@ -130,11 +129,10 @@ class SliceNestedBlock extends CanvasBlock {
 }
 
 /** C32: a 50 x 30 button at the block's bottom right, drawn on the schematic level, filled #00aaff. */
-class SliceButton extends SceneComponent<TGraphComponentProps & { id: string; width: number }> {
+class SliceButton extends GraphComponent<ComponentProps & { id: string; width: number }> {
   public static override entityType = "sliceButton";
 
-  protected override willMount(): void {
-    super.willMount();
+  protected override onMount(): void {
     // It tags itself while it is the target.
     this.listenEvents(["pointerenter", "pointerleave"], (event) => {
       this.setHoveredTag(pointerTargetAfter(event) === this);
@@ -162,14 +160,9 @@ class SliceButton extends SceneComponent<TGraphComponentProps & { id: string; wi
 class SliceChildBlock extends CanvasBlock {
   public button?: SliceButton;
 
-  protected override stateChanged(next: TBlockComponentState): void {
-    if (this.state.width !== next.width) this.shouldUpdateChildren = true;
-    super.stateChanged(next);
-  }
-
   protected override updateChildren(): ChildDescriptor[] {
     const button = SliceButton.create(
-      { id: String(this.props.id), width: this.state.width },
+      { id: String(this.props.id), width: this.model.width },
       {
         key: "button",
         ref: (component: SliceButton): void => {
@@ -177,7 +170,7 @@ class SliceChildBlock extends CanvasBlock {
         },
       }
     );
-    return [button, ...super.updateChildren()];
+    return [button];
   }
 }
 
@@ -3610,7 +3603,7 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
       for (let i = 0; i < 6; i++) graph.scheduler.performUpdate();
       const far = pixelAt(-25, 3088);
       const farRegion = againstCanvas2D(-35, 3080, 20, 16);
-      const created = graph.rootStore.blocksList.getBlockState("S")?.getAnchorById("i")?.getViewComponent();
+      const created = graph.rootStore.blocksList.getBlockState("S")?.getViewComponent()?.getAnchor("i");
       const worst = Math.max(square.worst, farRegion.worst);
       record(
         "C30",
@@ -3627,10 +3620,7 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
     }
   });
 
-  // C30b (Task 3x): block S removed and added back in one frame. S and its anchors exist at schematic (0.5); then S is
-  // removed, the camera goes to minimalistic (0.1) and S is added again, all before a frame. The kept block and its
-  // kept anchor components bind to the new block and anchor states: the new state of the IN anchor names the component
-  // created at schematic, and its square at (-25, 3088) has the anchor colour, as on Canvas2D.
+  // C30b: the same ID is removed and added in one frame. A new owner must receive a fresh anchor.
   await check("C30b", async () => {
     // C30's removal settles first, so this check's re-add is the only one in its frame.
     for (let i = 0; i < 2; i++) graph.scheduler.performUpdate();
@@ -3640,22 +3630,24 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
       lookAtShapes(0.5);
       graph.setEntities({ blocks: [shapes], connections: [] });
       for (let i = 0; i < 6; i++) graph.scheduler.performUpdate();
-      const before = graph.rootStore.blocksList.getBlockState("S")?.getAnchorById("i");
-      const component = before?.getViewComponent();
+      const before = graph.rootStore.blocksList.getBlockState("S")?.getViewComponent();
+      const component = before?.getAnchor("i");
       graph.setEntities({ blocks: [], connections: [] });
       lookAtShapes(0.1);
       graph.setEntities({ blocks: [shapes], connections: [] });
       for (let i = 0; i < 6; i++) graph.scheduler.performUpdate();
       const far = pixelAt(-25, 3088);
       const farRegion = againstCanvas2D(-35, 3080, 20, 16);
-      const after = graph.rootStore.blocksList.getBlockState("S")?.getAnchorById("i");
+      const after = graph.rootStore.blocksList.getBlockState("S")?.getViewComponent();
       const created = component instanceof SliceFarAnchor;
-      const rebound = created && after !== undefined && after !== before && after.getViewComponent() === component;
+      const current = after?.getAnchor("i");
+      const rebound = created && !component.isMounted() && after !== before && current instanceof SliceFarAnchor &&
+        current.isMounted() && current.getParent() === after && current !== component;
       record(
         "C30b",
         near(far, anchorColor) && rebound && farRegion.worst <= TOLERANCE,
-        `minimalistic IN square ${show(far)} (want #ff00ff); IN anchor created at schematic=${created}, kept and ` +
-          `bound to the new anchor state=${rebound}; worst channel difference from Canvas2D=${farRegion.worst}`
+        `minimalistic IN square ${show(far)} (want #ff00ff); IN anchor created at schematic=${created}, replaced and ` +
+          `bound to the new block=${rebound}; worst channel difference from Canvas2D=${farRegion.worst}`
       );
     } finally {
       graph.setEntities({ blocks: [], connections: [] });
@@ -4119,7 +4111,7 @@ async function run(options: TRunOptions): Promise<TCheckResult[]> {
       });
       settle();
       const plain = pixelAt(205, 5088);
-      const component = graph.rootStore.blocksList.getBlockState("H")?.getAnchorById("o")?.getViewComponent();
+      const component = graph.rootStore.blocksList.getBlockState("H")?.getViewComponent()?.getAnchor("o");
       if (!(component instanceof Anchor)) throw new Error("C35: no anchor");
       view = component;
       lookFrom(213);

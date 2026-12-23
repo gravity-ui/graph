@@ -1,6 +1,6 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import type { Tree } from "../../../../lib/Tree";
+import { placement } from "../../../../lib/scene/lifecycle";
 import type { TConnection } from "../../../../store/connection/ConnectionState";
 import type { TBaseConnectionState } from "../BaseConnection";
 import { BlockConnection } from "../BlockConnection";
@@ -62,8 +62,6 @@ class CanvasPathConnection extends BlockConnection<TConnection> {
   public static override line = WideCanvasPath;
 }
 
-const treeNode = (component: object): Tree => (component as unknown as { __comp: { treeNode: Tree } }).__comp.treeNode;
-
 function frames(count = 3): void {
   for (let i = 0; i < count; i++) globalScheduler.performUpdate();
 }
@@ -107,7 +105,7 @@ describe("connection bounds and hit box follow the stroke width", () => {
   }
 
   function cullingBounds(view: BlockConnection): number[] {
-    const node = treeNode(view);
+    const node = view[placement];
     return [node.boundsMinX, node.boundsMinY, node.boundsMaxX, node.boundsMaxY];
   }
 

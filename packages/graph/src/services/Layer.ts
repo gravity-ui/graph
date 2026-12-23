@@ -8,6 +8,8 @@ import { CoreComponent } from "../lib";
 import { Component, TComponentState } from "../lib/Component";
 import { ESchedulerPriority } from "../lib/Scheduler";
 import type { TTreeCullingOptions } from "../lib/culling/TreeCulling";
+import type { Component as SceneRoot } from "../lib/scene/Component";
+import type { ComponentConstructor, ComponentDescriptor } from "../lib/scene/descriptors";
 import { TypedEventListener, addTypedEventListener } from "../utils/eventListener";
 import { alignToPixelGrid } from "../utils/functions";
 import type { GraphClassConstructor } from "../utils/types/classes";
@@ -122,6 +124,15 @@ export class Layer<
   Context extends LayerContext = LayerContext,
   State extends TComponentState = TComponentState,
 > extends Component<Props, State, Context> {
+  /** Existing immediate layers still drive reconciliation with their boolean flag. */
+  protected get shouldUpdateChildren(): boolean {
+    return this.childrenDirty;
+  }
+
+  protected set shouldUpdateChildren(value: boolean) {
+    this.childrenDirty = value;
+  }
+
   public static id?: string;
 
   protected canvas?: HTMLCanvasElement;
@@ -131,6 +142,9 @@ export class Layer<
   protected root?: HTMLElement;
 
   protected attached = false;
+  public get showsComponents(): boolean {
+    return this.attached && this.shouldRenderChildren;
+  }
 
   private readonly attachedSignal = signal(false);
 
@@ -533,7 +547,33 @@ export class Layer<
     }
   }
 
+  /** A legacy Layer may normalize inputs of another type. Keep its original partial-props contract. */
+  public override setProps(): void;
+  public override setProps<K extends keyof Props>(patch?: Pick<Props, K>): void;
+  public override setProps<K extends keyof Props>(patch?: Pick<Props, K>): void {
+    super.setProps<K>(patch);
+  }
+
+  protected override contextChanged(next: Context): void {
+    super.contextChanged(next);
+    if (this.mountedComponents) for (const root of this.mountedComponents) root.runtime.refresh(root, next);
+  }
+
+  private declare mountedComponents?: SceneRoot[];
+
+  /** Attach a local root for this attachment only. Its children belong to the component. */
+  protected mountComponent<C extends ComponentConstructor>(descriptor: ComponentDescriptor<C>): InstanceType<C> {
+    if (!this.attached) throw new Error("Mount layer components in afterInit()");
+    const component = this.context.graph.scene.runtime.mount(descriptor, this.context);
+    (this.mountedComponents ??= []).push(component);
+    return component;
+  }
+
   protected unmountLayer() {
+    if (this.mountedComponents) {
+      for (const component of this.mountedComponents) this.context.graph.scene.runtime.unmount(component);
+      this.mountedComponents = undefined;
+    }
     this.stopCameraMoving.cancel();
     this.moving = false;
     this.html?.classList.remove("layer-with-camera-moving");

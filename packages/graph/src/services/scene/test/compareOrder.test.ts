@@ -1,14 +1,16 @@
-import { GraphComponent } from "../../../components/canvas/GraphComponent";
-import type { TGraphComponentProps } from "../../../components/canvas/GraphComponent";
 import { Box, TestLayer, boxSource, frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import { Graph } from "../../../graph";
-import { Component } from "../../../lib/Component";
+import { Component } from "../../../lib/scene/Component";
+import type { ComponentProps } from "../../../lib/scene/Component";
 import { pointer } from "../../../test/pointer";
 
-type TMarkerProps = TGraphComponentProps & { id: string; z: number };
+type TMarkerProps = ComponentProps & { id: string; z: number };
 
-class Marker extends GraphComponent<TMarkerProps> {
-  constructor(props: TMarkerProps, parent: Component) {
+class Marker extends Component<TMarkerProps> {
+  protected override usesSceneLevels() {
+    return false;
+  }
+  constructor(props: TMarkerProps, parent?: Component) {
     super(props, parent);
     // Before the node joins its parent's children, so no zIndex group is rebuilt during a walk.
     this.zIndex = props.z;
@@ -18,8 +20,7 @@ class Marker extends GraphComponent<TMarkerProps> {
     return this.props.id;
   }
 
-  protected willMount(): void {
-    super.willMount();
+  protected onMount(): void {
     this.setHitBox(0, 0, 100, 50);
   }
 }
@@ -127,7 +128,7 @@ describe("scene order of components", () => {
     // The removed box is forgotten, and the target is found again under the still pointer at the frame's end
     // Nothing is there now, so the camera becomes the target.
     expect(hover.target).not.toBe(boxes.b);
-    expect(hover.target).toBe(graph.getGraphLayer().$.camera);
+    expect(hover.target).toBe(graph.getGraphLayer().camera);
     expect(graph.input.$hoveredComponent.value).toBeUndefined();
   });
 });

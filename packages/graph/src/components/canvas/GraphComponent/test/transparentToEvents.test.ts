@@ -1,19 +1,18 @@
 import { Graph } from "../../../../graph";
-import { Component } from "../../../../lib/Component";
+import { Component, pointerTargetAfter } from "../../../../lib/scene/Component";
+import type { ComponentProps } from "../../../../lib/scene/Component";
+import { GraphComponent } from "../../../../lib/scene/GraphComponent";
 import { hoveredTag } from "../../../../services/tags/builtinTags";
 import { pointer } from "../../../../test/pointer";
-import { pointerTargetAfter } from "../../EventedComponent/EventedComponent";
-import { TestLayer, frames } from "../../scene/test/utils/sceneTestKit";
-import { GraphComponent } from "../index";
-import type { TGraphComponentProps } from "../index";
+import { frames } from "../../scene/test/utils/sceneTestKit";
 
-type TPadProps = TGraphComponentProps & { id: string; z: number; width: number };
+type TPadProps = ComponentProps & { id: string; z: number; width: number };
 
 /** A hit box from (0, 0) of the given width and 50 high, above every block (zIndex 300+). */
 class Pad extends GraphComponent<TPadProps> {
   public static entityType = "pad";
 
-  constructor(props: TPadProps, parent: Component) {
+  constructor(props: TPadProps, parent?: Component) {
     super(props, parent);
     this.zIndex = props.z;
     // A component writes its own hoveredTag from the pointer events it gets.
@@ -28,8 +27,7 @@ class Pad extends GraphComponent<TPadProps> {
     return this.props.id;
   }
 
-  protected override willMount(): void {
-    super.willMount();
+  protected override onMount(): void {
     this.setHitBox(0, 0, this.props.width, 50);
   }
 }
@@ -38,12 +36,6 @@ class Pad extends GraphComponent<TPadProps> {
 class GlassPad extends Pad {
   public static override transparentToEvents = true;
 }
-
-const keep =
-  (into: Record<string, Pad>, id: string) =>
-  (pad: Pad): void => {
-    into[id] = pad;
-  };
 
 /** Becomes transparent at runtime. */
 class FlipPad extends Pad {
@@ -63,21 +55,18 @@ describe("a component that becomes transparent under a still pointer", () => {
     const graph = new Graph({}, document.createElement("div"));
     graph.start();
     graph.cameraService.set({ x: 0, y: 0, scale: 1 });
-    const pads: Record<string, Pad> = {};
-    graph.addLayer(TestLayer, {
-      children: [
-        Pad.create({ id: "under", z: 300, width: 100 }, { key: "under", ref: keep(pads, "under") }),
-        FlipPad.create({ id: "flip", z: 301, width: 100 }, { key: "flip", ref: keep(pads, "flip") }),
-      ],
-    });
+    const pads = {
+      under: graph.scene.runtime.mount(Pad.create({ id: "under", z: 300, width: 100 })),
+      flip: graph.scene.runtime.mount(FlipPad.create({ id: "flip", z: 301, width: 100 })),
+    };
     frames(5);
     pointer(graph, "pointermove", { clientX: 50, clientY: 25 });
     graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === pads.flip).toBe(true);
     expect(graph.scene.tags.peekOf("pad", "flip").has(hoveredTag)).toBe(true);
 
-    (pads.flip as FlipPad).glass = true;
-    (pads.flip as FlipPad).widen(120);
+    pads.flip.glass = true;
+    pads.flip.widen(120);
     frames(3);
     expect(graph.getElementOverPoint({ x: 50, y: 25 }) === pads.under).toBe(true);
     expect(graph.input.$hoveredComponent.value === pads.flip).toBe(true);
@@ -93,23 +82,16 @@ describe("a component that becomes transparent under a still pointer", () => {
 
 describe("components transparent to events", () => {
   let graph: Graph;
-  const pads: Record<string, Pad> = {};
-  const keep =
-    (id: string) =>
-    (pad: Pad): void => {
-      pads[id] = pad;
-    };
+  let pads: { under: Pad; glass: GlassPad };
 
   beforeEach(() => {
     graph = new Graph({}, document.createElement("div"));
     graph.start();
     graph.cameraService.set({ x: 0, y: 0, scale: 1 });
-    graph.addLayer(TestLayer, {
-      children: [
-        Pad.create({ id: "under", z: 300, width: 100 }, { key: "under", ref: keep("under") }),
-        GlassPad.create({ id: "glass", z: 301, width: 300 }, { key: "glass", ref: keep("glass") }),
-      ],
-    });
+    pads = {
+      under: graph.scene.runtime.mount(Pad.create({ id: "under", z: 300, width: 100 })),
+      glass: graph.scene.runtime.mount(GlassPad.create({ id: "glass", z: 301, width: 300 })),
+    };
     frames(5);
   });
 
@@ -122,7 +104,7 @@ describe("components transparent to events", () => {
     expect(all[1] === pads.under).toBe(true);
     // Over the glass pad alone the point reaches nothing.
     expect(graph.getElementOverPoint({ x: 200, y: 25 })).toBeUndefined();
-    expect(graph.getElementOverPoint({ x: 50, y: 25 }, [GraphComponent]) === pads.under).toBe(true);
+    expect(graph.getElementOverPoint({ x: 50, y: 25 }, [Component]) === pads.under).toBe(true);
     expect(graph.getElementOverPoint({ x: 50, y: 25 }, [GlassPad])).toBeUndefined();
     expect(graph.getElementOverPoint({ x: 50, y: 25 }, [Pad]) === pads.under).toBe(true);
   });

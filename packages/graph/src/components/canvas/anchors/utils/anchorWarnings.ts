@@ -19,7 +19,7 @@ export function checkAnchorLook(anchor: Anchor): void {
   const drawn = levelMaskOfPrimitives(element.primitives);
   const created = levelMaskOf(klass.CREATION_LEVELS);
   const missing = SCENE_LEVELS.filter((level) => isOnLevel(drawn, level) && !isOnLevel(created, level));
-  if (drawn > 0 && missing.length > 0 && !warnedCreationLevels.has(klass)) {
+  if (anchor.lod === undefined && drawn > 0 && missing.length > 0 && !warnedCreationLevels.has(klass)) {
     warnedCreationLevels.add(klass);
     console.warn(
       `${name}: its anchors draw on the ${missing.join(" and ")} level, but ${name}.CREATION_LEVELS omits it: ` +

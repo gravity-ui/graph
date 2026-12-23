@@ -51,6 +51,48 @@ describe("nested child elements", () => {
     expect(b1 !== undefined && a11 !== undefined && store.compareOrder(b1, a11) < 0).toBe(true);
   });
 
+  it("refreshes ranks on the first comparison and keeps earlier draw lists intact", () => {
+    const store = new SceneStore();
+    store.add(element("root"));
+    const last = store.add(element("last", "root", 2));
+    const previous = store.childrenOf("root");
+    const a = store.add(element("a", "root", 1));
+    const b = store.add(element("b", "root", 1));
+    const nested = store.add(element("nested", "a"));
+    expect(store.compareOrder(nested, b)).toBeLessThan(0);
+    expect(store.compareOrder(b, last)).toBeLessThan(0);
+    expect(ids(previous)).toEqual(["last"]);
+    const ordered = store.childrenOf("root");
+    expect(ids(ordered)).toEqual(["a", "nested", "b", "last"]);
+    store.update("root", { x: 2 });
+    store.raise("a");
+    expect(store.childrenOf("root")).toBe(ordered);
+    store.update("a", { childOrder: 3 });
+    expect(ids(store.query(ALL))).toEqual(["root", "b", "last", "a", "nested"]);
+    expect(store.compareOrder(a, last)).toBeGreaterThan(0);
+    store.delete("a");
+    const replacement = store.add(element("a", "root"));
+    expect(store.compareOrder(replacement, b)).toBeLessThan(0);
+    expect(ids(store.childrenOf("root"))).toEqual(["a", "b", "last"]);
+    expect(ids(ordered)).toEqual(["a", "nested", "b", "last"]);
+  });
+
+  it("publishes current order to synchronous readers, including edits from inside a notification", () => {
+    const store = new SceneStore();
+    store.add(element("owner"));
+    const observed: string[][] = [];
+    store.subscribe(({ type, element: changed }) => {
+      observed.push(ids(store.childrenOf("owner")));
+      if (type === "add" && changed.id === "b") store.add(element("inner", "b"));
+    });
+    store.add(element("a", "owner", 1));
+    store.add(element("b", "owner"), undefined, () => {
+      expect(ids(store.query(ALL))).toEqual(["owner", "b", "a"]);
+    });
+    store.delete("b");
+    expect(observed).toEqual([["a"], ["b", "a"], ["b", "inner", "a"], ["b", "a"], ["a"]]);
+  });
+
   it("deletes what is nested in a deleted child first, deepest first", () => {
     const store = tree();
     const deleted: string[] = [];

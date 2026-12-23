@@ -1,4 +1,3 @@
-import type { EventedComponent, TGraphHoverDetail } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
 import type {
   EventObserver,
@@ -10,6 +9,7 @@ import type {
   GraphEventsDefinitions,
   GraphHoverEvents,
 } from "../../graphEvents";
+import type { Component, TGraphHoverDetail } from "../../lib/scene/Component";
 import type { CameraPoint } from "../camera/CameraPoint";
 import { createGestureEvent } from "../input/press";
 import type { GestureEvents, GraphClickEvent, RecognizedInput } from "../input/press";
@@ -41,6 +41,10 @@ export class GraphEventDispatcher {
     this.listeners.remove(type, listener, options);
   }
 
+  public observes(type: GraphEventName): boolean {
+    return this.listeners.observes(type);
+  }
+
   public clear(): void {
     this.listeners.clear();
   }
@@ -66,7 +70,7 @@ export class GraphEventDispatcher {
   }
 
   public dispatchGesture<Input extends RecognizedInput>(
-    path: readonly EventedComponent[],
+    path: readonly Component[],
     nativeEvent: PointerEvent,
     point: CameraPoint,
     kind: Input,

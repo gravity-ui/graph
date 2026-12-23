@@ -1,11 +1,12 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import { LegacyCanvasBlock } from "../../blocks/LegacyCanvasBlock";
+import type { TScenePrimitive } from "../../../../lib/scene/types";
+import { Block } from "../../blocks/Block";
 
-class CustomBlock extends LegacyCanvasBlock {
+class CustomBlock extends Block {
   public sourceValue = 0;
   public snapshot = 0;
-  public painted: number[] = [];
+  public drawings: number[] = [];
   public allowPaint = true;
   public prepareGeometry?: () => void;
 
@@ -13,24 +14,49 @@ class CustomBlock extends LegacyCanvasBlock {
     return super.isVisible();
   }
 
-  protected override willIterate(): void {
-    // Consumers defer external-store snapshots until the block is visible again.
-    if (this.isVisible()) this.snapshot = this.sourceValue;
-    super.willIterate();
-    if (!this.allowPaint) this.shouldRender = false;
-    this.prepareGeometry?.();
+  protected override onMount(): void {
+    // This consumer deliberately defers reading its external store until the block comes into view.
+    this.onGraphEvent("camera-change", () => this.performRender());
   }
 
-  protected override render(): void {
-    this.painted.push(this.snapshot);
-    super.render();
+  protected override layout(): void {
+    this.prepareGeometry?.();
+    if (this.isVisible() && this.snapshot !== this.sourceValue) {
+      this.snapshot = this.sourceValue;
+      this.invalidate();
+    }
+  }
+
+  protected override isSceneHidden(): boolean {
+    return !this.allowPaint || super.isSceneHidden();
+  }
+
+  protected override buildDrawing(): readonly TScenePrimitive[] {
+    this.drawings.push(this.snapshot);
+    return [
+      {
+        kind: "text",
+        x: 0,
+        y: 0,
+        text: String(this.snapshot),
+        size: 12,
+        lineHeight: 14,
+        width: 100,
+        height: 20,
+        family: "Arial",
+      },
+    ];
+  }
+
+  public visibleText(): string | undefined {
+    const title = this.getSceneElementView()?.primitives[0];
+    return this.isRendered() && title?.kind === "text" ? title.text : undefined;
   }
 }
 
 class InitiallySuppressedBlock extends CustomBlock {
-  protected override willMount(): void {
-    super.willMount();
-    this.shouldRender = false;
+  protected override onMount(): void {
+    this.allowPaint = false;
   }
 }
 
@@ -65,7 +91,8 @@ describe.each([true, false])("custom lifecycle with viewport culling %s", (enabl
     const view = graph.rootStore.blocksList.getBlockState("custom")?.getViewComponent();
     if (!(view instanceof CustomBlock)) throw new Error("Custom block was not mounted");
     block = view;
-    block.painted.length = 0;
+    expect(block.visibleText()).toBe("0");
+    block.drawings.length = 0;
   });
 
   afterEach(() => graph.unmount());
@@ -77,15 +104,16 @@ describe.each([true, false])("custom lifecycle with viewport culling %s", (enabl
     block.performRender();
     frame();
     expect(block.snapshot).toBe(0);
-    expect(block.painted).toEqual([]);
+    expect(block.visibleText()).toBeUndefined();
 
     lookAt(0);
     frame();
     expect(block.snapshot).toBe(7);
-    expect(block.painted).toEqual([7]);
+    expect(block.drawings).toEqual([7]);
+    expect(block.visibleText()).toBe("7");
   });
 
-  it("reads current visibility between frames without waiting for the next tree traversal", () => {
+  it("reads current visibility between frames before the next scene update", () => {
     lookAt(5000);
     expect(block.isVisible()).toBe(false);
     frame();
@@ -95,17 +123,17 @@ describe.each([true, false])("custom lifecycle with viewport culling %s", (enabl
     expect(block.isVisible()).toBe(false);
   });
 
-  it("honors a custom willIterate paint veto and lets the component resume later", () => {
+  it("honors a custom scene visibility veto and lets the component resume later", () => {
     block.allowPaint = false;
     block.performRender();
     frame();
-    expect(block.painted).toEqual([]);
+    expect(block.visibleText()).toBeUndefined();
     expect(block.isRendered()).toBe(false);
 
     block.allowPaint = true;
     block.performRender();
     frame();
-    expect(block.painted).toEqual([0]);
+    expect(block.visibleText()).toBe("0");
     expect(block.isRendered()).toBe(true);
   });
 
@@ -113,31 +141,31 @@ describe.each([true, false])("custom lifecycle with viewport culling %s", (enabl
     block.setHitBox(6000, 100, 6100, 200);
     block.performRender();
     frame();
-    expect(block.painted).toEqual([]);
+    expect(block.visibleText()).toBeUndefined();
 
     block.prepareGeometry = () => block.setHitBox(100, 100, 200, 200);
     block.performRender();
     frame();
-    expect(block.painted).toEqual([0]);
+    expect(block.visibleText()).toBe("0");
 
     block.prepareGeometry = () => block.setHitBox(6000, 100, 6100, 200);
     block.performRender();
     frame();
-    expect(block.painted).toEqual([0]);
+    expect(block.visibleText()).toBeUndefined();
   });
 
   it("keeps render delegation effective and resumes canvas paint after it is removed", () => {
     block.setRenderDelegated(true);
     frame();
-    expect(block.painted).toEqual([]);
+    expect(block.visibleText()).toBeUndefined();
     expect(block.isVisible()).toBe(false);
 
     block.setRenderDelegated(false);
     frame();
-    expect(block.painted).toEqual([0]);
+    expect(block.visibleText()).toBe("0");
   });
 
-  it("preserves a first-frame paint veto from willMount", () => {
+  it("preserves a first-frame paint veto from onMount", () => {
     graph.setEntities({
       blocks: [{ id: "new", is: "suppressed", name: "new", x: 100, y: 100, width: 100, height: 100, anchors: [] }],
       connections: [],
@@ -145,9 +173,10 @@ describe.each([true, false])("custom lifecycle with viewport culling %s", (enabl
     frame();
     const view = graph.rootStore.blocksList.getBlockState("new")?.getViewComponent();
     if (!(view instanceof InitiallySuppressedBlock)) throw new Error("New block was not mounted");
-    expect(view.painted).toEqual([]);
+    expect(view.visibleText()).toBeUndefined();
+    view.allowPaint = true;
     view.performRender();
     frame();
-    expect(view.painted).toEqual([0]);
+    expect(view.visibleText()).toBe("0");
   });
 });

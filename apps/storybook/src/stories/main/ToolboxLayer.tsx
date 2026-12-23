@@ -1,6 +1,6 @@
 import React, { ChangeEvent, useCallback } from "react";
 
-import { CoreComponent, Graph, Layer, LayerProps } from "@gravity-ui/graph";
+import { Graph, Layer, LayerProps } from "@gravity-ui/graph";
 import ReactDOM from "react-dom/client";
 
 function Toolbox(props: { graph: Graph }) {
@@ -20,20 +20,18 @@ function Toolbox(props: { graph: Graph }) {
 export class ToolboxLayer extends Layer {
   protected reactRoot?: ReactDOM.Root;
 
-  constructor(props: LayerProps, parent?: CoreComponent) {
-    super(
-      {
-        html: {
-          zIndex: 300,
-          classNames: ["custom-control"],
-        },
-        ...props,
+  constructor(props: LayerProps) {
+    super({
+      html: {
+        zIndex: 300,
+        classNames: ["custom-control"],
       },
-      parent
-    );
+      ...props,
+    });
   }
 
   protected override afterInit(): void {
+    super.afterInit();
     const html = this.getHTML();
     if (!html) return;
     this.reactRoot = ReactDOM.createRoot(html);

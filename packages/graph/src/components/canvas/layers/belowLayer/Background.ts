@@ -54,7 +54,7 @@ export class Background extends Component<TComponentProps, TBackgroundState, TBe
     if (this.isGeometryChanged(nextState)) {
       this.usableRectPath = new Path2D();
       this.usableRectPath.rect(nextState.x, nextState.y, nextState.width, nextState.height);
-      this.shouldUpdateChildren = true;
+      this.childrenDirty = true;
     }
     super.stateChanged(nextState);
   }

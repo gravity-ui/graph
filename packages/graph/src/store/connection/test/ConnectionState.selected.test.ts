@@ -2,6 +2,7 @@ import { BaseConnection } from "../../../components/canvas/connections/BaseConne
 import { Graph } from "../../../graph";
 import { globalScheduler } from "../../../lib/Scheduler";
 import { ESelectionStrategy } from "../../../services/selection";
+import { selectedTag } from "../../../services/tags/builtinTags";
 import type { TConnection } from "../ConnectionState";
 
 it("deletes only resolved selected connections without publishing an unchanged block list", () => {
@@ -65,18 +66,18 @@ it("legacy selected in raw connection data does not select the connection compon
   const state = graph.rootStore.connectionsList.getConnectionState("c");
   const view = state?.getViewComponent();
   if (!(view instanceof BaseConnection)) throw new Error("Missing connection view");
-  expect(view.isSelected()).toBe(false);
-  expect(view.state).not.toHaveProperty("selected");
-  // A data update spreads the raw data into the component state again.
+  const selected = () => graph.scene.tags.peekOf("connection", "c").has(selectedTag);
+  const local = view.state;
+  expect("selected" in local).toBe(false);
+  expect([view.isSelected(), selected()]).toEqual([false, false]);
+  // The persisted field stays separate from live selection after a model update.
   state?.updateConnection({ label: "changed" });
   globalScheduler.performUpdate();
-  expect(view.state.label).toBe("changed");
-  expect(view.isSelected()).toBe(false);
-  expect(view.state).not.toHaveProperty("selected");
+  expect(view.model.label).toBe("changed");
+  expect([view.isSelected(), selected()]).toEqual([false, false]);
   graph.selectionService.select("connection", ["c"], ESelectionStrategy.REPLACE);
   globalScheduler.performUpdate();
-  expect(view.isSelected()).toBe(true);
-  expect(view.state).not.toHaveProperty("selected");
-  expect(legacy.selected).toBe(true);
+  expect([view.isSelected(), selected()]).toEqual([true, true]);
+  expect(view.state).toBe(local);
   graph.unmount();
 });

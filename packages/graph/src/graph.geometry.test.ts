@@ -1,6 +1,6 @@
 import { Block } from "./components/canvas/blocks/Block";
 import { Graph } from "./graph";
-import { Component } from "./lib/Component";
+import { Component } from "./lib/scene/Component";
 
 describe("Graph structural geometry", () => {
   let graph: Graph;
@@ -62,7 +62,7 @@ describe("Graph structural geometry", () => {
   });
 
   it("treats a supplied empty filter as matching nothing", () => {
-    const component = new Component({});
+    const component = graph.scene.runtime.mount(Component.create({}));
     jest.spyOn(graph.hitTest, "testBox").mockReturnValue([component]);
     const rect = { x: 0, y: 0, width: 10, height: 10 };
     const noTypes: Array<typeof Block> = [];

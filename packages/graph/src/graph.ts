@@ -1,13 +1,11 @@
 import { batch, signal } from "@preact/signals-core";
 
 import { PublicGraphApi, ZoomConfig } from "./api/PublicGraphApi";
-import { GraphComponent } from "./components/canvas/GraphComponent";
 import { TBlock } from "./components/canvas/blocks/Block";
 import { BelowLayer } from "./components/canvas/layers/belowLayer/BelowLayer";
 import { CursorLayer, CursorLayerCursorTypes } from "./components/canvas/layers/cursorLayer";
 import { GraphLayer } from "./components/canvas/layers/graphLayer/GraphLayer";
 import { SelectionLayer } from "./components/canvas/layers/selectionLayer/SelectionLayer";
-import { SceneComponent } from "./components/canvas/scene/SceneComponent";
 import {
   GraphComponentConstructor,
   TGraphColorsPatch,
@@ -24,7 +22,8 @@ import type {
   GraphEventsDefinitions,
 } from "./graphEvents";
 import { scheduler } from "./lib/Scheduler";
-import { HitTest } from "./services/HitTest";
+import { Component } from "./lib/scene/Component";
+import { HitTest, hasLiveOwner } from "./services/HitTest";
 import { KeyboardService } from "./services/KeyboardService";
 import { Layer, LayerPublicProps } from "./services/Layer";
 import type { LayerConfig } from "./services/LayerConfig";
@@ -34,6 +33,7 @@ import { CameraService, getInitCameraState } from "./services/camera/CameraServi
 import type { TCameraState } from "./services/camera/CameraService";
 import { DragService } from "./services/drag";
 import { GraphEventDispatcher } from "./services/events/GraphEventDispatcher";
+import { observesEvent } from "./services/events/GraphEventListeners";
 import { PointerInput } from "./services/input/PointerInput";
 import { GraphScene } from "./services/scene/GraphScene";
 import { bindSceneRaises } from "./services/scene/sceneRaises";
@@ -68,7 +68,7 @@ export type TGraphConfig<Block extends TBlock = TBlock, Connection extends TConn
   layers?: LayerConfig[];
 };
 
-export type TGraphZoomTarget = "center" | TRect | TBlockId[] | GraphComponent[];
+export type TGraphZoomTarget = "center" | TRect | TBlockId[] | Component[];
 
 export enum GraphState {
   INIT,
@@ -109,6 +109,12 @@ export class Graph {
 
   protected readonly cursorLayer: CursorLayer;
 
+  public getBlockComponent(id: TBlockId) {
+    const model = this.blocks.getBlockState(id);
+    const view = model?.getViewComponent();
+    return model?.isAttached() && view?.isMounted() ? view : undefined;
+  }
+
   public getGraphCanvas() {
     return this.graphLayer.getCanvas();
   }
@@ -137,13 +143,15 @@ export class Graph {
 
   protected startRequested = false;
 
+  private readonly updateLayers = () => this.layers.update();
+
   /** Updates this graph's layers on each frame while the graph is started. */
   private readonly frameTask = {
     performUpdate: (): void => {
       if (this.scene.pendingPresentation) return;
       const contentRevision = this.scene.contentRevision;
-      this.layers.update();
-      this.scene.update(contentRevision);
+      this.graphLayer.prepareModels();
+      this.scene.update(contentRevision, this.updateLayers);
     },
   };
 
@@ -242,7 +250,7 @@ export class Graph {
    *
    * - If target is rectangle, it will be zoomed({@link PublicGraphApi.zoomToRect}) to the rectangle and returns true.
    * - If target is array of block ids, it will be zoomed({@link PublicGraphApi.zoomToBlocks}) to the blocks, if at least one block is found, returns true, otherwise returns false.
-   * - If target is array of {@link GraphComponent} instances, it will be zoomed({@link PublicGraphApi.zoomToElements}) to the rect containing all components and returns true.
+   * - If target is array of {@link Component} instances, it will be zoomed({@link PublicGraphApi.zoomToElements}) to the rect containing all components and returns true.
    * - If target is center, it will be zoomed({@link PublicGraphApi.zoomToViewPort}) to the center and returns true.
    *
    * @example
@@ -263,7 +271,7 @@ export class Graph {
       return true;
     }
     if (Array.isArray(target)) {
-      if (target.every((item) => item instanceof GraphComponent)) {
+      if (target.every((item) => item instanceof Component)) {
         return this.api.zoomToElements(target, config);
       }
       if (target.every((item) => typeof item === "string" || typeof item === "number")) {
@@ -290,15 +298,15 @@ export class Graph {
 
   /**
    * Returns the topmost element at a world-space point that pointer events reach: components transparent to events
-   * (`GraphComponent.transparentToEvents`) are skipped. PointerInput targets the pointer with it.
+   * (`Component.transparentToEvents`) are skipped. PointerInput targets the pointer with it.
    */
   public getElementOverPoint<T extends GraphComponentConstructor>(
     point: TPoint | CameraPoint,
     filter?: T[]
   ): InstanceType<T> | undefined {
     for (const item of this.getElementsOverPoint(point, filter)) {
-      const component: unknown = item;
-      if (!(component instanceof GraphComponent) || !component.isTransparentToEvents()) return item;
+      const component = item;
+      if (!component.isTransparentToEvents()) return item;
     }
     return undefined;
   }
@@ -326,13 +334,13 @@ export class Graph {
 
   /**
    * Returns the elements whose hit boxes meet a world rect, without the scene components the current level does not
-   * hit (`SceneComponent.isHitOnLevel`: a stock anchor at the minimalistic level, or at the detailed level without an
+   * hit (`Component.isHitOnLevel`: a stock anchor at the minimalistic level, or at the detailed level without an
    * HTML view), as points leave them out.
    */
   public getElementsOverRect<T extends GraphComponentConstructor>(rect: TRect, filter?: T[]): InstanceType<T>[] {
     const level = this.scene.$level.peek();
     return this.getComponentsOverRect(rect, filter).filter(
-      (item) => !(item instanceof SceneComponent) || item.isHitOnLevel(level)
+      (item) => hasLiveOwner(item) && item.isHitOnLevel(level)
     ) as InstanceType<T>[];
   }
 
@@ -412,6 +420,19 @@ export class Graph {
     options?: GraphEventPhaseOptions | boolean
   ): void {
     this.eventDispatcher.off(type, listener, options);
+  }
+
+  // An overridden dispatch method can observe events without registering a listener.
+  private static readonly emitGraphEvent = Graph.prototype.emit;
+  private static readonly executeAction = Graph.prototype.executеDefaultEventAction;
+
+  /** @internal Recheck every dispatch. An earlier listener can add a new observer mid-drag. */
+  public [observesEvent](type: GraphEventName): boolean {
+    return (
+      this.emit !== Graph.emitGraphEvent ||
+      this.executеDefaultEventAction !== Graph.executeAction ||
+      this.eventDispatcher.observes(type)
+    );
   }
 
   public emit<K extends keyof GraphEventsDefinitions>(
@@ -602,6 +623,10 @@ export class Graph {
   }
 
   public unmount() {
+    this.scene.runtime.releaseBatch(() => this.releaseGraph());
+  }
+
+  private releaseGraph() {
     try {
       this.detach();
     } finally {

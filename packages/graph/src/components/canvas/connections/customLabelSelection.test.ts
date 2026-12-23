@@ -54,15 +54,7 @@ describe.each([true, false])("selected-only custom labels with viewport culling 
 
   afterEach(() => graph?.unmount());
 
-  /** Culling prepares every connection before the layer paints; without it a parent paints before its children update. */
-  function settle(text: jest.Mock): void {
-    frame();
-    if (enabled) return;
-    // The first frame paints the previous label; the second one shows the update.
-    text.mockClear();
-    frame();
-  }
-
+  // In both modes the first paint follows the final label geometry.
   it("prepares selected-only bounds before the first paint and updates them while the line stays offscreen", () => {
     const { view, text } = mount("label");
     expect(view.isInViewport()).toBe(false);
@@ -70,7 +62,7 @@ describe.each([true, false])("selected-only custom labels with viewport culling 
     expect(graph.getElementOverPoint({ x: 180, y: 790 }, [BlockConnection])).toBeUndefined();
 
     graph.api.selectConnections(["connection"], true);
-    settle(text);
+    frame();
 
     expect(view.isInViewport()).toBe(true);
     expect(text).toHaveBeenLastCalledWith("label", 178, 786);
@@ -78,7 +70,7 @@ describe.each([true, false])("selected-only custom labels with viewport culling 
     text.mockClear();
 
     graph.api.selectConnections(["connection"], false);
-    settle(text);
+    frame();
 
     expect(view.isInViewport()).toBe(false);
     expect(text).not.toHaveBeenCalled();
@@ -93,7 +85,7 @@ describe.each([true, false])("selected-only custom labels with viewport culling 
     expect(text).not.toHaveBeenCalled();
 
     graph.api.updateConnection("connection", { label: "longerlabel" });
-    settle(text);
+    frame();
 
     expect(view.isInViewport()).toBe(true);
     expect(text).toHaveBeenLastCalledWith("longerlabel", 172, 786);
@@ -101,7 +93,7 @@ describe.each([true, false])("selected-only custom labels with viewport culling 
     text.mockClear();
 
     graph.api.updateConnection("connection", { label: undefined });
-    settle(text);
+    frame();
 
     expect(view.isInViewport()).toBe(false);
     expect(text).not.toHaveBeenCalled();

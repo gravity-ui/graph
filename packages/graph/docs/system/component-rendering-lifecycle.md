@@ -1,5 +1,9 @@
 # Component Rendering and Lifecycle Integration
 
+> **Earlier component tree.** This page describes the previous lifecycle. For the current hooks, state,
+> scene scheduling and examples, use [Migrating custom components](../migration-guides/scene-components.md)
+> and [Block component](../components/block-component.md).
+
 This document provides a comprehensive view of how the component lifecycle, rendering mechanism, and scheduler system work together to create the complete rendering pipeline.
 
 ## Architectural Overview

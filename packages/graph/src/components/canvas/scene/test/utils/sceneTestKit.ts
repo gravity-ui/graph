@@ -2,21 +2,20 @@
 import { signal } from "@preact/signals-core";
 import type { Signal } from "@preact/signals-core";
 
-import { Component } from "../../../../../lib/Component";
-import type { ChildDescriptor } from "../../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../../lib/Scheduler";
+import { Component } from "../../../../../lib/scene/Component";
+import type { ComponentProps, TSceneParent } from "../../../../../lib/scene/Component";
+import { GraphComponent } from "../../../../../lib/scene/GraphComponent";
+import type { ChildDescriptor } from "../../../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../../../lib/scene/types";
 import { Layer } from "../../../../../services/Layer";
 import type { LayerProps } from "../../../../../services/Layer";
 import type { TPoint } from "../../../../../utils/types/shapes";
-import type { TGraphComponentProps } from "../../../GraphComponent";
-import { SceneComponent } from "../../SceneComponent";
-import type { TSceneParent } from "../../SceneComponent";
 
 export type TBoxSource = { x: Signal<number>; title: Signal<string> };
 type TBoxState = { title: string };
-export type TBoxProps = TGraphComponentProps & { id: string; source: TBoxSource; zIndex?: number; dots?: number };
-export type TBoxDotProps = TGraphComponentProps & { id: string; index: number };
+export type TBoxProps = ComponentProps & { id: string; source: TBoxSource; zIndex?: number; dots?: number };
+export type TBoxDotProps = ComponentProps & { id: string; index: number };
 
 export function boxSource(title = "box", x = 0): TBoxSource {
   return { x: signal(x), title: signal(title) };
@@ -34,7 +33,7 @@ function isDotHost(value: unknown): value is TDotHost {
 }
 
 /** A child element of a Box: a dot at the box's right edge, 10 units apart per index. */
-export class BoxDot extends SceneComponent<TBoxDotProps> {
+export class BoxDot extends Component<TBoxDotProps> {
   public static override entityType = "dot";
 
   public getEntityId(): string {
@@ -57,7 +56,7 @@ export class BoxDot extends SceneComponent<TBoxDotProps> {
 }
 
 /** A scene component for tests: a 100 x 50 body and a title, with a signal-driven origin and title. */
-export class Box extends SceneComponent<TBoxProps, TBoxState> {
+export class Box extends GraphComponent<TBoxProps, TBoxState> {
   public static override entityType = "box";
 
   /** How many times the level methods ran (counted in `minimalistic`). */
@@ -70,25 +69,26 @@ export class Box extends SceneComponent<TBoxProps, TBoxState> {
     const offTitle = source.title.subscribe((title) => {
       if (title !== this.getState().title) this.setState({ title });
     });
-    const offPosition = source.x.subscribe((x) => this.setHitBox(x, 0, x + 100, 50));
+    const offPosition = source.x.subscribe((x) => {
+      this.setHitBox(x, 0, x + 100, 50);
+      this.performRender();
+    });
     this.unbind = () => {
       offTitle();
       offPosition();
     };
   }
 
-  protected override propsChanged(next: TBoxProps): void {
-    super.propsChanged(next);
-    if (next.source !== this.props.source) this.follow(next.source);
+  protected override layout(prev: import("../../../../../lib/scene/Component").ChildInputs<TBoxState, TBoxProps>) {
+    if (prev.props.source !== this.props.source) this.follow(this.props.source);
   }
-
-  protected override shouldUpdateScene(_props: TBoxProps, state: TBoxState): boolean {
-    return state.title !== this.state.title;
+  protected override shouldRebuildDrawing(
+    prev: import("../../../../../lib/scene/Component").ChildInputs<TBoxState, TBoxProps>
+  ): boolean {
+    return prev.state.title !== this.state.title;
   }
-
-  protected override unmount(): void {
+  protected override onUnmount(): void {
     this.unbind?.();
-    super.unmount();
   }
 
   public getEntityId(): string {
@@ -103,8 +103,7 @@ export class Box extends SceneComponent<TBoxProps, TBoxState> {
     this.invalidate();
   }
 
-  protected willMount(): void {
-    super.willMount();
+  protected onMount(): void {
     this.follow(this.props.source);
   }
 
@@ -146,11 +145,9 @@ export class Box extends SceneComponent<TBoxProps, TBoxState> {
 }
 
 class TestContainer extends Component<{ children: ChildDescriptor[] }> {
-  protected propsChanged(next: { children: ChildDescriptor[] }): void {
-    this.shouldUpdateChildren = true;
-    super.propsChanged(next);
+  protected override usesSceneLevels() {
+    return false;
   }
-
   protected updateChildren(): ChildDescriptor[] {
     return this.props.children;
   }
@@ -158,12 +155,13 @@ class TestContainer extends Component<{ children: ChildDescriptor[] }> {
 
 /** A layer whose children are given as props; `setProps({ children })` reconciles them. */
 export class TestLayer extends Layer<LayerProps & { children: ChildDescriptor[] }> {
-  protected propsChanged(next: LayerProps & { children: ChildDescriptor[] }): void {
-    this.shouldUpdateChildren = true;
-    super.propsChanged(next);
+  private host?: TestContainer;
+  protected override afterInit() {
+    super.afterInit();
+    this.host = this.mountComponent(TestContainer.create({ children: this.props.children }));
   }
-
-  protected updateChildren(): ChildDescriptor[] {
-    return [TestContainer.create({ children: this.props.children })];
+  protected override propsChanged(next: LayerProps & { children: ChildDescriptor[] }) {
+    super.propsChanged(next);
+    this.host?.setProps({ children: next.children });
   }
 }

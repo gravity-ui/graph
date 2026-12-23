@@ -1,1 +1,1 @@
-export * from "./SceneComponent";
+export { Component, type TSceneParent } from "../../../lib/scene/Component";

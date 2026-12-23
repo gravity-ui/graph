@@ -206,7 +206,7 @@ Constants control the sizing, spacing, and other numerical values used throughou
 | Constant | Default | Description |
 |----------|---------|-------------|
 | `SCALES` | `[0.125, 0.225, 0.7]` | Scale thresholds of the levels of detail (`graph.scene.$level`) with the default strategy: the scene level is minimalistic below the second value, schematic from it and detailed from the third. The default block title shows from the first value. |
-| `DEFAULT_Z_INDEX` | `200` | Scene bucket of block elements; the theme raises a selected or dragged block by 1. Also the tree z-index of a `LegacyCanvasBlock` |
+| `DEFAULT_Z_INDEX` | `200` | Scene bucket of block elements; the theme raises a selected or dragged block by 1. |
 | `HEAD_HEIGHT` | `64` | Height of the block header section |
 | `BODY_PADDING` | `24` | Padding inside block body |
 | `WIDTH` | `200` | Default block width |

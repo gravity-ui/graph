@@ -362,6 +362,9 @@ async function setup(options: {
   renderer?: "canvas" | "webgl";
   effect?: TEffect;
 }) {
+  if (exportsOf.ComponentRuntime && !exportsOf.LegacyCanvasBlock) {
+    throw new Error("This comparison needs imperative blocks. Use the scene benchmark for current components.");
+  }
   if (options.noopCanvas) {
     const proto = CanvasRenderingContext2D.prototype as unknown as Record<string, unknown>;
     for (const method of ["fill", "stroke", "fillRect", "strokeRect", "roundRect", "arc", "fillText", "clearRect"]) {

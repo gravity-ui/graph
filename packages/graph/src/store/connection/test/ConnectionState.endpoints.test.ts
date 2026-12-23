@@ -9,8 +9,7 @@ import type { ConnectionState, TConnection } from "../ConnectionState";
 
 /**
  * Task 3y: `$sourceBlock`, `$targetBlock` and `$hidden` follow the block state the endpoint's component is bound to.
- * A block removed and added back with its id before a frame keeps its component, which binds to the new state; the
- * endpoints then name the new state, for block ports and anchor ports.
+ * The endpoints follow the new owner after re-adding a block with the same id, for both block and anchor ports.
  */
 
 /** Schematic: stock anchors are created and own their ports. */
@@ -90,6 +89,28 @@ describe("connection endpoints follow the block state their component is bound t
     graph.unmount();
   });
 
+  it.each([NEAR, FAR])("drops a removed port and keeps a waiting connection at scale %s", (scale) => {
+    start(scale);
+    const state = connection("anchors");
+    const model = blockState("a");
+    const port = state.$sourcePortState.peek();
+    watch(state);
+    expect(state.$sourceBlock.peek() === model).toBe(true);
+    expect(model.getAnchorData("in")).toBeDefined();
+    graph.api.updateBlock({ id: "a", anchors: [anchor("a", "IN")] });
+    graph.api.updateBlock({ id: "a", name: "Waiting" });
+    frames(1);
+    expect(port.owner === undefined).toBe(true);
+    expect(port.lookup).toBe(true);
+    expect(state.$sourceBlock.peek() === undefined).toBe(true);
+    graph.api.updateBlock({ id: "a", anchors: [anchor("a", "IN"), anchor("a", "OUT")] });
+    frames(1);
+    expect(state.$sourcePortState.peek() === port).toBe(true);
+    expect(state.$sourceBlock.peek() === model).toBe(true);
+    expect(port.lookup).toBe(false);
+    if (scale === NEAR) expect(model.getViewComponent()?.getAnchor("out") === port.owner).toBe(true);
+  });
+
   describe.each([
     ["schematic, the anchors own their ports, no frame between", NEAR, false],
     ["minimalistic, the blocks own the anchor ports, no frame between", FAR, false],
@@ -144,11 +165,13 @@ describe("connection endpoints follow the block state their component is bound t
     const state = connection(BY_ANCHORS.id as string);
     watch(state);
     const port = state.$sourcePortState.value;
-    expect(port.component instanceof Anchor).toBe(true);
+    const previous = port.component;
+    expect(previous).toBeInstanceOf(Anchor);
     readdBlocks();
     frames();
-    // The same anchor component owns the port, bound to the anchor state of the new block state.
-    expect(port.component instanceof Anchor).toBe(true);
+    // The port survives because the connection still observes it. Its new owner is a fresh scene child.
+    expect(port.component).toBeInstanceOf(Anchor);
+    expect(port.component).not.toBe(previous);
     expect(state.$sourceBlock.value === blockState("a")).toBe(true);
   });
 

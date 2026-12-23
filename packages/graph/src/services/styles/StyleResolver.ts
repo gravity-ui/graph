@@ -108,6 +108,14 @@ export class StyleResolver {
         this.deps.sheet.releaseClass(target);
         throw error;
       }
+      // A synchronous rule or store observer may already have published this signature.
+      const nested = this.rows.get(signature);
+      if (nested) {
+        nested.refs++;
+        this.deps.store.freeStyle(row.styleId);
+        this.deps.sheet.releaseClass(target);
+        return nested.styleId;
+      }
       this.rows.set(signature, row);
       this.rowsById.set(row.styleId, row);
     }
@@ -196,6 +204,10 @@ export class StyleResolver {
     if (targetId === undefined) {
       targetId = this.nextTargetId++;
       this.targetIds.set(target, targetId);
+    }
+    if (!tags.size) return `${targetId}|`;
+    if (tags.size === 1) {
+      for (const [tag, value] of tags) return `${targetId}|${tag.id}=${JSON.stringify(value)}`;
     }
     const entries = [...tags]
       .sort(([a], [b]) => a.id - b.id)

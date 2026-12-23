@@ -5,8 +5,8 @@ import { storiesSettings } from "./definitions";
 class VerticalBlock extends Block {
   public override getConnectionPoint(direction: "in" | "out"): TPoint {
     return {
-      x: (this.state.x + this.state.width / 2) | 0,
-      y: this.state.y + (direction === "out" ? this.state.height : 0),
+      x: (this.model.x + this.model.width / 2) | 0,
+      y: this.model.y + (direction === "out" ? this.model.height : 0),
     };
   }
 }

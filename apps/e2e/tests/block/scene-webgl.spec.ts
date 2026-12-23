@@ -91,7 +91,7 @@ async function anchorPoint(page: Page, blockId: string, anchorId: string): Promi
     ({ block, anchor }) => {
       const component = window.graph.rootStore.blocksList.getBlockState(block)?.getViewComponent();
       if (!component) throw new Error(`no block ${block}`);
-      return component.getAnchorPort(anchor).getPoint();
+      return component.requireAnchorPort(anchor).getPoint();
     },
     { block: blockId, anchor: anchorId }
   );

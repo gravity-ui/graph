@@ -1,5 +1,8 @@
 # Migrating from Gravity Graph 1.x to 2.x
 
+> **Updating a custom component?** Follow [Migrating custom components](scene-components.md) for the current API.
+> It covers changes since the earlier v2 component tree, including removal of `AnchorState` and `LegacyCanvasBlock`.
+
 This guide collects changes that applications need when moving to v2. It grows
 alongside the v2 implementation; entries below describe implemented changes.
 The temporary branch and release process is documented separately in
@@ -24,22 +27,22 @@ The temporary branch and release process is documented separately in
 - Create graph `layers` entries with `layerConfig(Layer, props)` instead of `[Layer, props]` tuples.
 - Use `graph.removeLayer(layer)` to destroy a layer; `graph.detachLayer(layer)` only detaches it, and `graph.attachLayer(layer)` returns it to the graph.
 - Remove calls to `graph.scheduler.start()` / `stop()`: the frame loop runs while work is registered, and `graph.start()` / `graph.stop()` affect only that graph.
-- Drive roots you mount yourself with `Component.update(root)`; the graph updates only its own layers.
+- For a standalone `Scene`, pass a descriptor to `scene.mount` and drive updates with `scene.flush()`.
 - Replace `NewBlockLayer` with `DuplicateBlockLayer` from `@gravity-ui/graph-duplicate-block`, rename its events and remove the `canDuplicateBlocks` setting.
 - Drop `position: relative` workarounds on vanilla graph roots if you added them only for the graph: `attach()` now makes a static root the containing block of its layers.
 - Import `MultipointConnection` from `@gravity-ui/graph`; `@gravity-ui/graph-react` no longer re-exports it or installs `elkjs`.
-- Canvas components are culled by the viewport: check custom components against [Viewport culling and the component lifecycle](#viewport-culling-and-the-component-lifecycle) — veto painting with `isRenderAllowed()`, request updates for external changes, report bounds before painting, react to leaving the viewport with `viewportChanged()`, and set `culling` on screen-space layers.
+- For scene views, use [component hooks and level methods](scene-components.md). A layer can own a scene root with `this.mountComponent` inside `afterInit`.
 - Replace `CanvasBlock.state.selected`, `BlockState.selected` and `BlockState.$selected` with `block.isSelected()` or `blockState.isSelected()` for a synchronous read. Subscribe to `graph.selectionService.$selection` for committed changes. Use `blocks-selection-change` for the proposed change and cancellation. Selection alone no longer triggers block `onChange` or `stateChanged`.
-- Style selection with `selectedTag`. For [custom block geometry](../components/block-component.md) that depends on selection, set `static override readonly selectionAffectsPrimitives: boolean = true` and read `this.isSelected()`. The flag now defaults to false.
+- Style selection with `selectedTag`. For [custom block geometry](../components/block-component.md) that depends on selection, declare `static override geometryTags = [selectedTag]` and read `this.isSelected()`.
 - Replace `BaseConnection.state.selected` and `ConnectionState.$selected` with `this.isSelected()` in connection components or `connectionState.isSelected()` in application code. In a line class, use `this.connection.isSelected()` or `withInteraction()`. For selection-only changes, use [selection events or signals](../connections/canvas-connection-system.md#advanced-connection-features) in place of component `onChange` or `stateChanged`.
-- Selection lives outside `TBlock` and `TConnection` data. Old snapshots with a `selected` field select nothing. Anchor selection stays in `graph.api.setAnchorSelection()` and `AnchorState.$selected`.
-- The built-in canvas `Anchor` no longer stores `state.selected`. Read `anchor.connectedState.$selected.peek()` for the current value or style the ring with `selectedTag`. Custom anchor subclasses still receive `state.selected`, now optional in the shared TypeScript type.
+- Selection lives outside `TBlock` and `TConnection` data. Old snapshots with a `selected` field select nothing.
+- For anchors, use `graph.api.setAnchorSelection` and `blockState.isAnchorSelected(id)`. Style the ring with `selectedTag`.
 - Anchor selection and anchor tags use block-qualified ids, `anchorEntityId(blockId, anchorId)`: selecting or hovering anchor `"out"` of one block no longer marks every block's `"out"`. Code that passes bare anchor ids to `graph.selectionService.select("anchor", …)` or `anchorSelectionBucket`, reads them from `$selection.get("anchor")` or `selectedTag`/`hoveredTag` members, writes anchor tags or calls `explain("anchor", …)`, or reads `Anchor.getEntityId()`, switches to `anchorEntityId()` / `parseAnchorEntityId()` (see [Anchor entity IDs](../components/anchors.md#anchor-entity-ids)). `anchorSelectionBucket` is typed `SingleSelectionBucket<string, AnchorState>`. `graph.api.setAnchorSelection(blockId, anchorId, selected)`, `AnchorState.$selected`, `BlockState.$selectedAnchors` and the `block-anchor-selection-change` payload are unchanged (the payload now names the right block when anchor ids repeat).
 - In Jest, do not deep-compare live components with `toMatchObject` or another deep subset matcher: the scene's signal graph is reachable from every component, and the traversal can take minutes. Compare components by identity (`toBe`) or compare their ids.
-- `BlockConnection` subclasses: per-frame hooks no longer run (see [Retained components](#retained-components-connections-outside-the-frame-walk)). `static detached` of v2 pre-releases is now `static override readonly mode`, `"retained"` or `"immediate"`.
-- Custom canvas blocks: `Block` draws through `graph.scene` now and its render members are gone. Port the look to level methods (`schematic`, `detailed`) and states to tags and rules, or extend `LegacyCanvasBlock` for one release (see [Blocks in the scene](#blocks-in-the-scene)).
+- Use `BlockConnection` for scene connections and a layer for imperative Canvas drawing.
+- Port [custom blocks](scene-components.md#port-a-block) to level methods and tags. `LegacyCanvasBlock` has been removed.
 - Block order and hit-testing follow the scene: blocks are in bucket 200 (201 while selected or dragged), so a layer component hit above blocks needs a `zIndex` of at least 201, and anchors are hit in their block's order.
-- Anchors are not drawn or hit at the minimalistic level and are created lazily: guard `AnchorState.getViewComponent()`, read anchor positions from their ports, and expect the `Block` as the owner of an anchor port until its component exists (see [Anchors](#anchors)).
+- Stock anchors are lazy. Guard `block.getAnchor(id)`, read positions from ports and use [`options.lod`](scene-components.md#choose-when-to-create-anchors) for early logical mounting.
 - Replace `renderAnchor` overrides by `getAnchorClass`; move evented areas to child components; read
   `isRenderDelegated()` instead of `hidden` (see [Blocks in the scene](#blocks-in-the-scene)).
 - Check block listeners of `pointerenter` and `pointerleave`: they now hear their anchors' and children's hover events
@@ -191,7 +194,7 @@ anchors undraggable even when no connection layer was mounted.
 
 **Props.** `ConnectionLayer`'s `isConnectionAllowed(sourceState)` becomes
 `canStart({ sourcePort, sourceComponent, event })`; narrow `sourceComponent` with `instanceof Anchor` /
-`instanceof CanvasBlock` and read its `connectedState` to reach the `AnchorState` / `BlockState`. The new `isConnectionAllowed({ sourcePort, targetPort })` rejects targets.
+`instanceof CanvasBlock` and read `sourceComponent.model` for the applied anchor or block data. The new `isConnectionAllowed({ sourcePort, targetPort })` rejects targets.
 `createIcon`, `point`, `drawLine` and `searchRadius` are unchanged. `lineWidth` and `lineDash`, previously declared
 by `PortConnectionLayer` but ignored, now style the default preview line.
 
@@ -573,7 +576,7 @@ import { CanvasBlock, type TBlock } from "@gravity-ui/graph";
 type MyBlock = TBlock<{ description: string }>;
 class CustomBlock extends CanvasBlock<MyBlock> {
   getDescription() {
-    return this.state.meta?.description;
+    return this.model.meta?.description;
   }
 }
 ```
@@ -658,7 +661,7 @@ Use these names in `GraphCanvas` props and `useGraphEvents`:
 ## Component factories, descriptors and refs
 
 `create` infers props and callback-ref instances from the concrete component
-class. `Component.mount(CustomComponent, props)` returns `CustomComponent`.
+class. `scene.mount(CustomComponent.create(props))` returns `CustomComponent`.
 Pass props when the constructor requires fields; omitting them is allowed only
 when `{}` satisfies its props type or the constructor accepts no props argument.
 Omitted arguments preserve custom constructor defaults. When a defaulted props
@@ -686,7 +689,7 @@ Use `ComponentDescriptor<typeof Label>` for a concrete descriptor and
 through `create`; manually constructed descriptor objects and spread copies are no
 longer accepted. Descriptor fields and their exposed props are readonly; create a
 new descriptor to change its class, props or ref.
-String refs are typed as optional `CoreComponent` instances and are cleared when
+String refs are typed as optional `Component` instances and are cleared when
 the child is removed or replaced. Declare specific optional refs on your subclass
 when you need its concrete type, or use a callback ref.
 
@@ -754,7 +757,7 @@ service.
 
 The graph source, unit tests and declaration build now use permanent `strict: true`.
 Lookup results and canvas views retain their availability in published declarations:
-`ConnectionState.getViewComponent()` and `AnchorState.getViewComponent()` can return
+`ConnectionState.getViewComponent()` and `block.getAnchor(id)` can return
 `undefined`. `BlockState.getSelectedAnchor()` is also absent when no anchor is selected. Guard these results before use. `ConnectionState.id` and the ID
 in its JSON snapshot are always present; `TConnection.id` remains optional input.
 `BlockState<T>.asTBlock()` / `asTBlockShallow()` and `ConnectionState<T>.toJSON()` /
@@ -985,114 +988,21 @@ In v2 the graph drives its layers:
 
 ## Viewport culling and the component lifecycle
 
-Every layer culls the canvas components it renders. A frame first prepares the components that are new or
-requested an update (data, children, geometry), then publishes which components are in the viewport, then
-paints them in z-order. Compared with v1:
-
-- A clean component outside the viewport receives no lifecycle calls at all: no `willIterate`, `didIterate`,
-  `willNotRender` or `render`. In v1 every component of a layer was iterated whenever anything in it updated.
-- A component that requested an update while outside the viewport is prepared and completes its frame without
-  painting (`willNotRender`, `didIterate`). A clean visible component prepares right before its own paint, after
-  visibility was published.
-- A component outside the viewport is no longer painted once when it mounts: setup done in `render()` or
-  `willRender()` happens when it first enters the viewport.
-- Children are reconciled before the component's own `render()`, and children added from `render()` are painted
-  from the next frame.
-
-| v1 pattern | v2 replacement |
-|---|---|
-| Override `isVisible()` to stop painting | Override `isRenderAllowed()`. `isVisible()` is only a query now; overriding it does not stop painting. For connections `isRenderAllowed()` also hides the line and arrow; state and props changes re-evaluate it, other changes call `invalidateLine()`. |
-| Read external state in `willIterate()` | Subscribe to the source and call `performRender()` (or `setState` / `setProps`); for connection geometry call `updateGeometry()`. Offscreen components are not iterated, so polling never sees the change. |
-| Hide an overlay or release a resource in `willNotRender()` | Define `viewportChanged(inViewport)`; release everything in `unmount()`. |
-| Compute badges, labels or decorations while painting | Compute their geometry when data changes and include it in the bounds (`setCullingBounds()`, the hit box, or for connections `static geometry`, the line's `getBounds()`, `getAfterRenderBounds()` and `updateLabelGeometry()`). A component is culled by the bounds it reports. |
-| `batch.markDirty(connection)` after changing data used by `createPath()` | `connection.updateGeometry()` when the geometry or the line's `createPath()` reads that data: rebuilds the geometry, paths, bounds and hit testing together; `connection.invalidateLine()` when only the look reads it. `markDirty()` only rebuilds the batch chunk from the item's cached path. |
-| `isIterated()` as "updated in the last frame" | In a culled layer it means the component is attached in a branch that is walked. |
-| `CanvasBlock.isRendered()` as `shouldRender` | False outside the viewport: for a scene block, true while the scene draws it; for a `LegacyCanvasBlock`, `shouldRender && isVisible()` (see [Blocks in the scene](#blocks-in-the-scene)). |
-| Return `false` from `iterate()`, or set `shouldRenderChildren = false` in `render()`, to hide children in the same frame | In a culled layer only the component's preparation decides: set `shouldRenderChildren` (or return `false` from `prepareUpdate()`). A value changed while painting applies from the next frame, which the component requests itself; the value `iterate()` returns is ignored. |
-| A screen-space layer | Pass `culling: "screen"`; `"none"` walks every component without viewport culling. See [Layers](../rendering/layers.md). |
-| Mount a `Layer` as a child component | Layers are tree roots: add them with `graph.addLayer()`. A component that culls cannot become a child; a child layer must pass `culling: "none"`. Appended under a culled tree, it joins its parent's culling: the parent's viewport culls its components. |
-
-Three operations stay separate: `isRenderAllowed()` stops a component's own painting; `shouldRenderChildren = false`
-(or `false` from `prepareUpdate()`) stops walking its children; in a culled layer the value `iterate()` returns does not; a batch is
-drawn by the component that owns it (`BlockConnections`), so a traversal veto does not hide batched lines.
-`afterRender` hooks of Canvas batch items run only for items in the viewport. The Canvas compatibility label pass
-draws no labels while `BlockConnections` does not walk its children.
-
-A built-in connection's labels draw above its own line and arrow in the scene. Connections above it in scene order
-can cover those labels. A subclass can append scene label primitives with `appendSceneLabels()`. A subclass with
-custom Canvas hooks uses the compatibility batch, including its separate label pass. Override `renderLabelText()`
-to replace that batch's standard label, or `afterRender()` to draw after the connection's chunk.
-
-`BaseConnection.bBox` of a `BlockConnection` no longer includes the standard label; `getBBox()` still does.
-
-The Canvas compatibility batch groups items by grid cell instead of registration order (`connection.PATH2D_CHUNK_TILES`). Where
-two connections of one style overlap, the overlap may be composited twice instead of once, which changes those pixels
-for translucent colors and at anti-aliased crossings. `connection.PATH2D_CHUNK_SIZE` now defaults to 200 (it was 100).
-`BatchPath2DRenderer` is a `BatchScene`: its protected internals (`indexes`, `itemParams`, `getGroup`,
-`requestRender` and the `orderedPaths` cache) are removed; use `has()` to check registration.
-
-`TGraphConnectionsContext.labels` is required: a custom parent that hosts `BlockConnection` must provide a
-`ConnectionLabelRenderer`, as `BlockConnections` does. Call `super.appendSceneLabels()` from an override to keep
-the inherited labels. The base `BlockConnection.afterRender` hook has no default painter.
-
-The minimap draws block bodies without names. Scene blocks are drawn from their scene elements at the minimalistic
-level without text (see [Blocks in the scene](#blocks-in-the-scene)). For a `LegacyCanvasBlock` it calls
-`renderMinimalisticBlock(ctx, { text: false })`: an override of `renderMinimalisticBlock` or `renderSchematicView`
-follows this rule only if it accepts `options` and passes them on (or checks `options?.text` itself); an override that
-takes only `ctx` decides on its own what the minimap shows.
-
-`viewportCulling: false` turns viewport culling off: every component is walked (retained components are never walked), a
-graph component paints when the camera sees its hit box, and the Canvas compatibility batch draws every chunk. Its
-label pass draws labels whose rectangles meet the camera view. The scene culls built-in connections independently. The lifecycle rules shared with culling
-still apply (an offscreen component is not painted on mount; visibility is decided after preparation), so the
-switch rules out spatial culling only.
+Move scene logic to `onMount` and `didUpdate` and draw in level methods. See
+[component migration](scene-components.md) for standalone scenes, local state and early mounting.
+The runtime tracks component lifetime separately from presentation. Test for a live anchor before calling it
+and use the block's port to read geometry before mounting.
 
 ## Retained components: connections outside the frame walk
 
-A component class can declare `static override readonly mode = "retained"`. A retained component is still a child of its parent: the
-parent creates, updates and unmounts it, and it receives context. The frame does not walk it: it has no place in the
-layer's paint order or culling index and never receives `iterate()`, `render()`, `willRender()`, `didRender()`,
-`willNotRender()`, `didIterate()` or `viewportChanged()`. When its data changes (`setState()`, `setProps()`, context,
-`performRender()`), it is queued, and its layer applies the update before painting: `checkData()`
-(`propsChanged()`, `stateChanged()`), `willIterate()` (`willMount()` on the first update) and its children, which must
-be retained too. A layer with viewport culling applies these updates after preparing its other components; a layer
-without culling applies them before the walk and again right after a parent reconciles retained children. A component
-applies once per frame, and once more after each reconciliation by its parent in that frame; what it requests during
-its own update applies in the next frame.
-
-`BlockConnection` and its subclasses are retained by default. The scene draws built-in connections. The
-`BlockConnections` batch and its label pass draw connections with custom Canvas hooks. A connection updates its
-labels when state, props, geometry or label font size change. `BaseConnection` stays in the walk.
-
-| Pattern in a `BlockConnection` subclass | v2 replacement |
-|---|---|
-| Draw in `render()`, `willRender()` or `didRender()`, or animate every frame | Declare `static override readonly mode = "immediate"`: the class is walked and culled again, and only it pays for that. Or extend `BaseConnection`. |
-| Draw extra content | Prepare label bounds in `updateLabelGeometry()` and add scene primitives in `appendSceneLabels()`. For a custom Canvas label, override `renderLabelText()`. For other Canvas decoration, implement `afterRender(ctx)` and include its bounds in `getAfterRenderBounds()`. |
-| Read external state in `willIterate()` every frame | Subscribe to it and call `setState()`, or `updateGeometry()` for geometry inputs. |
-| Hide an overlay in `viewportChanged()` | Not called for retained components: check `isInViewport()` where you draw, or declare `static override readonly mode = "immediate"`. |
-| Read `connectionPoints`, `getBBox()` or `getGeometry()` right after moving a block or port | Endpoint moves are applied once per frame, before painting: read after the next frame, or call `updateGeometry()` first. The connection's hit box follows its geometry from the next frame too. |
-
-A retained component cannot cull: `setChildrenCulling` throws.
-
-In development builds (`process.env.NODE_ENV !== "production"`) a retained class that defines one of these per-frame
-hooks logs one warning. A retained connection keeps its store order for hit testing, `isIterated()` is true while
-`BlockConnections` walks its children, and `isInViewport()` compares its paint bounds with the layer's viewport.
-
-Earlier v2 pre-releases spelled the mode as a boolean:
-
-| Before | Now |
-|---|---|
-| `static detached = true` | `static override readonly mode = "retained"` |
-| `static detached = false` | `static override readonly mode = "immediate"` |
-
-The type is `TComponentMode`. `detached` is no longer read: a class that still declares it silently keeps its base's
-mode, and `static override detached` no longer compiles (TS4113).
+`BlockConnection` is a scene component. For custom routes, line styles and labels see
+[canvas connections](../connections/canvas-connection-system.md). Per-frame Canvas hooks belong in a layer.
 
 ## Blocks in the scene
 
 `CanvasBlock` (`Block`) and `Anchor` are scene components: `graph.scene` draws them on its canvas, with Canvas 2D or
-WebGL, from level methods that return primitives, and tags and rules style them. `GraphLayer` stays their parent and
-keeps events, hit-testing, drags and the camera. Built-in connections share the scene canvas. See
+WebGL, from level methods that return primitives, and tags and rules style them. Blocks own their children.
+The graph routes input and schedules updates. Built-in connections share the scene canvas. See
 [Block component](../components/block-component.md), [Anchors](../components/anchors.md), [Scene](../system/scene.md)
 and [Tags and styles](../system/tags-and-styles.md).
 
@@ -1100,7 +1010,7 @@ and [Tags and styles](../system/tags-and-styles.md).
 
 | v1 member of `Block` | v2 |
 |---|---|
-| `render()`, `renderBody(ctx)`, `renderSchematicView(ctx, options)`, `renderMinimalisticBlock(ctx, options)`, `renderDetailedView(ctx)`, `renderStroke(color)`, `renderText(text, ctx, options)` | Level methods `schematic()`, `detailed()` and, when it differs, `minimalistic()`, which return primitives; states as tags and rules on parts. Or extend `LegacyCanvasBlock` for one release. |
+| `render()`, `renderBody(ctx)`, `renderSchematicView(ctx, options)`, `renderMinimalisticBlock(ctx, options)`, `renderDetailedView(ctx)`, `renderStroke(color)`, `renderText(text, ctx, options)` | Level methods `schematic()`, `detailed()` and, when it differs, `minimalistic()`, which return primitives; states as tags and rules on parts. For imperative drawing use a layer. |
 | `willRender()` override, `shouldRenderText` | The title's `minScale` (`block.SCALES[0]`); `minScale` / `maxScale` on your own primitives. |
 | `calcZIndex()`, `raiseBlock()`, the selection raise in `stateChanged()`, `getRenderIndex()` | Scene raises: the theme's `raise: 1` while selected or dragged, and a new scene order on selection and on drag start. |
 | `shouldRenderHtml`, `raised`, `updateViewState()`, `didIterate()` | Removed. React containers read `$viewState`. |
@@ -1116,48 +1026,10 @@ and [Tags and styles](../system/tags-and-styles.md).
 `border` (see [Anchors](#anchors)). The theme rules have new parts: a block's `halo` and `badge` (hidden), an anchor's
 `border` (the ring).
 
-### `LegacyCanvasBlock`: one release to port
+### Imperative blocks
 
-To keep a v1 block's imperative look for one release, switch the base class and keep the overrides:
-
-```diff
-- import { CanvasBlock } from "@gravity-ui/graph";
-+ import { LegacyCanvasBlock } from "@gravity-ui/graph";
-
-- class MyBlock extends CanvasBlock {
-+ class MyBlock extends LegacyCanvasBlock {
-    public override renderSchematicView(ctx: CanvasRenderingContext2D): void {
-      // unchanged
-    }
-  }
-```
-
-`LegacyCanvasBlock` is deprecated. It draws on `GraphLayer` below the scene canvas, including its blocks and
-built-in connections. Its element takes tags and styles (bucket, hit order, and the dim and opacity its anchors
-inherit). The body uses imperative drawing. It is hit in scene order, so its visual stacking and hit order can
-differ where a scene primitive covers it. Its anchors draw in the scene. In development builds a `CanvasBlock` subclass that still defines one of the
-removed render members logs one warning per class. A block whose children draw in `render()` must extend
-`LegacyCanvasBlock` too: children of a retained component must be retained, or mounting them throws.
-
-Port a block by moving its drawing into level methods:
-
-```diff
-- class StatusBlock extends CanvasBlock {
--   protected renderBody(ctx: CanvasRenderingContext2D): void {
--     ctx.fillStyle = this.state.meta?.failed ? "#d32f2f" : this.context.colors.block.background;
--     ctx.fillRect(this.state.x, this.state.y, this.state.width, this.state.height);
--   }
-- }
-+ // The default Block, no subclass: the state is a tag, the look a rule on its body part.
-+ const failedTag = defineTag("failed");
-+ graph.scene.styles.add([
-+   { target: CanvasBlock, tags: [failedTag], style: { parts: { body: { color: "#d32f2f" } } } },
-+ ]);
-+ graph.scene.tags.set(failedTag, { block: ["b3"] });
-```
-
-A look that needs more structure is a subclass with `schematic()` (and `detailed()` when it differs), with
-coordinates relative to the block's origin; see [Block component](../components/block-component.md#level-methods).
+Replace `LegacyCanvasBlock` with `Block` and return local primitives from level methods.
+For a separate canvas, use a layer. See [the porting example](scene-components.md#port-a-block).
 
 ### Order and hit-testing
 
@@ -1183,11 +1055,11 @@ mounted container gets its rank in the next frame.
   under it is hit, so gestures that start on an anchor (connection creation, anchor selection, hover) start from the
   schematic level on.
 - **Lazy components.** A block creates its anchor components once the camera shows it on a level of its anchor
-  classes' `CREATION_LEVELS` (schematic and detailed for `Anchor`). Until then `AnchorState.getViewComponent()` is
-  `undefined` (it is reactive through `$viewComponentReady`),
+  classes' `CREATION_LEVELS` (schematic and detailed for `Anchor`). Until then `block.getAnchor(id)` is
+  `undefined`,
   the anchor port's `owner` is the `Block` (check `instanceof Anchor` on port owners with care), and
   `getElementsOverPoint` / `getElementsOverRect` and `$selectedComponents` return created anchors only. Read anchor
-  positions from the port (`block.getAnchorPort(anchorId).getPoint()`), not from
+  positions from the port (`block.getAnchorPort(anchorId)?.getPoint()`), not from
   `getViewComponent().getPosition()`. Override `Block.shouldCreateAnchors()` to create them on other terms.
 - **Look.** The selected anchor keeps its ring: the ring is the `border` part, hidden by the theme and shown by
   `selectedTag`. Hover is the theme's `hoveredTag` rule, which scales the hovered anchor's dot and ring by 1.8. Restyle
@@ -1212,62 +1084,15 @@ its port and the class's `SIZE` and `LINE_WIDTH`, keyed by the anchor's id:
 + }
 ```
 
-An anchor with props of its own (a shape, data types, a muted flag) becomes an anchor class that reads its block:
-
-- A shape prop becomes one class per shape, chosen from the block's data (`this.state.meta`).
-- The anchor can read block data through `this.connectedState.block` or local state on its parent component.
-  If its look depends on a parent field, call `invalidateChildren()` in the block when that field changes.
-- What code outside the look reads (connection validation reading `isGraphEndpoint` or `dataTypes`) becomes a method
-  of the anchor class that reads its block's data (`this.connectedState.block`, or the parent block component).
-- A state such as muted becomes a tag with a style rule.
-- A per-block size getter that returns a constant (an `anchorSize` of 16) becomes the class's `SIZE`. A size that
-  differs per block needs one class per size.
-- A key with the anchor's index (`${id}/${index}`) only changed component identity. The key is the anchor's id now,
-  and development builds report two anchors with one id.
-
-```typescript
-import { Anchor, CanvasBlock, defineTag } from "@gravity-ui/graph";
-import type { Graph, TAnchor, TAnchorClass, TBlock, TScenePrimitive } from "@gravity-ui/graph";
-
-declare const graph: Graph;
-
-type TStepMeta = { anchors?: Record<string, { stream?: boolean; dataTypes?: string[] }> };
-
-/** The anchors of a step: 16 world units, their data types read from the block's data. */
-class StepAnchor extends Anchor {
-  public static override SIZE = 16;
-
-  /** For connection validation: read from the block's data, not from props. */
-  public getDataTypes(): readonly string[] {
-    const meta = this.connectedState.block.$state.value.meta as TStepMeta | undefined;
-    return meta?.anchors?.[this.props.id]?.dataTypes ?? [];
-  }
-}
-
-/** A stream anchor is a square: another shape is another class. */
-class StreamAnchor extends StepAnchor {
-  protected override schematic(): readonly TScenePrimitive[] {
-    const half = this.props.size / 2;
-    return [{ kind: "rect", part: "anchor", x: -half, y: -half, width: this.props.size, height: this.props.size }];
-  }
-}
-
-class StepBlock extends CanvasBlock<TBlock<TStepMeta>> {
-  protected override getAnchorClass(anchor: TAnchor): TAnchorClass {
-    return this.state.meta?.anchors?.[anchor.id]?.stream ? StreamAnchor : StepAnchor;
-  }
-}
-
-// Muted is a tag and a rule, not an anchor prop: the anchors multiply their opacity by their block's.
-const mutedTag = defineTag("muted");
-graph.scene.styles.add([{ target: StepBlock, tags: [mutedTag], style: { opacity: 0.4 } }]);
-graph.scene.tags.add(mutedTag, { block: ["step-1"] });
-```
+Use `describeAnchor(anchor)` to return a typed descriptor when the anchor needs custom props.
+Read the block snapshot from `this.model` and pass only the values the child needs. The anchor
+receives its own `TAnchor` in `this.model` and custom values in `this.props`.
+See [custom components](scene-components.md) for how to choose the class, props and level restrictions.
 
 ### Evented areas are removed
 
 `eventedArea(fn, params)` and its hover tracking are gone. A clickable region becomes a child component: a
-`SceneComponent` returned from the block's `updateChildren()`. Its rect is its look (or `getHitRect()`, without a
+`Component` returned from the block's `updateChildren()`. Its rect is its look (or `getHitRect()`, without a
 look), its handlers are listeners, and the `hovered` state of the render callback becomes `hoveredTag` on the child,
 styled by rules on its class. Its primitives are in the block's frame: `x: 0, y: 0` is the block's corner, where the
 area used `this.state.x`. To keep a region off a level, draw nothing there or declare `static hitLevels`; a region
@@ -1283,17 +1108,17 @@ without a look must declare it. See [Child components](../components/block-compo
 -     });
 -   }
 - }
-+ class Area1 extends SceneComponent<TGraphComponentProps & { blockId: string }> {
++ class Area1 extends Component<ComponentProps & { blockId: string }> {
 +   public static override entityType = "area1";
 +   public override getEntityId(): string { return this.props.blockId; }
-+   protected override willMount(): void { super.willMount(); this.on("click", () => onArea1()); }
++   protected override onMount(): void { this.on("click", () => onArea1()); }
 +   protected override schematic(): readonly TScenePrimitive[] {
 +     return [{ kind: "rect", x: 0, y: 0, width: 50, height: 50, fill: "rgba(0, 120, 255, 0.2)" }];
 +   }
 + }
 + class TestBlock extends CanvasBlock {
 +   protected override updateChildren(): ChildDescriptor[] {
-+     return [Area1.create({ blockId: String(this.props.id) }, { key: "area1" }), ...super.updateChildren()];
++     return [Area1.create({ blockId: String(this.props.id) }, { key: "area1" })];
 +   }
 + }
 ```
@@ -1516,9 +1341,9 @@ the detailed level starts them at the schematic level, or marks anchor ports `sn
   from both. New: `GraphComponent.isHiddenForOtherReason()` (hidden by `setVisibility` or a subclass's reason, not by
   delegation) and the protected hook `hiddenChanged(hidden)`, called when the derived state changes.
   `BlockConnection` no longer overrides `setVisibility`: a subclass that followed it overrides `hiddenChanged`.
-- `SceneComponent.isSceneHidden()` no longer includes delegation. An override that returns `this.hidden || x` makes a
+- `Component.isSceneHidden()` no longer includes delegation. An override that returns `this.hidden || x` makes a
   delegated component a hit barrier, because `this.hidden` is the derived state: return `super.isSceneHidden() || x`.
-  `SceneComponent.isHitBarrier()` (protected) decides whether the component's descendants take no hits; a hidden
+  `Component.isHitBarrier()` (protected) decides whether the component's descendants take no hits; a hidden
   child is not hit itself either, while an element owner leaves the hit test only with its hit box.
 - `Group.subscribeGroupSignal(signal, callback)` subscribes for as long as the component is bound to its group state.
   A group removed and added back with its id before a frame keeps its component, which binds to the new state: a
@@ -1559,10 +1384,8 @@ the detailed level starts them at the schematic level, or marks anchor ports `sn
 - **Same-frame remove and re-add.** An entity removed and added back with its id before a frame (an undo and a redo,
   or `setEntities` without it and then with it) now ends as it does with a frame between. Reason, for each case
   below: one result whatever the frames between.
-  - **Anchors.** The kept anchors of a re-added block bind to the new block's `AnchorState`s: the new state's
-    `getViewComponent()` names the anchor, and its selection, clicks and drags go through the new state. They used to
-    stay bound to the removed states, and the new states named no component. The anchor component, its element, its
-    tags and its port stay.
+  - **Anchors.** After removing and adding a block again, resolve its anchors from the new owner.
+    A stale reference must not receive events intended for the new model.
   - **Connections.** A re-added connection gets a new component. The old one unmounts: `graph-component-unmounted`
     fires, listeners added to it are gone, and the new state's `getViewComponent()` returns the new component. The
     old component used to stay, bound to the removed state, and the new state got none. Code that holds a connection
@@ -1592,9 +1415,9 @@ the detailed level starts them at the schematic level, or marks anchor ports `sn
 | `GraphComponent.transparentToEvents`, `isTransparentToEvents()` | Pointer events pass through the component |
 | `GraphComponent.setHoveredTag(hovered)` (protected) | Writes the component's own `hoveredTag` |
 | `GraphComponent.isRenderDelegated()`, `isHiddenForOtherReason()`, `hiddenChanged(hidden)` (protected) | The delegation input, the other hide reasons, and a hook for the derived `hidden` |
-| `SceneComponent.hitLevels`, `isHitOnLevel(level)`, `isShownOutsideScene()`, `isHitBarrier()` (protected) | Hit levels: a component is hit where it is shown |
-| `SceneComponent.getHitRect(bounds)`, `invalidateChildren()` (protected) | A child's hit box and explicit invalidation of child scene components |
-| `SceneComponent.shouldUpdateScene(nextProps, nextState, nextContext)` (protected) | Reuse prepared primitives when the inputs to the component's look are equal |
+| `Component.hitLevels`, `isHitOnLevel(level)`, `isShownOutsideScene()`, `isHitBarrier()` (protected) | Hit levels: a component is hit where it is shown |
+| `Component.getHitRect(bounds)`, `invalidateChildren()` (protected) | A child's hit box and explicit invalidation of child scene components |
+| `Component.shouldRebuildDrawing(previous, next)` (protected) | Reuse prepared primitives when the inputs to the component's look are equal |
 | `Block.getAnchorClass(anchor)`, `isHoveredBy(target)` (protected) | The anchor classes; when the block shows as hovered |
 | `Block.delegateRender(request)`, `isHeldByHtml()`, `THtmlViewRequest` | The handover to HTML |
 | `graph.scene.onLevelRenderHandover(listener)` | Reports preparation and completion of an external render handover on a level change |
@@ -1645,8 +1468,7 @@ the detailed level starts them at the schematic level, or marks anchor ports `sn
 - The minimap reads live scene rows at the minimalistic level and draws them with the interpreter in the blocks list
   order. It reads `"block"` and the entity types of the other block classes on the list or in `blockComponents`.
   Blocks handed over to HTML and blocks in collapsed groups
-  stay on it; anchors and child components do not. `LegacyCanvasBlock`s draw with
-  `renderMinimalisticBlock(ctx, { text: false })` and redraw it on every camera move.
+  stay on it. The minimap omits anchors and other children.
 - The minimap draws from a cached picture, redrawn on `graph.scene.revisionOf()` of those types and on block moves.
   **Visible change:** it shows tags and styles one frame after the main view, and during continuous changes (pointer
   drags, a stream of API moves) it redraws at most about once per 100 ms, always ending with the last state. Before,

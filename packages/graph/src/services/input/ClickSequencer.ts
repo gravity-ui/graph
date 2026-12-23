@@ -1,8 +1,8 @@
-import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
+import { Component } from "../../lib/scene/Component";
 import type { TInputSettings } from "../../store/settings";
 
 type ClickSample = {
-  target?: EventedComponent;
+  target?: Component;
   hasLiveTarget: () => boolean;
   pointerType: string;
   x: number;
@@ -14,7 +14,7 @@ type ClickSettings = Pick<TInputSettings, "clickPolicy" | "doubleClickInterval" 
 
 export class ClickSequencer {
   private lastClick?: ClickSample & { policy: ClickSettings["clickPolicy"] };
-  private pendingClick?: { target?: EventedComponent; timer: ReturnType<typeof setTimeout>; deliver: () => void };
+  private pendingClick?: { target?: Component; timer: ReturnType<typeof setTimeout>; deliver: () => void };
 
   public activate(
     sample: ClickSample,
@@ -55,7 +55,7 @@ export class ClickSequencer {
     this.takePendingClick();
   }
 
-  public forgetComponent(component: EventedComponent): void {
+  public forgetComponent(component: Component): void {
     if (this.lastClick?.target === component) this.breakPairing();
     if (this.pendingClick?.target === component) this.cancelPending();
   }

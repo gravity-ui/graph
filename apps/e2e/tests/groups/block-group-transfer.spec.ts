@@ -134,10 +134,9 @@ test.describe("CollapsibleGroup — collapsed drop prevention and hitbox", () =>
   test("after expand, click at group left-padding area (below former header) hits the group", async () => {
     await graphPO.page.evaluate(() => {
       const { CollapsibleGroup } = window.GraphModule;
-      for (const layer of window.graph.layers.getLayers()) {
-        const g = (layer as any).$?.["group-collapsed"];
-        if (g instanceof CollapsibleGroup) { g.expand(); break; }
-      }
+      const group = window.graph.rootStore.groupsList.getGroupState("group-collapsed")?.getViewComponent();
+      if (!(group instanceof CollapsibleGroup)) throw new Error("Missing group");
+      group.expand();
     });
     await graphPO.waitForFrames(5);
 

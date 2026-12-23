@@ -2,7 +2,6 @@ import { ReadonlySignal, Signal, batch, computed } from "@preact/signals-core";
 
 import { TBlock } from "../../..";
 import { Graph } from "../../../graph";
-import { CoreComponent } from "../../../lib";
 import { TComponentState } from "../../../lib/Component";
 import { Layer, LayerContext, LayerProps } from "../../../services/Layer";
 import { BlockState } from "../../../store/block/Block";
@@ -185,11 +184,6 @@ export class BlockGroups<P extends BlockGroupsProps = BlockGroupsProps> extends 
     super.afterInit();
   }
 
-  public getParent(): CoreComponent | undefined {
-    // Group components share the camera ancestor with the graph layer's scene content.
-    return this.props.graph.getGraphLayer().$.camera;
-  }
-
   public updateBlocks = (groupId: TGroupId, { deltaX, deltaY }: { deltaX: number; deltaY: number }) => {
     if (this.props.updateBlocksOnDrag) {
       const blocks = this.$groupsBlocksMap.value[groupId];
@@ -221,6 +215,8 @@ export class BlockGroups<P extends BlockGroupsProps = BlockGroupsProps> extends 
   }
 
   protected unmountLayer(): void {
+    for (const view of this.models.values()) this.context.graph.scene.runtime.unmount(view);
+    this.models.clear();
     this.props.graph.rootStore.groupsList.reset();
     super.unmountLayer();
   }
@@ -229,24 +225,49 @@ export class BlockGroups<P extends BlockGroupsProps = BlockGroupsProps> extends 
     return group.$state.value.component || this.props.groupComponent || Group;
   }
 
-  protected updateChildren() {
-    return this.state.groups?.map((group) => {
-      return this.getGroupComponent(group).create(
+  private readonly models = new Map<TGroupId, Group>();
+  protected override updateChildren(): void {
+    const live = this.state.groups ?? [];
+    const registered = new Map(live.map((group) => [group.id, group]));
+    const runtime = this.context.graph.scene.runtime;
+    for (const [id, view] of this.models) {
+      const model = registered.get(id);
+      if (!model || view.constructor !== this.getGroupComponent(model)) {
+        runtime.unmount(view);
+        this.models.delete(id);
+      }
+    }
+    for (let i = 0; i < live.length; i++) {
+      const model = live[i];
+      const descriptor = this.getGroupComponent(model).create(
         {
-          id: group.id,
+          id: model.id,
           onDragUpdate: this.updateBlocks,
-          draggable: this.props.draggable || false,
+          draggable: this.props.draggable ?? false,
         },
-        { key: group.id, ref: group.id }
+        { key: model.id }
       );
-    });
+      const view = this.models.get(model.id);
+      if (view) {
+        view.syncGroup(model);
+        runtime.refresh(view, this.context);
+        runtime.updateRoot(view, descriptor, i);
+      } else this.models.set(model.id, runtime.bind(descriptor, this.context, i) as Group);
+    }
+  }
+  protected override render(): void {
+    super.render();
+    for (const view of this.models.values()) {
+      view.runtime.applyNow(view, 1);
+      view.drawGroup();
+    }
   }
 
   /**
    * Find a Group component by its ID
    */
   public getGroupById(groupId: string): Group | null {
-    const group = this.$[groupId];
+    const group = this.props.graph.rootStore.groupsList.getGroupState(groupId)?.getViewComponent();
     return group instanceof Group ? group : null;
   }
 }

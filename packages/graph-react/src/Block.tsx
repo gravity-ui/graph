@@ -9,7 +9,7 @@ import React, {
   useState,
 } from "react";
 
-import { CanvasBlock, ESchedulerPriority, Graph, TBlock, TStyleTarget } from "@gravity-ui/graph";
+import { CanvasBlock, ESchedulerPriority, Graph, TBlock, TStyleTarget, selectedTag } from "@gravity-ui/graph";
 
 import { useSchedulerDebounce, useSignalEffect } from "./hooks";
 import { useBlockState } from "./hooks/useBlockState";
@@ -186,8 +186,7 @@ function GraphBlockInner<T extends TBlock>(
   const blockComponents = useSignal(graph.rootStore.settings.$blockComponents);
   const blockClass: TStyleTarget = blockComponents[block.is] || CanvasBlock;
   const entityStyle = useEntityStyle(graph, { type: "block", id: block.id }, blockClass, "graph-block");
-  // useEntityStyle already subscribes to this block's tags, including selectedTag.
-  const selected = state?.isSelected();
+  const selected = entityStyle.tags.has(selectedTag);
 
   const wrapperClassNames = useMemo(() => {
     return cn("graph-block-wrapper", className, selected ? "selected" : "", entityStyle.className);

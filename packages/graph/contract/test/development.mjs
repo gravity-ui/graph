@@ -5,25 +5,26 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 
-// A consumer can subclass a retained component and mistakenly implement a frame hook.
-function mountRetained({ Component, CoreComponent }) {
-  class Retained extends Component {
-    static mode = "retained";
-    render() {}
-  }
-  class Parent extends Component {
-    updateChildren() {
-      return [Retained.create({})];
+// A camera-aware stroke should cap its world-space extent.
+function mountChild({ Component, Scene }) {
+  class Target extends Component {
+    schematic() {
+      return [{ kind: "rect", x: 0, y: 0, width: 10, height: 10, border: { color: "#fff", width: { px: 2 } } }];
     }
   }
-  const root = CoreComponent.mount(Parent);
-  CoreComponent.update(root);
-  CoreComponent.unmount(root);
+  class Parent extends Component {
+    schematic() { return [{ kind: "rect", x: 0, y: 0, width: 20, height: 20, fill: "#fff" }]; }
+    updateChildren() { return [Target.create({})]; }
+  }
+  const scene = new Scene();
+  const root = scene.mount(Parent.create({}));
+  scene.flush();
+  scene.unmount(root);
 }
 
-const frameWarning = "the frame never calls its";
+const strokeWarning = "a stroke width { px } without maxWorld";
 const devMessages = [
-  frameWarning,
+  strokeWarning,
   "a level method read",
   "BlockConnection no longer calls",
   "defineSceneEffect() or clone() is called",
@@ -65,7 +66,7 @@ async function checkBrowser(browser, mode) {
     });
     await page.setContent('<div id="graph" style="width: 400px; height: 300px"></div>');
     await page.addScriptTag({ content: code });
-    await page.evaluate(`(${mountRetained.toString()})(GraphPackage)`);
+    await page.evaluate(`(${mountChild.toString()})(GraphPackage)`);
     const mounted = await page.evaluate(() => {
       const { CanvasBlock, Graph } = globalThis.GraphPackage;
       class OldAnchorBlock extends CanvasBlock {
@@ -88,7 +89,7 @@ async function checkBrowser(browser, mode) {
     });
     assert.ok(mounted, "The installed package mounted the block with a deprecated hook");
     assert.equal(
-      warnings.some((message) => message.includes(frameWarning)),
+      warnings.some((message) => message.includes(strokeWarning)),
       development
     );
     const anchorWarnings = warnings.filter((message) => /\brenderAnchor\b/.test(message));
@@ -107,9 +108,9 @@ if (mode === "unset" || mode === "production" || mode === "bare") {
   if (mode === "bare") delete globalThis.process;
   const warnings = [];
   console.warn = (message) => warnings.push(message);
-  mountRetained(await import("@gravity-ui/graph"));
+  mountChild(await import("@gravity-ui/graph"));
   assert.equal(
-    warnings.some((message) => message.includes(frameWarning)),
+    warnings.some((message) => message.includes(strokeWarning)),
     mode === "unset"
   );
 } else {

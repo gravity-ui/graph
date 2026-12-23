@@ -1,21 +1,19 @@
 import { effect } from "@preact/signals-core";
 
 import { Graph } from "../../../../graph";
-import type { Component } from "../../../../lib/Component";
+import type { ChildInputs, Component } from "../../../../lib/scene/Component";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { Layer } from "../../../../services/Layer";
 import type { LayerProps } from "../../../../services/Layer";
 import { entityKey } from "../../../../services/tags/TagStore";
-import type { AnchorState } from "../../../../store/anchor/Anchor";
 import { createAnchorPortId } from "../../../../store/connection/port/utils";
 import { hoverEvent } from "../../../../test/pointer";
 import type { TPoint } from "../../../../utils/types/shapes";
 import { Anchor } from "../../anchors";
 import type { TAnchor, TAnchorClass, TAnchorProps } from "../../anchors";
 import { Block } from "../Block";
-import type { TBlockComponentState } from "../Block";
+import type { TBlock, TBlockProps } from "../Block";
 import { exportAnchorStats } from "../Blocks";
-import { LegacyCanvasBlock } from "../LegacyCanvasBlock";
 
 import { FAR, NEAR, anchored, frames, startAnchoredGraph } from "./utils/anchoredGraph";
 
@@ -87,7 +85,10 @@ class SmallAnchor<T extends TAnchorProps = TAnchorProps> extends Anchor<T> {
 }
 
 /** Anchors at the top corners of a block whose class comes from `wide`, a value its pending props decide. */
-abstract class PropsChosenBlock extends Block {
+abstract class PropsChosenBlock extends Block<TBlock, { wide?: boolean }, TBlockProps & { flag?: boolean }> {
+  public setWide(flag: boolean) {
+    this.setProps({ flag });
+  }
   public override getAnchorPosition(anchor: TAnchor): TPoint {
     return { x: anchor.id === "out" ? this.connectedState.width : 0, y: 0 };
   }
@@ -99,35 +100,34 @@ abstract class PropsChosenBlock extends Block {
   }
 }
 
-/** `propsChanged()` derives `meta.wide` from a prop and queues it as state; the class follows `this.state`. */
+/** A setter supplies state and props in the same commit, before export reads the anchor class. */
 class PropsDerivedStateBlock extends PropsChosenBlock {
-  protected override isWide(): boolean {
-    return Boolean((this.state.meta as { wide?: boolean } | undefined)?.wide);
+  public override setWide(flag: boolean) {
+    super.setWide(flag);
+    this.setState({ wide: flag });
   }
-
-  protected override propsChanged(next: Parameters<Block["propsChanged"]>[0]): void {
-    super.propsChanged(next);
-    if ((next as { flag?: boolean }).flag) this.setState({ meta: { wide: true } });
+  protected override isWide(): boolean {
+    return Boolean(this.state.wide && this.props.flag);
   }
 }
 
 class PropsChosenWideBlock extends PropsChosenBlock {
   protected override isWide(): boolean {
-    return Boolean((this.props as { flag?: boolean }).flag);
+    return Boolean(this.props.flag);
   }
 }
 
 /** `FieldLevelAnchor` again: the development warning fires once per class, and another test checks it. */
 class FieldExportAnchor<T extends TAnchorProps = TAnchorProps> extends FieldLevelAnchor<T> {}
 
-/** Anchors at the block's top corners, as `SmallAnchor` or `WideAnchor` by `meta.wide`: read from `this.state`. */
+/** Anchors at the block's top corners, as `SmallAnchor` or `WideAnchor` by `meta.wide`: read from `this.model`. */
 class DataChosenBlock extends Block {
   public override getAnchorPosition(anchor: TAnchor): TPoint {
     return { x: anchor.id === "out" ? this.connectedState.width : 0, y: 0 };
   }
 
   protected override getAnchorClass(): TAnchorClass {
-    return (this.state.meta as { wide?: boolean } | undefined)?.wide ? WideAnchor : SmallAnchor;
+    return (this.model.meta as { wide?: boolean } | undefined)?.wide ? WideAnchor : SmallAnchor;
   }
 }
 
@@ -135,18 +135,16 @@ class DataChosenBlock extends Block {
 const broken = { on: false, mounts: 0 };
 
 /**
- * While `broken.on`, its constructor throws for the "out" anchor after Anchor's constructor bound it to its anchor
- * state and queued its first state (Codex 17g finding 2).
+ * Fails while constructing the second child, before either anchor can mount.
  */
 class BrokenAnchor<T extends TAnchorProps = TAnchorProps> extends Anchor<T> {
-  constructor(props: T, parent: Component) {
+  constructor(props: T, parent?: Component) {
     super(props, parent);
-    if (broken.on && props.id === "out") throw new Error("anchor constructor failed");
+    if (broken.on && this.model.id === "out") throw new Error("anchor constructor failed");
   }
 
-  protected override willMount(): void {
+  protected override onMount(): void {
     broken.mounts++;
-    super.willMount();
   }
 }
 
@@ -205,7 +203,7 @@ const hooks = {
   rects: [] as { x: number; y: number; width: number; height: number }[],
   log: [] as string[],
   results: [] as { image?: HTMLCanvasElement; error?: string }[],
-  /** `IterateExportBlock` exports in its next update while armed. */
+  /** `PreparedExportBlock` exports in its next update while armed. */
   armed: false,
 };
 
@@ -219,31 +217,28 @@ function exportFromHook(graph: Graph): void {
   }
 }
 
-/** Exports `hooks.rects` from its own stateChanged() when its name changes (Codex 17g finding 1). */
-class StateExportBlock extends Block {
-  protected override stateChanged(next: TBlockComponentState): void {
-    if (next.name !== this.state.name) {
-      hooks.log.push(`${this.props.id}:stateChanged:${next.name}`);
+type BlockInputs = ChildInputs<Record<string, unknown>, TBlockProps, TBlock>;
+
+class LayoutExportBlock extends Block {
+  protected override layout(prev: BlockInputs, next: BlockInputs): void {
+    if (prev.model.name !== next.model.name) {
+      hooks.log.push(`${this.props.id}:layout:${next.model.name}`);
       exportFromHook(this.context.graph);
     }
-    super.stateChanged(next);
   }
 }
 
-/** Logs its stateChanged() calls that change its name. */
 class NameLogBlock extends Block {
-  protected override stateChanged(next: TBlockComponentState): void {
-    if (next.name !== this.state.name) hooks.log.push(`${this.props.id}:stateChanged:${next.name}`);
-    super.stateChanged(next);
+  protected override layout(prev: BlockInputs, next: BlockInputs): void {
+    if (prev.model.name !== next.model.name) hooks.log.push(`${this.props.id}:layout:${next.model.name}`);
   }
 }
 
-/** Exports `hooks.rects` from its own willIterate() once armed; logs every willIterate() while armed. */
-class IterateExportBlock extends Block {
-  protected override willIterate(): void {
-    super.willIterate();
+/** Exports `hooks.rects` from its own onPrepared() once armed; logs every onPrepared() while armed. */
+class PreparedExportBlock extends Block {
+  protected override onPrepared(): void {
     if (!hooks.armed) return;
-    hooks.log.push(`${this.props.id}:willIterate`);
+    hooks.log.push(`${this.props.id}:onPrepared`);
     if (hooks.log.length > 1) return;
     try {
       exportFromHook(this.context.graph);
@@ -270,10 +265,22 @@ class ExportLayer extends Layer {
   }
 }
 
-/** Its mount queues the selection state; export must apply that update before it reads the anchor's geometry. */
-class SelectionAwareAnchor<T extends TAnchorProps = TAnchorProps> extends Anchor<T> {
+/** Export must publish the state set on mount and the current selection together. */
+class SelectionAwareAnchor extends Anchor<TAnchorProps, { ready?: boolean }> {
+  protected override onMount(): void {
+    this.setState({ ready: true });
+  }
   protected override schematic(): readonly TScenePrimitive[] {
-    return [{ kind: "rect", x: -4, y: -4, width: 8, height: 8, fill: this.state.selected ? "#ff0000" : "#888888" }];
+    return [
+      {
+        kind: "rect",
+        x: -4,
+        y: -4,
+        width: 8,
+        height: 8,
+        fill: this.state.ready && this.getBlockState().isAnchorSelected(this.model.id) ? "#ff0000" : "#888888",
+      },
+    ];
   }
 }
 
@@ -285,7 +292,7 @@ describe("toImage with lazily created anchors", () => {
   let graph: Graph;
 
   const anchorOf = (id: string, anchorId: string): Anchor | undefined =>
-    graph.rootStore.blocksList.getBlockState(id)?.getAnchorById(anchorId)?.getViewComponent();
+    graph.rootStore.blocksList.getBlockState(id)?.getViewComponent()?.getAnchor(anchorId);
   const anchorChildren = (id: string): number => graph.scene.store.childrenOf(entityKey("block", id)).length;
   /** Shows the world point (x, y) at the view's top left corner. */
   const lookAt = (x: number, y: number, scale: number): void =>
@@ -300,8 +307,7 @@ describe("toImage with lazily created anchors", () => {
     graph.scene.toImage({ rect, scale: 0.5, pixelRatio: 1, level: "schematic" });
 
   const blockOf = (id: string): Block | undefined => graph.rootStore.blocksList.getBlockState(id)?.getViewComponent();
-  const anchorStates = (id: string): (AnchorState | undefined)[] =>
-    ["in", "out"].map((anchorId) => graph.rootStore.blocksList.getBlockState(id)?.getAnchorById(anchorId));
+
   const magenta = (canvas: HTMLCanvasElement): number => fills(canvas).filter((value) => value === "#ff00ff").length;
 
   afterEach(() => {
@@ -566,25 +572,27 @@ describe("toImage with lazily created anchors", () => {
     expect(magenta(schematic(rect))).toBe(0);
     graph.api.updateBlock({ id: "data", meta: { wide: true } });
     // The store has the change; the component applies it in its next frame. The export finds the wide class now.
-    expect((blockOf("data")?.state.meta as { wide?: boolean } | undefined)?.wide).toBeFalsy();
+    expect((blockOf("data")?.model.meta as { wide?: boolean } | undefined)?.wide).toBeFalsy();
     exportAnchorStats.enabled = true;
     const image = schematic(rect);
     expect(magenta(image)).toBe(2);
     expect(exportAnchorStats.blocks).toBe(1);
     expect(anchorOf("data", "in")).toBeUndefined();
     frames();
-    expect((blockOf("data")?.state.meta as { wide?: boolean } | undefined)?.wide).toBe(true);
+    expect((blockOf("data")?.model.meta as { wide?: boolean } | undefined)?.wide).toBe(true);
     expect(events(schematic(rect))).toEqual(events(image));
   });
 
   it.each([
-    ["propsChanged() derives the state its class follows", "PropsState", PropsDerivedStateBlock],
+    ["a setter updates both props and the state its class follows", "PropsState", PropsDerivedStateBlock],
     ["its class follows props directly", "Props", PropsChosenWideBlock],
   ])("finds the anchors of a block whose pending props pick their class: %s", (_name, is, klass) => {
     graph = startAnchoredGraph([anchored("p", 100, 330, is)], FAR, { blockComponents: { [is]: klass } });
     const rect = { x: 0, y: 0, width: 400, height: 300 };
     expect(magenta(schematic(rect))).toBe(0);
-    blockOf("p")?.setProps({ flag: true } as unknown as Parameters<Block["setProps"]>[0]);
+    const instance = blockOf("p");
+    if (!(instance instanceof PropsChosenBlock)) throw new Error("Missing custom block");
+    instance.setWide(true);
     // Not applied yet: the export finds the wide class's anchors all the same.
     expect(magenta(schematic(rect))).toBe(2);
     expect(anchorOf("p", "in")).toBeUndefined();
@@ -615,7 +623,7 @@ describe("toImage with lazily created anchors", () => {
   it("keeps the element bounds and raises no warning for an anchor created selected and then hovered", () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     graph = startAnchoredGraph([anchored("sel", 100), anchored("other", 600)], FAR);
-    graph.rootStore.blocksList.getBlockState("sel")?.getAnchorById("in")?.setSelection(true);
+    graph.rootStore.blocksList.getBlockState("sel")?.onAnchorSelected("in", true);
     lookAt(0, 0, NEAR);
     frames();
     const created = anchorOf("sel", "in");
@@ -681,12 +689,12 @@ describe("toImage with lazily created anchors", () => {
     const block = blockOf("broken");
     const rect = { x: 0, y: 0, width: 600, height: 400 };
     broken.on = true;
-    // "in" is constructed, then "out" throws after binding itself to its anchor state and queueing its state.
+    // The second constructor fails while creating siblings for one owner.
     expect(() => schematic(rect)).toThrow("anchor constructor failed");
     broken.on = false;
-    const states = anchorStates("broken");
-    expect(states.map((state) => state?.getViewComponent())).toEqual([undefined, undefined]);
-    expect(states.map((state) => state?.$viewComponentReady.value)).toEqual([false, false]);
+    const views = () => ["in", "out"].map((id) => block?.getAnchor(id));
+    expect(views()).toEqual([undefined, undefined]);
+    expect(block?.getChildComponents().some((child) => child instanceof Anchor)).toBe(false);
     const ports = ["in", "out"].map((id) => graph.rootStore.connectionsList.getPort(createAnchorPortId("broken", id)));
     expect(ports.map((port) => port?.owner)).toEqual([block, block]);
 
@@ -694,14 +702,14 @@ describe("toImage with lazily created anchors", () => {
     frames();
     expect(broken.mounts).toBe(0);
     expect(anchorChildren("broken")).toBe(0);
-    expect(states.map((state) => state?.getViewComponent())).toEqual([undefined, undefined]);
+    expect(views()).toEqual([undefined, undefined]);
     const hit = graph.hitTest.testBox({ minX: 0, minY: 0, maxX: 600, maxY: 400 });
     expect(hit.some((item) => item instanceof Anchor)).toBe(false);
 
     // The next export creates and drops both, as usual.
     expect(arcs(schematic(rect))).toBe(2);
     expect(broken.mounts).toBe(2);
-    expect(states.map((state) => state?.getViewComponent())).toEqual([undefined, undefined]);
+    expect(views()).toEqual([undefined, undefined]);
     expect(anchorChildren("broken")).toBe(0);
   });
 
@@ -730,9 +738,9 @@ describe("toImage with lazily created anchors", () => {
     expect(events(schematic(rect))).toEqual(events(fromFar));
   });
 
-  it("exports from a block's stateChanged(): without that block's anchors it works, with them it throws", () => {
-    graph = startAnchoredGraph([anchored("self", 100, 100, "StateExport"), anchored("other", 600)], FAR, {
-      blockComponents: { StateExport: StateExportBlock },
+  it("exports from a block's layout(): without that block's anchors it works, with them it throws", () => {
+    graph = startAnchoredGraph([anchored("self", 100, 100, "LayoutExport"), anchored("other", 600)], FAR, {
+      blockComponents: { LayoutExport: LayoutExportBlock },
     });
     hooks.rects = [
       { x: 500, y: 0, width: 500, height: 400 },
@@ -741,14 +749,14 @@ describe("toImage with lazily created anchors", () => {
     graph.api.updateBlock({ id: "self", name: "renamed" });
     frames();
     // The hook ran once for the change: the export did not enter the block's update again.
-    expect(hooks.log).toEqual(["self:stateChanged:renamed"]);
+    expect(hooks.log).toEqual(["self:layout:renamed"]);
     expect(hooks.results).toHaveLength(2);
     expect(arcs(hooks.results[0].image as HTMLCanvasElement)).toBe(2);
     expect(hooks.results[1].error).toMatch(
       /^graph\.scene\.toImage\(\) cannot create the anchors of block self from that block's own update/
     );
     // The update went on, and no anchor stayed.
-    expect(blockOf("self")?.state.name).toBe("renamed");
+    expect(blockOf("self")?.model.name).toBe("renamed");
     for (const id of ["self", "other"]) {
       expect(anchorOf(id, "in")).toBeUndefined();
       expect(anchorChildren(id)).toBe(0);
@@ -756,9 +764,9 @@ describe("toImage with lazily created anchors", () => {
     expect(arcs(schematic({ x: 0, y: 0, width: 1000, height: 400 }))).toBe(4);
   });
 
-  it("exports from a block's willIterate(): the export does not enter that update again", () => {
-    graph = startAnchoredGraph([anchored("self", 100, 100, "IterateExport"), anchored("other", 600)], FAR, {
-      blockComponents: { IterateExport: IterateExportBlock },
+  it("exports from a block's onPrepared(): the export does not enter that update again", () => {
+    graph = startAnchoredGraph([anchored("self", 100, 100, "PreparedExport"), anchored("other", 600)], FAR, {
+      blockComponents: { PreparedExport: PreparedExportBlock },
     });
     hooks.rects = [
       { x: 500, y: 0, width: 500, height: 400 },
@@ -767,7 +775,7 @@ describe("toImage with lazily created anchors", () => {
     hooks.armed = true;
     blockOf("self")?.performRender();
     frames();
-    expect(hooks.log).toEqual(["self:willIterate"]);
+    expect(hooks.log).toEqual(["self:onPrepared"]);
     expect(arcs(hooks.results[0].image as HTMLCanvasElement)).toBe(2);
     expect(hooks.results[1].error).toMatch(
       /^graph\.scene\.toImage\(\) cannot create the anchors of block self from that block's own update/
@@ -778,10 +786,10 @@ describe("toImage with lazily created anchors", () => {
 
   it("exports from another block's hook inside the frame's flush, applying a queued block's update once", () => {
     graph = startAnchoredGraph(
-      [anchored("trigger", 2000, 100, "StateExport"), anchored("queued", 100, 100, "NameLog")],
+      [anchored("trigger", 2000, 100, "LayoutExport"), anchored("queued", 100, 100, "NameLog")],
       FAR,
       {
-        blockComponents: { StateExport: StateExportBlock, NameLog: NameLogBlock },
+        blockComponents: { LayoutExport: LayoutExportBlock, NameLog: NameLogBlock },
       }
     );
     hooks.rects = [{ x: 0, y: 0, width: 1000, height: 400 }];
@@ -789,10 +797,10 @@ describe("toImage with lazily created anchors", () => {
     graph.api.updateBlock({ id: "trigger", name: "t2" });
     graph.api.updateBlock({ id: "queued", name: "q2" });
     frames();
-    expect(hooks.log).toEqual(["trigger:stateChanged:t2", "queued:stateChanged:q2"]);
+    expect(hooks.log).toEqual(["trigger:layout:t2", "queued:layout:q2"]);
     expect(hooks.results.map((result) => result.error)).toEqual([undefined]);
     expect(arcs(hooks.results[0].image as HTMLCanvasElement)).toBe(2);
-    expect(blockOf("queued")?.state.name).toBe("q2");
+    expect(blockOf("queued")?.model.name).toBe("q2");
     expect(anchorChildren("queued")).toBe(0);
     expect(anchorOf("queued", "in")).toBeUndefined();
   });
@@ -854,19 +862,10 @@ describe("toImage with lazily created anchors", () => {
     graph = startAnchoredGraph([anchored("aware", 100, 100, "Aware")], FAR, {
       blockComponents: { Aware: AwareBlock },
     });
-    graph.rootStore.blocksList.getBlockState("aware")?.getAnchorById("in")?.setSelection(true);
+    graph.rootStore.blocksList.getBlockState("aware")?.onAnchorSelected("in", true);
     const image = schematic({ x: 0, y: 0, width: 600, height: 400 });
     expect(fills(image)).toContain("#ff0000");
     expect(fills(image).filter((value) => value === "#888888")).toHaveLength(1);
-  });
-
-  it("creates them for an immediate legacy block too", () => {
-    graph = startAnchoredGraph([anchored("legacy", 100, 100, "Legacy")], FAR, {
-      blockComponents: { Legacy: LegacyCanvasBlock },
-    });
-    expect(arcs(schematic({ x: 0, y: 0, width: 600, height: 400 }))).toBe(2);
-    expect(anchorOf("legacy", "in")).toBeUndefined();
-    expect(anchorChildren("legacy")).toBe(0);
   });
 
   it("creates none for hidden blocks or with useBlocksAnchors off", () => {

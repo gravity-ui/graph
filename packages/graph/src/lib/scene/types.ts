@@ -107,7 +107,7 @@ export type TSceneVisibility = {
   part?: TScenePart;
   /**
    * Levels the primitive is shown on: a sum of `LEVEL_BIT` values (minimalistic 1, schematic 2, detailed 4); unset
-   * means every level. `SceneComponent` sets it from the level method that returned the primitive.
+   * means every level. `Component` sets it from the level method that returned the primitive.
    */
   levelMask?: number;
 };

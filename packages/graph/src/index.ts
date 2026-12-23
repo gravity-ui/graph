@@ -1,24 +1,40 @@
 export { Anchor, type TAnchor, type TAnchorClass, type TAnchorProps } from "./components/canvas/anchors";
 export {
   Block as CanvasBlock,
+  Block,
+  type BlockInputs,
   isTBlock,
   type BlockViewState,
   type TBlock,
-  type TBlockComponentState,
   type TBlockLook,
   type TBlockProps,
   type TBlockViewOptions,
   type THtmlViewRequest,
 } from "./components/canvas/blocks/Block";
-export { LegacyCanvasBlock } from "./components/canvas/blocks/LegacyCanvasBlock";
-export { GraphComponent, type TGraphComponentProps } from "./components/canvas/GraphComponent";
 export {
+  Component,
   isWithinComponent,
   pointerTargetAfter,
-  type TGraphHoverDetail,
-  type EventedComponentEvents,
+  type CanvasContext,
+  type ChildInputs,
+  type Click,
   type ComponentDispatchEvent,
-} from "./components/canvas/EventedComponent/EventedComponent";
+  type ComponentEvents,
+  type ComponentProps,
+  type Drawing,
+  type Inputs,
+  type SceneContext,
+  type TComponentContext,
+  type TComponentProps,
+  type TComponentState,
+  type TGraphHoverDetail,
+  type TSceneParent,
+} from "./lib/scene/Component";
+export { GraphComponent } from "./lib/scene/GraphComponent";
+export { BlockConnection as Connection } from "./components/canvas/connections/BlockConnection";
+export { Scene } from "./services/scene/Scene";
+export { ComponentRuntime } from "./services/scene/ComponentRuntime";
+export type { AnchorDescription } from "./components/canvas/anchors";
 export * from "./components/canvas/connections";
 export * from "./graph";
 export type {
@@ -78,7 +94,7 @@ export * from "./store";
 export { EAnchorType } from "./store/anchor/Anchor";
 export type { BlockState, TBlockId } from "./store/block/Block";
 export type { ConnectionState, TConnection, TConnectionId } from "./store/connection/ConnectionState";
-export type { AnchorState } from "./store/anchor/Anchor";
+
 export { anchorEntityId, parseAnchorEntityId, type TAnchorAddress } from "./store/anchor/anchorEntityId";
 export type { PortState, TPort, TPortId } from "./store/connection/port/Port";
 export { createAnchorPortId, createBlockPointPortId, createPortId } from "./store/connection/port/utils";
@@ -119,8 +135,7 @@ export type {
   TUniformTypes,
   TUniformValue,
 } from "./lib/scene/effects/types";
-export { SceneComponent } from "./components/canvas/scene";
-export type { TSceneParent } from "./components/canvas/scene";
+
 export {
   defineTag,
   entityKey,
@@ -174,8 +189,6 @@ export { applyAlpha, clearColorCache } from "./utils/functions/color";
 
 export * from "./components/canvas/groups";
 
-export * from "./lib/Component";
-
 export * from "./services/selection/index.public";
 
 export type { PublicGraphApi, ZoomConfig } from "./api/PublicGraphApi";
@@ -183,14 +196,13 @@ export type { RecursivePartial } from "./utils/types/helpers";
 export type { TDebounceOptions, TScheduleOptions } from "./utils/utils/schedule";
 
 export type { GraphClassConstructor, Class, Interface } from "./utils/types/classes";
-export { CoreComponent } from "./lib/CoreComponent";
+
 export type {
   ComponentOptions,
   ComponentConstructor,
-  ComponentProps,
   ComponentDescriptor,
   ChildDescriptor,
-} from "./lib/CoreComponent";
-export type { TComponentMode } from "./lib/CoreComponent";
+} from "./lib/scene/descriptors";
+
 export type { TTreeCullingOptions } from "./lib/culling/TreeCulling";
 export type { TTileRect } from "./lib/culling/TileIndex";

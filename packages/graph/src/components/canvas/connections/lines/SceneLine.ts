@@ -97,7 +97,7 @@ export class SceneLine<
    * @internal Records the hover and selection of the state with its strokes: the line shape passes them to the effect.
    */
   public override readStrokes(
-    state: TBaseConnectionState = this.connection.state,
+    state: TBaseConnectionState = this.connection.lineInputs(),
     props: TConnectionProps = this.connection.props
   ): void {
     super.readStrokes(state, props);
@@ -154,7 +154,7 @@ export class SceneLine<
     if (this.hasCustomPath()) return this.hitCanvasPath(x, y, threshold);
     const geometry = this.connection.getGeometry();
     if (!geometry) return false;
-    const state = this.connection.state;
+    const state = this.connection.lineInputs();
     const flatness = FLATNESS_CSS_PX / this.connection.context.camera.getCameraScale();
     const limit = this.getStroke(state).width / 2 + threshold;
     if (distanceToSegments(geometry.segments, x, y, flatness, limit) <= limit) return true;
@@ -168,7 +168,7 @@ export class SceneLine<
     const path = this.getPath();
     if (!path) return false;
     const { ctx } = this.connection.context;
-    const state = this.connection.state;
+    const state = this.connection.lineInputs();
     const arrow = this.connection.props.showConnectionArrows ? this.connection.getGeometry()?.arrow : undefined;
     ctx.save();
     try {
@@ -272,7 +272,7 @@ export class SceneLine<
 
   /** The interaction the strokes were read for last; the connection's state before the first read. */
   private getInteraction(): TPathInteraction {
-    this.interaction ??= readInteraction(this.connection, this.connection.state);
+    this.interaction ??= readInteraction(this.connection, this.connection.lineInputs());
     return this.interaction;
   }
 

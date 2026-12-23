@@ -4,7 +4,7 @@ import cloneDeep from "lodash/cloneDeep";
 
 import type { Block, TBlock } from "../components/canvas/blocks/Block";
 import { BlockConnection } from "../components/canvas/connections/BlockConnection";
-import { Component } from "../lib";
+import { Component } from "../lib/Component";
 import type { ISceneBackendModule } from "../lib/scene/renderer/backendTypes";
 import type { TSceneRenderer } from "../lib/scene/types";
 import { defaultGetCameraBlockScaleLevel } from "../services/camera/defaultGetCameraBlockScaleLevel";

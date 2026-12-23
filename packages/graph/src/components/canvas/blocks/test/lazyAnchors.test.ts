@@ -1,4 +1,5 @@
 import { Graph } from "../../../../graph";
+import { prepare } from "../../../../lib/scene/lifecycle";
 import { entityKey } from "../../../../services/tags/TagStore";
 import { createAnchorPortId } from "../../../../store/connection/port/utils";
 import { pointer } from "../../../../test/pointer";
@@ -8,7 +9,6 @@ import type { TAnchorClass, TAnchorProps } from "../../anchors";
 import { anchorLimitsOf } from "../../anchors/utils/anchorLayout";
 import { Block } from "../Block";
 import { anchorViewStats } from "../Blocks";
-import { LegacyCanvasBlock } from "../LegacyCanvasBlock";
 
 import { FAR, NEAR, anchored, frames, startAnchoredGraph } from "./utils/anchoredGraph";
 
@@ -21,7 +21,7 @@ describe("lazily created anchors", () => {
     return component;
   };
   const anchorOf = (id: string, anchorId: string): Anchor | undefined =>
-    graph.rootStore.blocksList.getBlockState(id)?.getAnchorById(anchorId)?.getViewComponent();
+    graph.rootStore.blocksList.getBlockState(id)?.getViewComponent()?.getAnchor(anchorId);
   const anchorChildren = (id: string): number => graph.scene.store.childrenOf(entityKey("block", id)).length;
   /** Shows the world point (x, y) at the view's top left corner. */
   const lookAt = (x: number, y: number, scale: number): void =>
@@ -320,8 +320,8 @@ describe("lazily created anchors", () => {
     });
     frames();
     const connection = graph.rootStore.connectionsList.getConnectionState("ab");
-    const source = view("a").getAnchorPort("out");
-    const target = view("b").getAnchorPort("in");
+    const source = view("a").requireAnchorPort("out");
+    const target = view("b").requireAnchorPort("in");
     // No anchor components: each block owns and positions its anchor ports.
     expect(anchorOf("a", "out")).toBeUndefined();
     expect([source.component, target.component]).toEqual([view("a"), view("b")]);
@@ -371,8 +371,8 @@ describe("lazily created anchors", () => {
       frames();
       expect(anchorOf("a", "out")).toBeUndefined();
       expect(connection?.$geometry.value).toBeUndefined();
-      expect(view("a").getAnchorPort("out").lookup).toBe(true);
-      expect(view("a").getAnchorPort("out").owner).toBe(view("a"));
+      expect(view("a").requireAnchorPort("out").lookup).toBe(true);
+      expect(view("a").requireAnchorPort("out").owner).toBe(view("a"));
 
       // A moved block keeps the port's position, which shows when the setting is back on.
       graph.api.updateBlock({ id: "a", x: 0 });
@@ -382,7 +382,7 @@ describe("lazily created anchors", () => {
       graph.updateSettings({ useBlocksAnchors: true });
       frames();
       expect(connection?.$geometry.value).toEqual([{ x: 200, y: 188 }, endpoints[1]]);
-      expect(view("a").getAnchorPort("out").lookup).toBe(false);
+      expect(view("a").requireAnchorPort("out").lookup).toBe(false);
       expect(Boolean(anchorOf("a", "out"))).toBe(scale === NEAR);
     }
   );
@@ -398,7 +398,7 @@ describe("lazily created anchors", () => {
     const changed = jest.fn();
     const unsubscribe = connection.$geometry.subscribe(changed);
     changed.mockClear();
-    const update = jest.spyOn(line, "prepareUpdate");
+    const update = jest.spyOn(line, prepare);
     const initial = line.connectionPoints;
     try {
       graph.cameraService.set({ scale: NEAR });
@@ -458,25 +458,6 @@ describe("lazily created anchors", () => {
     expect(anchorOf("a", "out")).toBe(anchor);
     expect(graph.getElementOverPoint({ x: 300, y: 188 })).toBe(view("a"));
     expect(graph.getElementsOverPoint({ x: 300, y: 188 }, [Anchor])).toEqual([]);
-  });
-
-  it("applies to walked legacy blocks too", () => {
-    graph = startAnchoredGraph(
-      [
-        { ...anchored("near", 100), is: "Legacy" },
-        { ...anchored("far", 5000), is: "Legacy" },
-      ],
-      FAR,
-      {
-        blockComponents: { Legacy: LegacyCanvasBlock },
-      }
-    );
-    expect(view("near")).toBeInstanceOf(LegacyCanvasBlock);
-    expect(anchorOf("near", "out")).toBeUndefined();
-    graph.cameraService.set({ scale: NEAR });
-    frames(1);
-    expect(anchorChildren("near")).toBe(2);
-    expect(anchorOf("far", "out")).toBeUndefined();
   });
 
   it("recomputes the largest anchor overflow when the block list changes, so a removed outlier stops widening", () => {

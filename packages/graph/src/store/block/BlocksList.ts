@@ -1,15 +1,15 @@
 import { batch, computed, signal } from "@preact/signals-core";
 
-import { TAnchor } from "../../components/canvas/anchors";
+import type { TAnchor, TAnchorId } from "../../components/canvas/anchors";
 import { Block, TBlock, isTBlock } from "../../components/canvas/blocks/Block";
 import { Graph } from "../../graph";
+import { observesEvent } from "../../services/events/GraphEventListeners";
 import { MultipleSelectionBucket } from "../../services/selection/MultipleSelectionBucket";
 import { SingleSelectionBucket } from "../../services/selection/SingleSelectionBucket";
 import { ESelectionStrategy } from "../../services/selection/types";
 import type { TSelectionDiff } from "../../services/selection/types";
 import { generateRandomId } from "../../utils/functions/generateRandomId";
-import { AnchorState } from "../anchor/Anchor";
-import { parseAnchorEntityId } from "../anchor/anchorEntityId";
+import { anchorEntityId, parseAnchorEntityId } from "../anchor/anchorEntityId";
 import { RootStore } from "../index";
 
 import { BlockState, TBlockId } from "./Block";
@@ -66,6 +66,53 @@ declare module "../../graphEvents" {
   }
 }
 
+/** Resolve model data even when a selected anchor is still represented by its port alone. */
+class AnchorSelectionBucket extends SingleSelectionBucket<string, TAnchor> {
+  constructor(
+    private readonly blocks: BlockListStore,
+    graph: Graph
+  ) {
+    super(
+      "anchor",
+      (diff, defaultAction) => {
+        const added = this.data(diff.changes.add[0]);
+        const anchor = added ?? this.data(diff.changes.removed[0]);
+        return anchor
+          ? graph.executеDefaultEventAction(
+              "block-anchor-selection-change",
+              { anchor, selected: Boolean(added) },
+              defaultAction
+            )
+          : defaultAction();
+      },
+      undefined,
+      (ids) => {
+        if (!blocks.rootStore.settings.getConfigFlag("useBlocksAnchors")) return [];
+        const selected = this.data(ids[0]);
+        return selected ? [selected] : [];
+      }
+    );
+  }
+
+  private data(id: string | undefined): TAnchor | undefined {
+    const address = id === undefined ? undefined : parseAnchorEntityId(id);
+    return address && this.blocks.getBlockState(address.blockId)?.getAnchorData(address.anchorId);
+  }
+
+  public override readonly $selectedComponents = computed(() => {
+    if (!this.blocks.rootStore.settings.getConfigFlag("useBlocksAnchors")) return [];
+    for (const id of this.$selectedIds.value) {
+      const address = parseAnchorEntityId(id);
+      if (!address) continue;
+      const block = this.blocks.getBlockState(address.blockId);
+      const data = block?.getAnchorData(address.anchorId);
+      const view = data && block?.observeSelectedAnchor(data.id);
+      if (view) return [view];
+    }
+    return [];
+  });
+}
+
 /**
  * Storage for managing blocks state
  */
@@ -95,12 +142,12 @@ export class BlockListStore {
 
   /**
    * Bucket for managing block selection state
-   * Resolves IDs to BlockState instances (not GraphComponent)
+   * Resolves IDs to BlockState instances
    */
   public readonly blockSelectionBucket: MultipleSelectionBucket<TBlockId, BlockState>;
 
   /**
-   * Computed signal that returns selected blocks as Block GraphComponent instances
+   * Computed signal that returns selected blocks as Block instances
    * Automatically resolves BlockState to Block components via getViewComponent()
    * Use this when you need to work with rendered Block components
    */
@@ -113,7 +160,7 @@ export class BlockListStore {
    * Bucket for anchor selection. Anchor ids are unique only within their block, so it holds block-qualified ids:
    * `anchorEntityId(blockId, anchorId)` (read one back with `parseAnchorEntityId`).
    */
-  public readonly anchorSelectionBucket: SingleSelectionBucket<string, AnchorState>;
+  public readonly anchorSelectionBucket: SingleSelectionBucket<string, TAnchor>;
 
   /**
    * @deprecated Use blockSelectionBucket.$selectedEntities instead
@@ -145,39 +192,7 @@ export class BlockListStore {
       (ids) => ids.map((id) => this.getBlockState(id)).filter((block): block is BlockState => block !== undefined)
     );
 
-    this.anchorSelectionBucket = new SingleSelectionBucket<string, AnchorState>(
-      "anchor",
-      (diff, defaultAction) => {
-        if (diff.changes.add.length > 0) {
-          const anchor = this.getAnchorStateByEntityId(diff.changes.add[0]);
-          if (anchor) {
-            return this.graph.executеDefaultEventAction(
-              "block-anchor-selection-change",
-              { anchor: anchor.asTAnchor(), selected: true },
-              defaultAction
-            );
-          }
-        }
-        if (diff.changes.removed.length > 0) {
-          const anchor = this.getAnchorStateByEntityId(diff.changes.removed[0]);
-          if (anchor) {
-            return this.graph.executеDefaultEventAction(
-              "block-anchor-selection-change",
-              { anchor: anchor.asTAnchor(), selected: false },
-              defaultAction
-            );
-          }
-        }
-        return defaultAction();
-      },
-      undefined,
-      (ids) => {
-        if (!this.rootStore.settings.getConfigFlag("useBlocksAnchors")) return [];
-        return ids
-          .map((id) => this.getAnchorStateByEntityId(id))
-          .filter((anchor): anchor is AnchorState => anchor !== undefined);
-      }
-    );
+    this.anchorSelectionBucket = new AnchorSelectionBucket(this, graph);
 
     this.blockSelectionBucket.attachToManager(this.rootStore.selectionService);
     this.anchorSelectionBucket.attachToManager(this.rootStore.selectionService);
@@ -187,31 +202,26 @@ export class BlockListStore {
    * Sets anchor selection
    *
    * @param blockId {BlockState["id"]} Block id
-   * @param anchorId {AnchorState["id"]} Anchor id
+   * @param anchorId {TAnchorId} Anchor id
    * @param selected {boolean} Selected
    * @returns void
    */
-  public setAnchorSelection(blockId: BlockState["id"], anchorId: AnchorState["id"], selected: boolean) {
+  public setAnchorSelection(blockId: BlockState["id"], anchorId: TAnchorId, selected: boolean) {
     const blockState = this.$blocksMap.value.get(blockId);
     if (!blockState) {
       return;
     }
-    const anchor = blockState.getAnchorById(anchorId);
+    const anchor = blockState.getAnchorData(anchorId);
     if (!anchor) {
       return;
     }
 
+    const entityId = anchorEntityId(blockId, anchor.id);
     if (selected) {
-      this.anchorSelectionBucket.select([anchor.entityId], ESelectionStrategy.REPLACE);
+      this.anchorSelectionBucket.select([entityId], ESelectionStrategy.REPLACE);
     } else {
-      this.anchorSelectionBucket.deselect([anchor.entityId]);
+      this.anchorSelectionBucket.deselect([entityId]);
     }
-  }
-
-  /** The anchor state an anchor entity id names (see `anchorEntityId`); undefined for a missing block or anchor. */
-  private getAnchorStateByEntityId(entityId: string): AnchorState | undefined {
-    const address = parseAnchorEntityId(entityId);
-    return address ? this.getBlockState(address.blockId)?.getAnchorById(address.anchorId) : undefined;
   }
 
   /**
@@ -242,13 +252,16 @@ export class BlockListStore {
       return;
     }
 
-    this.graph.executеDefaultEventAction("block-change", { block: blockState.asTBlockShallow() }, () => {
+    const move = () => {
       if (!blockState.isAttached()) return;
       blockState.updateBlock(nextState);
       const geometry = blockState.$geometry.value;
       this.batchedGeometryPending.set(id, { state: blockState, geometry: { id, ...geometry } });
       this.scheduleBatchedBlocksGeometryFlush();
-    });
+    };
+    if (this.graph[observesEvent]("block-change")) {
+      this.graph.executеDefaultEventAction("block-change", { block: blockState.asTBlockShallow() }, move);
+    } else move();
   }
 
   /**

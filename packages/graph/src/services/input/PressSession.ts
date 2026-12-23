@@ -1,5 +1,4 @@
-import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
-import { GraphComponent } from "../../components/canvas/GraphComponent";
+import { Component } from "../../lib/scene/Component";
 import type { TInputSettings } from "../../store/settings";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragClaimContext } from "../events/GraphEvent";
@@ -12,28 +11,32 @@ const isActiveOffer = ({ signals }: Offer): boolean => !signals.some((signal) =>
 
 type PressSnapshot = {
   readonly start: CameraPoint;
-  readonly hit: GraphComponent | undefined;
-  readonly path: readonly EventedComponent[];
+  readonly hit: Component | undefined;
+  readonly path: readonly Component[];
   readonly dragThreshold: number;
   readonly clickTolerance: number;
   readonly touchPolicy: TInputSettings["touchPolicy"];
   /** A delayed click may select the block between this press and its first movement. */
-  readonly selectedAtPress?: readonly GraphComponent[];
+  readonly selectedAtPress?: readonly Component[];
 };
 
 /** A child also loses its identity when its model-owning ancestor is removed or rebound. */
-function bindPath(path: readonly EventedComponent[]) {
-  const bindings = new Map<GraphComponent, ReturnType<GraphComponent["getEntityBinding"]>>();
+function bindPath(path: readonly Component[]) {
+  const bindings = new Map<Component, ReturnType<Component["getEntityBinding"]>>();
   for (const node of path) {
-    if (node instanceof GraphComponent) bindings.set(node, node.getEntityBinding());
+    bindings.set(node, node.getEntityBinding());
   }
-  return (route: readonly EventedComponent[], removing?: EventedComponent): number => {
+  return (route: readonly Component[], removing?: Component): number => {
     for (let i = route.length - 1; i >= 0; i--) {
       const node = route[i];
       if (
         node === removing ||
-        (node instanceof GraphComponent &&
-          (!node.isMounted() || node.getEntityBinding() !== bindings.get(node) || !node.isEntityAvailable()))
+        !node.isMounted() ||
+        node.getEntityBinding() !== bindings.get(node) ||
+        !node.isEntityAvailable() ||
+        (i === 0 &&
+          node.lod !== undefined &&
+          (!node.isPresented || !node.isHitOnLevel(node.runtime.scene.$level.peek())))
       )
         return i + 1;
     }

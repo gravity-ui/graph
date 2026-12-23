@@ -1,3 +1,5 @@
+import { batch } from "@preact/signals-core";
+
 import { Block } from "../../../components/canvas/blocks/Block";
 import { BlockConnection } from "../../../components/canvas/connections/BlockConnection";
 import { Graph } from "../../../graph";
@@ -764,6 +766,224 @@ describe("bindStyle and explain", () => {
     unbind();
     expect(graph.scene.store.get("e")?.styleId).toBe(0);
     expect(graph.scene.explain("block", "e").rules).toEqual([]);
+  });
+
+  it("batches all views of one address without keeping a per-address signal alive", () => {
+    graph = new Graph({});
+    const { tags, store } = graph.scene;
+    const status = defineTag<{ fade: number }>("status");
+    const address = { type: "block", id: 1 };
+    const set = (fade: number) => tags.set(status, { block: new Map([[1, { fade }]]) });
+    graph.scene.styles.add([
+      { target: Styled, tags: [status], style: (values) => ({ opacity: values.get(status)?.fade }) },
+    ]);
+    const read = jest.spyOn(tags, "$of");
+    set(0.5);
+    addElement("a");
+    addElement("b");
+    const off = graph.scene.bindStyle("a", address, Styled);
+    const offB = graph.scene.bindStyle("b", address, Styled);
+    expect(read).not.toHaveBeenCalled();
+    const row = (id: string) => store.getStyles()[store.ownStyleOf(id)];
+    expect(row("a").opacity).toBe(0.5);
+    const held = tags.$of("block", 1);
+    const seen: (number | undefined)[] = [];
+    const subscribe = () => held.subscribe((t) => seen.push((t.get(status) as { fade: number } | undefined)?.fade));
+    subscribe()();
+    const write = jest.spyOn(store, "setStyle");
+    batch(() => {
+      set(0.2);
+      tags.clear(status);
+      set(0.7);
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(row("a")).toBe(row("b"));
+    expect(row("b").opacity).toBe(0.7);
+    const current = tags.$of("block", 1);
+    expect(current).toBe(held);
+    expect(held.peek().get(status)).toEqual({ fade: 0.7 });
+    const stop = subscribe();
+    off();
+    tags.clear(status);
+    expect(seen).toEqual([0.5, 0.7, undefined]);
+    expect(current.peek().size).toBe(0);
+    expect(store.ownStyleOf("a")).toBe(0);
+    expect(row("b").opacity).toBeUndefined();
+    expect(graph.scene.explain("block", 1).style).toBe(row("b"));
+    offB();
+    expect(tags.$of("block", 1)).toBe(held);
+    stop();
+    expect(tags.$of("block", 1)).not.toBe(held);
+    set(0.9);
+    subscribe()();
+    expect(seen).toEqual([0.5, 0.7, undefined, 0.9]);
+    read.mockRestore();
+    write.mockRestore();
+  });
+
+  it("keeps a replacement and inherited styles across a stale unbind, level and root changes", () => {
+    graph = new Graph({});
+    const { store, tags, styles } = graph.scene;
+    const focus = defineTag("focus");
+    const address = { type: "anchor", id: "port" };
+    graph.cameraService.set({ scale: 0.4 });
+    addElement("owner");
+    graph.scene.bindStyle("owner", { type: "block", id: "owner" }, Styled);
+    const port = () =>
+      store.add({
+        id: "port",
+        parent: "owner",
+        zIndex: 0,
+        x: 1,
+        y: 1,
+        bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+        primitives: [],
+      });
+    const old = graph.scene.bindStyle(port(), address, Styled);
+    store.delete("port");
+    const live = port();
+    graph.scene.bindStyle(live, address, Styled);
+    const remove = styles.add([
+      {
+        target: Styled,
+        tags: [running],
+        root: [focus],
+        scope: { levels: ["schematic"] },
+        style: { dim: 0.25, opacity: 0.5 },
+      },
+    ]);
+    tags.set(running, { block: ["owner"] });
+    tags.setRoot(focus, true);
+    old();
+    old();
+    const row = () => store.getStyles()[live.styleId];
+    expect(row()).toMatchObject({ dim: 0.25, opacity: 0.5 });
+    expect(store.ownStyleOf("port")).not.toBe(0);
+    graph.cameraService.set({ scale: 0.1 });
+    expect(row().dim).toBeUndefined();
+    graph.cameraService.set({ scale: 0.4 });
+    expect(row().opacity).toBe(0.5);
+    remove();
+    expect(row().opacity).toBeUndefined();
+    batch(() => {
+      tags.clear(running);
+      graph.scene.dispose();
+    });
+    expect(live.styleId).toBe(0);
+    expect(graph.scene.explain("anchor", "port").target).toBeUndefined();
+  });
+
+  it("drains reentrant writes from a custom hook and keeps delivering after a rule throws", () => {
+    graph = new Graph({});
+    const { tags, store, styles } = graph.scene;
+    class Broken extends Styled {}
+    for (const id of ["bad", "peer", "other", "hook"]) addElement(id);
+    const a = { type: "block", id: "a" };
+    const b = { type: "block", id: "b" };
+    styles.add([
+      { target: Styled, tags: [running], style: { raise: 3 } },
+      {
+        target: Broken,
+        tags: [running],
+        style: () => {
+          throw new Error("broken");
+        },
+      },
+    ]);
+    graph.scene.bindStyle("bad", a, Broken);
+    graph.scene.bindStyle("peer", a, Styled);
+    graph.scene.bindStyle("other", b, Styled);
+    const hook = jest.fn((style: { raise?: number }) => {
+      if (style.raise) tags.add(running, { block: ["b"] });
+    });
+    graph.scene.bindStyle("hook", a, Styled, hook);
+    expect(() => tags.add(running, { block: ["a"] })).toThrow("broken");
+    expect(hook).toHaveBeenCalledTimes(2);
+    for (const id of ["peer", "other", "hook"]) expect(store.getStyles()[store.ownStyleOf(id)].raise).toBe(3);
+    tags.clear(running);
+    for (const id of ["peer", "other", "hook"]) expect(store.getStyles()[store.ownStyleOf(id)].raise).toBeUndefined();
+    expect(hook).toHaveBeenCalledTimes(3);
+  });
+
+  it("follows a same-address write from a hook and cleans up a failed initial callback", () => {
+    graph = new Graph({});
+    const { store, tags, styles } = graph.scene;
+    const entity = { type: "block", id: "shared" };
+    styles.add([{ target: Styled, tags: [running], style: { raise: 1 } }]);
+    addElement("peer");
+    addElement("hook");
+    graph.scene.bindStyle("peer", entity, Styled);
+    expect(() =>
+      graph.scene.bindStyle("hook", entity, Block, () => {
+        throw new Error("hook failed");
+      })
+    ).toThrow("hook failed");
+    expect(store.ownStyleOf("hook")).toBe(0);
+    expect(graph.scene.explain("block", "shared").target).toBe("Styled");
+    const seen: (number | undefined)[] = [];
+    graph.scene.bindStyle("hook", entity, Styled, ({ raise }) => {
+      seen.push(raise);
+      if (raise) tags.clear(running);
+    });
+    tags.add(running, { block: ["shared"] });
+    expect(seen).toEqual([undefined, 1, undefined]);
+    expect(store.ownStyleOf("peer")).toBe(store.ownStyleOf("hook"));
+    expect(store.getStyles()[store.ownStyleOf("peer")].raise).toBeUndefined();
+  });
+
+  it("does not revive a binding or release a peer's row when a style observer detaches it during acquire", () => {
+    graph = new Graph({});
+    const { store, tags, styles } = graph.scene;
+    styles.add([
+      { target: Styled, style: { opacity: 0.9 } },
+      { target: Styled, tags: [running], style: { opacity: 0.3 } },
+    ]);
+    addElement("a");
+    addElement("b");
+    const off = graph.scene.bindStyle("a", { type: "block", id: "a" }, Styled);
+    graph.scene.bindStyle("b", { type: "block", id: "b" }, Styled);
+    const stop = store.subscribeStyles((change) => {
+      if (change === "define") off();
+    });
+    tags.add(running, { block: ["a"] });
+    expect(store.ownStyleOf("a")).toBe(0);
+    expect(store.getStyles()[store.ownStyleOf("b")].opacity).toBe(0.9);
+    expect(graph.scene.explain("block", "a").target).toBeUndefined();
+    stop();
+  });
+
+  it("preserves a replacement bound to the same signature inside a row notification", () => {
+    graph = new Graph({});
+    const { store, tags, styles } = graph.scene;
+    const address = { type: "block", id: "a" };
+    const bind = () => {
+      const record = store.add({
+        id: "a",
+        zIndex: 1,
+        x: 0,
+        y: 0,
+        bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+        primitives: [],
+      });
+      return graph.scene.bindStyle(record, address, Styled);
+    };
+    styles.add([{ target: Styled, tags: [running], style: { opacity: 0.3 } }]);
+    const old = bind();
+    addElement("b");
+    graph.scene.bindStyle("b", { type: "block", id: "b" }, Styled);
+    const stop = store.subscribeStyles((change) => {
+      if (change !== "define") return;
+      stop();
+      old();
+      store.delete("a");
+      bind();
+    });
+    tags.add(running, { block: ["a"] });
+    const row = () => store.getStyles()[store.ownStyleOf("a")];
+    expect(row().opacity).toBe(0.3);
+    styles.add([{ target: Styled, style: { dim: 0.6 } }]);
+    expect(row().dim).toBe(0.6);
+    expect(graph.scene.explain("block", "a").style).toBe(row());
   });
 
   it("explains matched rules with their layer, priority and tags", () => {

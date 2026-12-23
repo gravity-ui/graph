@@ -1,5 +1,5 @@
-import { Layer, SceneComponent } from "@gravity-ui/graph";
-import type { ChildDescriptor, Graph, LayerProps, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
+import { Component, Layer } from "@gravity-ui/graph";
+import type { ChildDescriptor, ComponentProps, Graph, LayerProps, TScenePrimitive } from "@gravity-ui/graph";
 import { computed } from "@preact/signals-core";
 import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
@@ -93,7 +93,10 @@ function walkingPose(seconds: number) {
 
 type LimbProps = { limb: Limb; pose: ReadonlySignal<ReturnType<typeof walkingPose>> };
 
-class OrbitLimb extends SceneComponent<TGraphComponentProps & LimbProps> {
+class OrbitLimb extends Component<ComponentProps & LimbProps> {
+  protected override onMount() {
+    this.subscribeSignal(this.props.pose, () => this.performRender());
+  }
   protected override schematic() {
     return limbLooks[this.props.limb];
   }
@@ -112,9 +115,13 @@ class OrbitLimb extends SceneComponent<TGraphComponentProps & LimbProps> {
 
 type OrbitProps = { elapsed: ReadonlySignal<number> };
 
-class Orbit extends SceneComponent<TGraphComponentProps & OrbitProps> {
+class Orbit extends Component<ComponentProps & OrbitProps> {
   public static override entityType = "mascot";
   private readonly pose = computed(() => walkingPose(this.props.elapsed.value));
+
+  protected override onMount() {
+    this.subscribeSignal(this.pose, () => this.performRender());
+  }
 
   public override getEntityId(): string {
     return "orbit";
@@ -134,8 +141,9 @@ class Orbit extends SceneComponent<TGraphComponentProps & OrbitProps> {
 }
 
 export class OrbitLayer extends Layer<LayerProps & OrbitProps> {
-  protected override updateChildren(): ChildDescriptor[] {
-    return [Orbit.create({ elapsed: this.props.elapsed })];
+  protected override afterInit(): void {
+    this.mountComponent(Orbit.create({ elapsed: this.props.elapsed }));
+    super.afterInit();
   }
 }
 

@@ -169,7 +169,7 @@ can decide the color, width and dash from any connection data. See
 
 Use `this.isSelected()` in a connection component and `this.connection.isSelected()` in a line class.
 The model's `connectionState.isSelected()` works before the view mounts. Each method reads the current
-selection immediately. A selection change alone does not call the component's `onChange` or `stateChanged`.
+selection immediately. A selection change alone leaves local component state unchanged.
 The built-in connection keeps the same path and arrow primitives. Its scene style updates their appearance,
 the standard label colors and the bounds used for picking and culling. A rule that adds a WebGL path effect
 also refreshes its interaction data. Custom connections still receive updates for selection-dependent geometry,
@@ -554,18 +554,11 @@ const graph = new Graph({ settings: { connection: CustomPathConnection } }, cont
 
 ### Scene lifecycle
 
-`BlockConnection` extends `BaseConnection`, which extends `SceneComponent`. A built-in connection publishes its
-shaft, arrow and labels as one scene element. `getSceneElementView()` returns that element and `getSceneKey()`
-identifies it for picking. A direct `BaseConnection` subclass keeps its immediate Canvas lifecycle. A
-`BlockConnection` with custom Canvas drawing hooks continues to use the Canvas batch.
-
-The resolved ports supply the world-space route at every level of detail. Connections customize their scene
-primitives through `static geometry` for routing, `static line` for appearance, and `appendSceneLabels()` for
-label decorations.
-To skip a rebuild for an unrelated data change, override `shouldUpdateScene(nextProps, nextState, nextContext)`.
-Include any custom data that your geometry or drawing reads. Reconnecting a port, moving its delegate or changing
-the stored route still updates the geometry and hit area. Call `invalidate()` after changing a component field
-that affects the drawing, or `updateGeometry()` when the new shape and hit area are needed synchronously.
+`BlockConnection` extends `BaseConnection`, which extends `GraphComponent`. A built-in connection
+publishes the line, arrow and labels in one scene element. Get its current view with `getSceneElementView()`.
+The scene prepares port geometry before the connection reads it. Use `static geometry` for routing,
+`static line` for appearance and `appendSceneLabels()` for label decorations. For imperative drawing,
+use a layer. See [migrating custom components](../migration-guides/scene-components.md).
 
 ### When to Use Custom Connections
 

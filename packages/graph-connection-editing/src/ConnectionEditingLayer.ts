@@ -1,6 +1,7 @@
 import {
   Anchor,
   CanvasBlock,
+  Component,
   EAnchorType,
   ESelectionStrategy,
   GraphComponent,
@@ -67,6 +68,8 @@ type TConnectionEditingLayerContext = LayerContext & {
   ctx: CanvasRenderingContext2D;
 };
 
+type TRejection = "snap" | "target";
+
 type TSnappingPortBox = {
   minX: number;
   minY: number;
@@ -119,6 +122,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   private sourceKind?: TSourceKind;
   private targetPort?: PortState;
 
+  private targetRevision = 0;
   private snappingPortsTree: RBush<TSnappingPortBox> | null = null;
   private isSnappingTreeOutdated = true;
 
@@ -220,18 +224,27 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     return value as IPortConnectionMeta;
   }
 
+  /** A logical port remains useful for routing even while it cannot accept input. */
+  private acceptsInput(port: PortState): boolean {
+    const owner = port.owner;
+    return (
+      !(owner instanceof Component) ||
+      owner.lod === undefined ||
+      (owner.isPresented && owner.isHitOnLevel(this.context.graph.scene.$level.peek()))
+    );
+  }
   private isPortAvailable(port: PortState): boolean {
     return (
       this.context.graph.connections.getPort(port.id) === port &&
       !port.lookup &&
       port.owner !== undefined &&
-      (!(port.owner instanceof GraphComponent) || port.owner.isEntityAvailable())
+      (!(port.owner instanceof Component) || port.owner.isEntityAvailable()) &&
+      this.acceptsInput(port)
     );
   }
 
   private isSnappablePort(port: PortState): boolean {
-    const meta = this.getConnectionMeta(port);
-    return Boolean(meta?.snappable);
+    return Boolean(this.getConnectionMeta(port)?.snappable) && this.acceptsInput(port);
   }
 
   private onDragStart = (gesture: GraphDragStartEvent): void => {
@@ -242,7 +255,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       pressEvent.altKey ||
       pressEvent.ctrlKey ||
       pressEvent.metaKey ||
-      !(target instanceof GraphComponent)
+      !(target instanceof Component)
     )
       return;
     const source = this.resolveSource(target, pressEvent, start.world);
@@ -261,7 +274,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   };
 
   private resolveSource(
-    component: GraphComponent,
+    component: Component,
     event: PointerEvent,
     point: TPoint
   ): { port: PortState; kind: TSourceKind } | undefined {
@@ -276,11 +289,11 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   }
 
   private findSource(
-    component: GraphComponent,
+    component: Component,
     event: PointerEvent,
     point: TPoint
   ): { port: PortState; kind: TSourceKind } | undefined {
-    if (component.getPorts().length > 0) {
+    if (component instanceof GraphComponent && component.getPorts().length > 0) {
       const port = this.context.graph.connections.ports.findPortAtPointByComponent(
         component,
         point,
@@ -366,6 +379,8 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
 
     const params = this.getEventParams(port, "source");
 
+    // Port positions and metadata can change without replacing the port list.
+    this.isSnappingTreeOutdated = true;
     this.sourcePort = port;
     this.sourceKind = kind;
     // A block has no single connection point: the line starts where the drag started.
@@ -438,8 +453,15 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
    * 2. a snappable port under the cursor;
    * 3. for anchor/block sources, the anchor or block under the cursor.
    */
-  private findTarget(point: TPoint, sourcePort: PortState): { port?: PortState; snapPoint?: TPoint } {
-    const snapResult = this.findNearestSnappingPort(point, sourcePort);
+  private findTarget(
+    point: TPoint,
+    sourcePort: PortState
+  ): { port?: PortState; snapPoint?: TPoint; directOnly?: boolean } {
+    // A direct hit may revisit the same candidate. Never invoke a custom predicate twice for one lookup.
+    let rejected: Map<PortState, TRejection> | undefined;
+    const snapResult = this.findNearestSnappingPort(point, sourcePort, (port, reason) => {
+      (rejected ??= new Map()).set(port, reason);
+    });
     if (snapResult) {
       return { port: snapResult.port, snapPoint: snapResult.snapPoint };
     }
@@ -452,10 +474,12 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       port = this.findComponentTargetPort(point, sourcePort);
     }
 
-    if (port && !this.isTargetAllowed(sourcePort, port)) {
-      return {};
-    }
-    return { port };
+    if (!port) return {};
+    const reason = rejected?.get(port);
+    if (reason === "target" || !this.isTargetAllowed(sourcePort, port)) return {};
+    // Direct hits still report the proposed endpoints so an editor can explain an invalid drop.
+    // The automatic action must respect the same snap rule as the spatial search.
+    return { port, directOnly: reason === "snap" || !this.canSnap(sourcePort, port, point) };
   }
 
   private findComponentTargetPort(point: TPoint, sourcePort: PortState): PortState | undefined {
@@ -475,11 +499,25 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     return undefined;
   }
 
+  private canSnap(sourcePort: PortState, targetPort: PortState, cursorPosition: TPoint, distance?: number): boolean {
+    // A direct hit may not be in the spatial index (e.g. a port moved since its last build).
+    const meta = this.getConnectionMeta(targetPort);
+    if (
+      meta?.snappable &&
+      meta.snapCondition &&
+      !meta.snapCondition({
+        sourcePort,
+        targetPort,
+        cursorPosition,
+        distance: distance ?? Math.hypot(targetPort.x - cursorPosition.x, targetPort.y - cursorPosition.y),
+      })
+    )
+      return false;
+    return true;
+  }
+
   private isTargetAllowed(sourcePort: PortState, targetPort: PortState): boolean {
-    if (!this.props.isConnectionAllowed) {
-      return true;
-    }
-    return this.props.isConnectionAllowed({ sourcePort, targetPort });
+    return !this.props.isConnectionAllowed || this.props.isConnectionAllowed({ sourcePort, targetPort });
   }
 
   protected selectPort(port: PortState | undefined, select: boolean): void {
@@ -487,10 +525,10 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     const component = port.owner;
     if (component instanceof Anchor) {
       // The anchor selection bucket does not resolve anchor components; select through the anchor state.
-      component.connectedState.setSelection(select);
+      component.getBlockState().onAnchorSelected(component.model.id, select);
       return;
     }
-    if (component instanceof GraphComponent) {
+    if (component instanceof Component) {
       const bucket = this.context.graph.selectionService.getBucketByElement(component);
       if (!bucket) {
         return;
@@ -545,7 +583,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       return;
     }
 
-    const { port: targetPort } = this.findTarget(point, sourcePort);
+    const { port: targetPort, directOnly } = this.findTarget(point, sourcePort);
     if (this.sourcePort !== sourcePort) return;
 
     this.selectPort(sourcePort, false);
@@ -592,7 +630,9 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
           sourcePort: actualSourcePort,
           targetPort: actualTargetPort,
         },
-        () => this.createConnection(actualSourcePort, actualTargetPort)
+        () => {
+          if (!directOnly) this.createConnection(actualSourcePort, actualTargetPort);
+        }
       );
     }
 
@@ -618,11 +658,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
     const source = sourcePort.owner;
     const target = targetPort.owner;
     if (kind === "anchor") {
-      return (
-        source instanceof Anchor &&
-        target instanceof Anchor &&
-        source.connectedState.blockId !== target.connectedState.blockId
-      );
+      return source instanceof Anchor && target instanceof Anchor && source.model.blockId !== target.model.blockId;
     }
     if (kind === "block") {
       return source instanceof CanvasBlock && target instanceof CanvasBlock && source !== target;
@@ -660,7 +696,8 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
 
   private findNearestSnappingPort(
     point: TPoint,
-    sourcePort?: PortState
+    sourcePort: PortState,
+    reject: (port: PortState, reason: TRejection) => void
   ): { port: PortState; snapPoint: TPoint } | null {
     this.rebuildSnappingTree();
 
@@ -681,31 +718,23 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
 
     for (const candidate of candidates) {
       const port = candidate.port;
-      if (!this.isPortAvailable(port)) continue;
+      if (!this.isPortAvailable(port) || !this.isSnappablePort(port)) continue;
+      // Preserve the index's box overlap rule with the current point if this port moved during the gesture.
+      if (Math.abs(port.x - point.x) > 2 * searchRadius || Math.abs(port.y - point.y) > 2 * searchRadius) continue;
 
       // Skip source port
-      if (sourcePort && port.id === sourcePort.id) {
+      if (port.id === sourcePort.id) {
         continue;
       }
 
       const distance = Math.hypot(port.x - point.x, port.y - point.y);
 
-      // Check custom condition if provided
-      const meta = this.getConnectionMeta(port);
-      if (meta?.snapCondition && sourcePort) {
-        const canSnap = meta.snapCondition({
-          sourcePort,
-          targetPort: port,
-          cursorPosition: point,
-          distance,
-        });
-
-        if (!canSnap) {
-          continue;
-        }
+      if (!this.canSnap(sourcePort, port, point, distance)) {
+        reject(port, "snap");
+        continue;
       }
-
-      if (sourcePort && !this.isTargetAllowed(sourcePort, port)) {
+      if (!this.isTargetAllowed(sourcePort, port)) {
+        reject(port, "target");
         continue;
       }
 
@@ -730,14 +759,15 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
    * Optimization: Only includes ports from components visible in viewport + padding
    */
   private rebuildSnappingTree(): void {
-    if (!this.isSnappingTreeOutdated) {
-      return;
-    }
+    const revision = this.context.graph.scene.runtime.deferredViews?.revision ?? 0;
+    if (!this.isSnappingTreeOutdated && revision === this.targetRevision) return;
+    this.targetRevision = revision;
 
     const snappingBoxes: TSnappingPortBox[] = [];
     const searchRadius = this.searchRadius;
 
-    for (const component of this.context.graph.getElementsInViewport([GraphComponent])) {
+    for (const component of this.context.graph.getElementsInViewport([Component])) {
+      if (!(component instanceof GraphComponent)) continue;
       for (const port of component.getPorts()) {
         // Skip ports in lookup state (no valid coordinates)
         if (port.lookup) continue;
@@ -769,7 +799,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
   private getPortType(port: PortState): EAnchorType | null {
     const component = port.owner;
     if (component instanceof Anchor) {
-      const anchorType = component.connectedState.state.type;
+      const anchorType = component.model.type;
       if (anchorType === EAnchorType.IN || anchorType === EAnchorType.OUT) {
         return anchorType;
       }
@@ -788,7 +818,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       return undefined;
     }
     if (component instanceof Anchor) {
-      const { blockId, id: anchorId } = component.connectedState;
+      const { blockId, id: anchorId } = component.model;
       return port.id === createAnchorPortId(blockId, anchorId) ? { blockId, anchorId } : undefined;
     }
     if (component instanceof CanvasBlock) {
@@ -796,7 +826,7 @@ export class ConnectionEditingLayer extends Layer<TConnectionEditingLayerProps, 
       if (port.id === createBlockPointPortId(blockId, role === "target")) {
         return { blockId };
       }
-      const anchor = component.connectedState.$anchorStates.value.find(
+      const anchor = component.connectedState.$anchors.value.find(
         (state) => createAnchorPortId(blockId, state.id) === port.id
       );
       return anchor ? { blockId, anchorId: anchor.id } : undefined;

@@ -179,15 +179,13 @@ function effectPrimitives(cardData: TEffectCard): TScenePrimitive[] {
  * effect part; the part is hidden by a base rule and shown by the effect's tag (`effectCardRules`).
  */
 export class EffectCard extends CanvasBlock<TEffectCard> {
-  public static override readonly selectionAffectsPrimitives: boolean = false;
-
   public declare readonly __styleParts?: TStyleParts<"body" | "border" | "title" | "halo" | "badge" | TEffectPart>;
 
   private cardPrimitives?: readonly TScenePrimitive[];
 
   protected override schematic(): readonly TScenePrimitive[] {
     onCardEncode.get(this.context.graph)?.();
-    this.cardPrimitives = [...this.card(), ...effectPrimitives(this.state)];
+    this.cardPrimitives = [...this.card(), ...effectPrimitives(this.model)];
     return this.cardPrimitives;
   }
 
@@ -196,7 +194,7 @@ export class EffectCard extends CanvasBlock<TEffectCard> {
   }
 
   private card(): TScenePrimitive[] {
-    const { width, height, name, api, effect, rowsPerSecond } = this.state;
+    const { width, height, name, api, effect, rowsPerSecond } = this.model;
     const out: TScenePrimitive[] = [
       { kind: "rect", part: "body", x: 0, y: 0, width, height, radius: EFFECT_CARD_RADIUS },
       {

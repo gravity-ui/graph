@@ -204,7 +204,7 @@ The library provides a comprehensive set of React hooks for working with the gra
 | `useLayer` | Add and manage layers |
 | `useBlockState` | Subscribe to block state changes |
 | `useBlockViewState` | Get block view component |
-| `useBlockAnchorState` | Subscribe to anchor state changes |
+| `useBlockAnchorData`, `useBlockAnchorView`, `useBlockAnchorPosition` | [Follow an anchor](hooks.md#anchor-hooks) |
 | `useSignal` | Subscribe to signal values |
 | `useComputedSignal` | Create computed signals |
 | `useSignalEffect` | Run effects on signal changes |
