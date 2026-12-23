@@ -9,7 +9,6 @@ import type { TConnection } from "../../../../store/connection/ConnectionState";
 import { pointer } from "../../../../test/pointer";
 import type { TBaseConnectionState } from "../BaseConnection";
 import { BlockConnection } from "../BlockConnection";
-import type { BlockConnections } from "../BlockConnections";
 import type { IConnectionBatch } from "../batch";
 import { bezierGeometry, multipointGeometry } from "../geometry";
 import type { TConnectionGeometryFn } from "../geometry";
@@ -60,7 +59,7 @@ function view(graph: Graph, id: string): BlockConnection<TConnection> {
 }
 
 function internals(graph: Graph): TBlockConnectionsInternals {
-  return view(graph, "a").getParent() as unknown as BlockConnections & TBlockConnectionsInternals;
+  return view(graph, "a").context;
 }
 
 function lineOf(connection: BlockConnection<TConnection>): ConnectionLine {

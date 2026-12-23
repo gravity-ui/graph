@@ -1,11 +1,11 @@
 import { Graph } from "../../../../graph";
-import { Component } from "../../../../lib";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import type { TPoint } from "../../../../utils/types/shapes";
 import { BezierMultipointConnection } from "../BezierMultipointConnection";
-import { BlockConnections } from "../BlockConnections";
 import { MultipointConnection } from "../MultipointConnection";
 import { TMultipointConnection } from "../types";
+
+import { mountLine } from "./mountLine";
 
 const props = {
   id: "c",
@@ -55,7 +55,7 @@ test("multipoint bounds include its label before drawing and discard removed lab
     { x: 2000, y: 0 },
     { x: 2100, y: 0 },
   ]);
-  const view = new TestMultipointConnection(props, new BlockConnections({}, graph.getGraphLayer()));
+  const view = mountLine(graph, TestMultipointConnection.create(props));
 
   view.refresh();
   expect(view.bounds()).toEqual([100, 0, 2100, 120]);
@@ -65,7 +65,7 @@ test("multipoint bounds include its label before drawing and discard removed lab
   state.updateConnection(patch);
   view.refresh();
   expect(view.bounds()).toEqual([2000, 0, 2100, 0]);
-  Component.unmount(view);
+  view.runtime.unmount(view);
   graph.unmount();
 });
 
@@ -89,11 +89,11 @@ test("bezier multipoint bounds include curve extrema outside its endpoints", () 
     { x: 700, y: 100 },
     { x: 0, y: 350 },
   ]);
-  const view = new TestBezierMultipointConnection(props, new BlockConnections({}, graph.getGraphLayer()));
+  const view = mountLine(graph, TestBezierMultipointConnection.create(props));
   view.refresh();
   const bounds = view.bounds();
   expect(bounds[0]).toBeCloseTo(-56.6633, 3);
   expect(bounds[2]).toBeCloseTo(756.6633, 3);
-  Component.unmount(view);
+  view.runtime.unmount(view);
   graph.unmount();
 });

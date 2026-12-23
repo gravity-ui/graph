@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Graph, GraphState, TBlock, TGraphConfig, TPoint } from "@gravity-ui/graph";
 import { ConnectionEditingLayer } from "@gravity-ui/graph-connection-editing";
-import { GraphBlock, GraphCanvas, HookGraphParams, useGraph, useGraphEvent, useLayer } from "@gravity-ui/graph-react";
+import { GraphBlock, GraphCanvas, useGraph, useGraphEvent, useLayer } from "@gravity-ui/graph-react";
 import {
   Flex,
   SegmentedRadioGroup,
@@ -23,8 +23,6 @@ import { GraphSettings } from "./Settings";
 import { TextBlock } from "./TextBlock";
 import { Toolbox } from "./Toolbox";
 import {
-  GravityActionBlockIS,
-  GravityTextBlockIS,
   TGravityActionBlock,
   TGravityActionBlockWithAnchors,
   TGravityTextBlock,
@@ -32,6 +30,7 @@ import {
   createTextBlock,
   generatePlaygroundActionBlocks,
 } from "./generateLayout";
+import { playgroundConfig } from "./playgroundConfig";
 
 import "./Playground.css";
 import "@gravity-ui/uikit/styles/styles.css";
@@ -41,52 +40,6 @@ const textBlocks = [
   createTextBlock(-144, 80, 448, 0, "To create new block, drag and drop new connection from edge"),
   createTextBlock(-64, 160, 240, 1, "Ctrl/Cmd + scroll to zoom"),
 ];
-
-const config: HookGraphParams = {
-  viewConfiguration: {
-    colors: {
-      selection: {
-        background: "rgba(255, 190, 92, 0.1)",
-        border: "rgba(255, 190, 92, 1)",
-      },
-      connection: {
-        background: "rgba(255, 255, 255, 0.5)",
-        selectedBackground: "rgba(234, 201, 74, 1)",
-      },
-      block: {
-        background: "rgba(37, 27, 37, 1)",
-        border: "rgba(229, 229, 229, 0.2)",
-        selectedBorder: "rgba(255, 190, 92, 1)",
-        text: "rgba(255, 255, 255, 1)",
-      },
-      anchor: {
-        background: "rgba(255, 190, 92, 1)",
-      },
-      canvas: {
-        layerBackground: "rgba(22, 13, 27, 1)",
-        belowLayerBackground: "rgba(22, 13, 27, 1)",
-        dots: "rgba(255, 255, 255, 0.2)",
-        border: "rgba(255, 255, 255, 0.3)",
-      },
-    },
-    constants: {
-      block: {
-        SCALES: [0.1, 0.2, 0.5],
-      },
-    },
-  },
-  settings: {
-    showConnectionArrows: false,
-    scaleFontSize: 1,
-    useBezierConnections: true,
-    useBlocksAnchors: true,
-    showConnectionLabels: false,
-    blockComponents: {
-      [GravityActionBlockIS]: ActionBlock,
-      [GravityTextBlockIS]: TextBlock,
-    },
-  },
-};
 
 const graphSizeOptions: SegmentedRadioGroupOptionProps[] = [
   { value: "1", content: "1" },
@@ -130,7 +83,7 @@ const drawLine = (start: TPoint, end: TPoint) => {
 };
 
 export function GraphPLayground() {
-  const { graph, setEntities, updateEntities, start } = useGraph(config);
+  const { graph, setEntities, updateEntities, start } = useGraph(playgroundConfig);
   const editorRef = useRef<ConfigEditorController>(null);
   const [graphSize, setGraphSize] = useState<string>("1");
 
@@ -176,9 +129,9 @@ export function GraphPLayground() {
     const pullSourceAnchor =
       sourceAnchorId === undefined || sourceBlockId === undefined
         ? undefined
-        : graph.blocks.getBlockState(sourceBlockId)?.getAnchorById(sourceAnchorId);
+        : graph.blocks.getBlockState(sourceBlockId)?.getAnchorData(sourceAnchorId);
     const nextIndex = getNextBlockIndex();
-    if (pullSourceAnchor?.state.type === EAnchorType.IN) {
+    if (pullSourceAnchor?.type === EAnchorType.IN) {
       block = createActionBlock(point.x - 126, point.y - 63, nextIndex);
       graph.api.addBlock(block);
       graph.api.addConnection({

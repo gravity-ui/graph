@@ -58,7 +58,7 @@ function setup(x = 10) {
       ];
     }
     public refresh(): void {
-      this.shouldUpdateChildren = true;
+      this.childrenDirty = true;
       this.performRender();
     }
   }

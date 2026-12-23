@@ -3,6 +3,7 @@ import { batch, effect } from "@preact/signals-core";
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import { isOnLevel } from "../../../../lib/scene/levels";
+import { prepare } from "../../../../lib/scene/lifecycle";
 import type { TSceneChange, TScenePrimitive } from "../../../../lib/scene/types";
 import type { TSceneLevel } from "../../../../services/scene/types";
 import { ESelectionStrategy } from "../../../../services/selection/types";
@@ -95,7 +96,8 @@ describe("Block in the scene", () => {
       graph.rootStore.blocksList.addBlock(block("a", 100, { name: "back" }));
     });
     frames();
-    expect(view("a")).toBe(first);
+    expect(view("a")).not.toBe(first);
+    expect(first.isMounted()).toBe(false);
     graph.api.updateBlock({ id: "a", x: 700, name: "moved" });
     frames();
     expect(element("a")?.x).toBe(700);
@@ -126,7 +128,7 @@ describe("Block in the scene", () => {
 
   it("reads selection immediately without updating block data or notifying component observers", () => {
     const a = view("a");
-    const prepare = jest.spyOn(a, "prepareUpdate");
+    const prepared = jest.spyOn(a, prepare);
     const changed = jest.fn();
     const off = a.onChange(changed);
     const events = jest.fn();
@@ -144,7 +146,7 @@ describe("Block in the scene", () => {
     graph.api.unsetSelection();
     expect(a.isSelected()).toBe(false);
     frames();
-    expect(prepare).not.toHaveBeenCalled();
+    expect(prepared).not.toHaveBeenCalled();
     expect(changed).not.toHaveBeenCalled();
     expect(events).toHaveBeenCalledTimes(2);
     expect(seen).toEqual([false, true, false]);
@@ -160,7 +162,7 @@ describe("Block in the scene", () => {
     graph.api.selectBlocks(["a"], true);
     frames();
     expect(a.isSelected()).toBe(true);
-    expect(a.state.width).toBe(180);
+    expect(a.model.width).toBe(180);
     graph.on("blocks-selection-change", (event) => event.preventDefault(), { once: true });
     graph.api.selectBlocks(["b"], true);
     expect(a.isSelected()).toBe(true);
@@ -323,15 +325,17 @@ describe("Block in the scene", () => {
   });
 
   it("is never walked", () => {
-    const iterate = jest.spyOn(view("a"), "iterate");
+    const component = view("a");
+    expect("iterate" in component).toBe(false);
+    const render = jest.spyOn(component, "performRender");
     graph.getGraphLayer().performRender();
     frames();
-    expect(iterate).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
   });
 
   it("reuses level output for style-only selection and still applies a simultaneous edit", () => {
     class Card extends Block {
-      public static override readonly selectionAffectsPrimitives: boolean = true;
+      public static override readonly geometryTags = [selectedTag];
       public builds = 0;
       public lastSelection = false;
 
@@ -342,7 +346,7 @@ describe("Block in the scene", () => {
       }
     }
     class StyledCard extends Card {
-      public static override readonly selectionAffectsPrimitives = false;
+      public static override readonly geometryTags = [];
     }
     graph.updateSettings({ blockComponents: { Card, StyledCard } });
     graph.setEntities({ blocks: [block("a", 0, { is: "Card" }), block("s", 100, { is: "StyledCard" })] });
@@ -374,10 +378,8 @@ describe("Block in the scene", () => {
     const size = Symbol("size");
     type SwatchData = TBlock & { [size]?: number };
     class Swatch extends Block<SwatchData> {
-      public static override readonly selectionAffectsPrimitives = false;
-
       protected override schematic(): readonly TScenePrimitive[] {
-        return [{ kind: "rect", x: 0, y: 0, width: this.state[size] ?? 10, height: 10 }];
+        return [{ kind: "rect", x: 0, y: 0, width: this.model[size] ?? 10, height: 10 }];
       }
     }
     graph.updateSettings({ blockComponents: { Swatch } });
@@ -389,13 +391,13 @@ describe("Block in the scene", () => {
     const update = { id: "s", [size]: 20 };
     graph.api.updateBlock(update);
     frames();
-    expect(view("s").isSelected()).toBe(true);
+    expect(view("s").connectedState.isSelected()).toBe(true);
     expect(element("s")?.primitives).toContainEqual(expect.objectContaining({ kind: "rect", width: 20 }));
   });
 
   it("honors object identity for a custom prop read directly in a level method", () => {
     const widths = new WeakMap<object, number>();
-    class Swatch extends Block<TBlock, TBlockProps & { palette?: object }> {
+    class Swatch extends Block<TBlock, Record<string, unknown>, TBlockProps & { palette?: object }> {
       protected override schematic(): readonly TScenePrimitive[] {
         const width = this.props.palette && widths.get(this.props.palette);
         return [...super.schematic(), { kind: "rect", x: 0, y: 0, width: width ?? 0, height: 10 }];
@@ -417,7 +419,7 @@ describe("Block in the scene", () => {
 
   it("draws a subclass's schematic list on the minimalistic level too, from one schematic call per view", () => {
     let calls = 0;
-    class Fresh extends Block {
+    class Fresh extends Block<TBlock, { width?: number }> {
       public resizeLocally(width: number): void {
         this.setState({ width });
       }
@@ -426,7 +428,14 @@ describe("Block in the scene", () => {
       protected override schematic(): readonly TScenePrimitive[] {
         calls++;
         return [
-          { kind: "rect", part: "body", x: 0, y: 0, width: this.state.width, height: this.state.height },
+          {
+            kind: "rect",
+            part: "body",
+            x: 0,
+            y: 0,
+            width: this.state.width ?? this.model.width,
+            height: this.model.height,
+          },
           { kind: "circle", part: "badge", cx: 4, cy: 4, r: 2 },
         ];
       }
@@ -462,23 +471,6 @@ describe("Block in the scene", () => {
     expect(element("f")?.primitives).toContainEqual(expect.objectContaining({ part: "body", width: 135 }));
     expect(calls).toBe(3);
     expect(graph.rootStore.blocksList.getBlockState("f")?.width).toBe(120);
-  });
-
-  it("warns once about imperative members on a Block subclass", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
-    class OldStyle extends Block {
-      protected renderBody(): void {
-        // an imperative override that no longer draws
-      }
-    }
-    graph.updateSettings({ blockComponents: { Old: OldStyle } });
-    graph.setEntities({ blocks: [block("o1", 0, { is: "Old" }), block("o2", 200, { is: "Old" })], connections: [] });
-    frames();
-    const messages = warn.mock.calls
-      .map(([message]) => String(message))
-      .filter((message) => message.includes("OldStyle"));
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain("LegacyCanvasBlock");
   });
 });
 

@@ -1,6 +1,5 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
-import type { Tree } from "../../../../lib/Tree";
 import { TConnection } from "../../../../store/connection/ConnectionState";
 import type { TBlock } from "../../blocks/Block";
 import { BlockConnection } from "../BlockConnection";
@@ -15,15 +14,9 @@ class CountingConnection extends BlockConnection<TConnection> {
     super.updatePoints(...args);
   }
 
-  protected override willIterate(): void {
-    super.willIterate();
+  protected override onPrepared(): void {
     this.updates++;
   }
-}
-
-/** The same connection kept in the frame walk. */
-class WalkedConnection extends CountingConnection {
-  public static override readonly mode = "immediate";
 }
 
 const block = (id: string, x: number): TBlock => ({
@@ -36,8 +29,6 @@ const block = (id: string, x: number): TBlock => ({
   height: 100,
   anchors: [],
 });
-
-const treeNode = (component: object): Tree => (component as unknown as { __comp: { treeNode: Tree } }).__comp.treeNode;
 
 function frames(count = 1): void {
   for (let i = 0; i < count; i++) globalScheduler.performUpdate();
@@ -89,10 +80,7 @@ afterEach(() => {
   graph?.unmount();
 });
 
-describe.each([
-  ["detached", CountingConnection],
-  ["walked", WalkedConnection],
-])("%s connection components", (_, Connection) => {
+describe.each([["detached", CountingConnection]])("%s connection components", (_, Connection) => {
   it("recompute geometry once per frame when both endpoints move", () => {
     mountPorts(Connection, [{ id: "edge" }]);
     const edge = view("edge");
@@ -124,12 +112,11 @@ describe("detached connection components", () => {
   it("are not walked by the frame and stay out of the layer's culling index", () => {
     mountPorts(CountingConnection, [{ id: "edge" }]);
     const edge = view("edge");
-    const iterate = jest.spyOn(edge, "iterate");
+    const updates = edge.updates;
     graph.getGraphLayer().performRender();
     frames(2);
-    expect(iterate).not.toHaveBeenCalled();
-    const scope = treeNode(graph.getGraphLayer()).culling;
-    expect(scope?.nodes.includes(treeNode(edge))).toBe(false);
+    expect(edge.updates).toBe(updates);
+    expect(edge).not.toHaveProperty("__comp");
   });
 
   it("do nothing per connection while the camera moves", () => {
@@ -229,14 +216,13 @@ describe("detached connection components", () => {
     expect(far.labelDraws).toBe(0);
   });
 
-  it("are out of the viewport without viewport culling while BlockConnections does not walk them", () => {
+  it("are out of the viewport without viewport culling while the layer suppresses its children", () => {
     mountPorts(CountingConnection, [{ id: "edge" }]);
     graph.updateSettings({ viewportCulling: false });
     frames(2);
     const edge = view("edge");
     expect(edge.isInViewport()).toBe(true);
-    const connections = edge.getParent();
-    if (!connections) throw new Error("Expected BlockConnections");
+    const connections = graph.getGraphLayer();
     (connections as unknown as { shouldRenderChildren: boolean }).shouldRenderChildren = false;
     connections.performRender();
     frames(1);
@@ -260,24 +246,5 @@ describe("detached connection components", () => {
     graph.getGraphLayer().performRender();
     frames(1);
     expect(plain.calls).toBe(1);
-  });
-
-  it("warn in development about per-frame hooks of a subclass", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
-    class Painting extends CountingConnection {
-      protected override render(): void {
-        // draws every frame
-      }
-    }
-    mountPorts(Painting, [{ id: "edge" }]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Painting is retained"));
-  });
-});
-
-describe("walked connection components", () => {
-  it("stay in the layer's culling index", () => {
-    mountPorts(WalkedConnection, [{ id: "edge" }]);
-    const scope = treeNode(graph.getGraphLayer()).culling;
-    expect(scope?.nodes.includes(treeNode(view("edge")))).toBe(true);
   });
 });

@@ -1,7 +1,6 @@
 import { Graph } from "../../../graph";
 import { globalScheduler } from "../../../lib/Scheduler";
 import { Block } from "../blocks/Block";
-import { LegacyCanvasBlock } from "../blocks/LegacyCanvasBlock";
 
 function frames(): void {
   for (let i = 0; i < 3; i++) globalScheduler.performUpdate();
@@ -33,50 +32,55 @@ function mount(blockComponents: TBlockComponents, x: number): { graph: Graph; bl
 }
 
 describe("extension contract for custom components", () => {
-  it("vetoes painting through isRenderAllowed()", () => {
-    class Vetoed extends LegacyCanvasBlock {
+  it("lets a subclass suppress scene publication on screen and then resume", () => {
+    class Vetoed extends Block {
       public allowed = false;
-      public paints = 0;
-      protected override isRenderAllowed(): boolean {
-        return this.allowed && super.isRenderAllowed();
-      }
-      protected override render(): void {
-        this.paints++;
-        super.render();
+      protected override isSceneHidden(): boolean {
+        return !this.allowed || super.isSceneHidden();
       }
     }
     const { graph, block } = mount({ custom: Vetoed }, 100);
-    expect(LegacyCanvasBlock.mode).toBe("immediate");
-    const view = block() as Vetoed;
-    expect(view.paints).toBe(0);
-    view.allowed = true;
-    view.performRender();
-    frames();
-    expect(view.paints).toBeGreaterThan(0);
-    graph.unmount();
+    try {
+      const view = block();
+      if (!(view instanceof Vetoed)) throw new Error("Missing custom block");
+      expect(view.isRendered()).toBe(false);
+      expect(view.getSceneElementView()?.hidden).toBe(true);
+      view.allowed = true;
+      view.performRender();
+      frames();
+      expect(view.isRendered()).toBe(true);
+      expect(view.getSceneElementView()?.hidden).toBe(false);
+      expect(graph.getElementOverPoint({ x: 125, y: 110 }, [Block])).toBe(view);
+    } finally {
+      graph.unmount();
+    }
   });
 
-  it("keeps culling for an iterate() override that calls super.iterate() without arguments", () => {
-    class Logged extends LegacyCanvasBlock {
-      public iterations = 0;
-      public paints = 0;
-      public override iterate(): boolean {
-        this.iterations++;
-        return super.iterate();
-      }
-      protected override renderBody(ctx: CanvasRenderingContext2D): void {
-        this.paints++;
-        super.renderBody(ctx);
+  it("prepares offscreen work with a custom hook and no super call", () => {
+    class Logged extends Block {
+      public prepared = 0;
+      protected override onPrepared(): void {
+        this.prepared++;
       }
     }
-    // Outside the viewport, with pending work: the tree prepares and completes it without painting.
     const { graph, block } = mount({ custom: Logged }, 5000);
-    const view = block() as Logged;
-    view.paints = view.iterations = 0;
-    view.performRender();
-    frames();
-    expect(view.iterations).toBeGreaterThan(0);
-    expect(view.paints).toBe(0);
-    graph.unmount();
+    try {
+      const view = block();
+      if (!(view instanceof Logged)) throw new Error("Missing custom block");
+      view.prepared = 0;
+      graph.api.updateBlock({ id: "b", x: 5100 });
+      view.performRender();
+      frames();
+      expect(view.prepared).toBe(1);
+      expect(view.isRendered()).toBe(false);
+      expect(view.getSceneElementView()?.x).toBe(5100);
+      expect(graph.getElementOverPoint({ x: 5125, y: 110 }, [Block])).toBe(view);
+      expect(graph.getElementOverPoint({ x: 5025, y: 110 }, [Block])).toBeUndefined();
+      graph.cameraService.set({ x: -5000 });
+      frames();
+      expect(view.isRendered()).toBe(true);
+    } finally {
+      graph.unmount();
+    }
   });
 });

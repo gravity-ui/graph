@@ -1,4 +1,4 @@
-import { Component, Graph, Layer, LayerProps, LayerPublicProps } from "@gravity-ui/graph";
+import { Graph, Layer, LayerProps, LayerPublicProps } from "@gravity-ui/graph";
 
 import { DevToolsLayer } from "./DevToolsLayer";
 import { DEFAULT_DEVTOOLS_LAYER_PROPS } from "./constants";
@@ -125,7 +125,7 @@ describe("DevTools visual props", () => {
   });
 
   it("keeps constructor-only DOM resource configuration on descriptor reuse", () => {
-    class Parent extends Component {
+    class Parent extends Layer {
       public input: TDevToolsLayerInput = {
         graph,
         camera: graph.cameraService,
@@ -140,7 +140,7 @@ describe("DevTools visual props", () => {
         this.__updateChildren();
       }
     }
-    const parent = new Parent({});
+    const parent = new Parent({ graph, camera: graph.cameraService });
     parent.syncChildren();
     const child = parent.child;
     expect(child).toBeDefined();

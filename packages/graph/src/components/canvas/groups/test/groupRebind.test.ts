@@ -520,3 +520,40 @@ describe("a kept group rebinds to the new group state of a group added back in t
     });
   });
 });
+
+test("a group paints its first frame and a changed appearance even while the camera stands still", () => {
+  const seen: string[] = [];
+  class Painted extends Group {
+    protected override render() {
+      seen.push(this.isHighlighted() ? "highlight" : this.state.selected ? "selected" : "plain");
+    }
+  }
+  const root = pointerRoot();
+  Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
+  const graph = new Graph({}, root);
+  graph.cameraService.set({ width: 1000, height: 800, x: 0, y: 0, scale: 1 });
+  graph.start();
+  try {
+    graph.addLayer(BlockGroups, { groupComponent: Painted });
+    graph.rootStore.groupsList.setGroups([{ id: "g", rect: RECT }]);
+    frames(1);
+    expect(seen).toEqual(["plain"]);
+    const state = graph.rootStore.groupsList.getGroupState("g");
+    const view = state?.getViewComponent();
+    if (!(view instanceof Painted)) throw Error("missing group");
+    view.setHighlighted(true);
+    frames(1);
+    expect(seen[seen.length - 1]).toBe("highlight");
+    view.setHighlighted(false);
+    frames(1);
+    state?.setSelection(true);
+    frames(1);
+    expect(seen[seen.length - 1]).toBe("selected");
+    frames(2);
+    seen.length = 0;
+    frames(1);
+    expect(seen).toEqual([]);
+  } finally {
+    graph.unmount();
+  }
+});

@@ -1,6 +1,6 @@
-import { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { CursorLayerCursorTypes } from "../../components/canvas/layers/cursorLayer/CursorLayer";
 import { Graph } from "../../graph";
+import { Component } from "../../lib/scene/Component";
 import { Emitter } from "../../utils/Emitter";
 import { reportListenerError } from "../../utils/eventListener";
 import { EVENTS } from "../../utils/types/events";
@@ -30,7 +30,7 @@ export type DragSessionOptions = {
   stopOnPointerLeave?: boolean;
   graph?: Graph;
   cursor?: CursorLayerCursorTypes;
-  component?: EventedComponent;
+  component?: Component;
   autopanning?: boolean;
   /** Programmatic drags may wait for their own first movement. Recognized graph drags start explicitly. */
   startOnMove?: (event: PointerEvent) => boolean;
@@ -107,7 +107,7 @@ export function createDragSession(surface: Document | HTMLDivElement | HTMLCanva
   } = options;
   const initialTarget = initialEvent && getCaptureTarget(initialEvent);
   const doc = getDragListenerDocument(surface);
-  const camera = autopanning ? graph?.getGraphLayer().$.camera : undefined;
+  const camera = autopanning ? graph?.getGraphLayer().camera : undefined;
   const controller = new AbortController();
   const emitter = new Emitter<DragEvents>();
   const release: ((cancelled: boolean) => void)[] = [];

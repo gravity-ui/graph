@@ -1,4 +1,4 @@
-import { Signal, computed, signal } from "@preact/signals-core";
+import { Signal, batch, computed, signal } from "@preact/signals-core";
 import cloneDeep from "lodash/cloneDeep";
 
 import { Anchor } from "../../components/canvas/anchors";
@@ -48,13 +48,12 @@ function hasId<T>(id: T | null | undefined): id is T {
 }
 
 /**
- * The block state behind a connection endpoint: the state that the block or anchor component owning its port is
- * bound to. Inside a computed it depends on that binding, not only on the port: a block removed and added back with
- * its id before a frame keeps its component (and the anchors theirs), which binds to the new state in the frame and
- * moves its view from the old state to the new one (`BlockState.$viewComponent`, `AnchorState.$viewComponentReady`).
- * Reading the bound state's view makes the computed read the binding again then.
+ * A waiting connection can outlive its block. Observe the port's owner and the block binding
+ * so removal and replacement are visible even when the point itself has not changed.
  */
 function endpointBlockState(port: PortState): BlockState | undefined {
+  // owner is a fast, non-reactive reference. A waiting port survives its endpoint.
+  track(port.$state);
   const component = port.component;
   if (component instanceof Block) {
     const state = component.connectedState;
@@ -62,9 +61,10 @@ function endpointBlockState(port: PortState): BlockState | undefined {
     return state;
   }
   if (component instanceof Anchor) {
-    const state = component.connectedState;
-    track(state.$viewComponentReady);
-    return state.block;
+    const owner = component.getParent();
+    const state = owner instanceof Block ? owner.connectedState : component.getBlockState();
+    track(state.$viewComponent);
+    return state;
   }
   return undefined;
 }
@@ -211,6 +211,11 @@ export class ConnectionState<T extends TConnection = TConnection> {
     this.viewComponent = viewComponent;
   }
 
+  /** @internal A late teardown must not clear a replacement with the same id. */
+  public unsetViewComponent(view: object): void {
+    if (this.viewComponent === view) this.viewComponent = undefined;
+  }
+
   /**
    * Gets the view component associated with this connection state.
    * @returns The BaseConnection view component or undefined if not set.
@@ -278,18 +283,27 @@ export class ConnectionState<T extends TConnection = TConnection> {
     if (this.$destroyed.value) return;
     const previous = this.$rawState.value;
     const next = { ...connection, id: previous.id };
-    this.getViewComponent()?.clearRemovedData(previous, next);
     this.writeConnection(next);
   }
 
   private writeConnection(next: T & { id: TConnectionId }): void {
     const sourceId = this.$sourcePortId.value;
     const targetId = this.$targetPortId.value;
-    this.$rawState.value = next;
-    // Shared endpoints must retain observation until neither side uses the old ID.
-    const nextIds = new Set([this.$sourcePortId.value, this.$targetPortId.value]);
-    for (const id of new Set([sourceId, targetId])) {
-      if (!nextIds.has(id)) this.store.unobservePort(id, this);
+    try {
+      batch(() => {
+        this.$rawState.value = next;
+        if (this.viewComponent?.isMounted()) this.viewComponent.performRender();
+      });
+    } finally {
+      // A synchronous subscriber can restore an ownerless endpoint or throw.
+      // Keep any ID that still belongs to either end after that callback.
+      const source = this.$sourcePortId.value,
+        target = this.$targetPortId.value;
+      batch(() => {
+        if (sourceId !== source && sourceId !== target) this.store.unobservePort(sourceId, this);
+        if (targetId !== sourceId && targetId !== source && targetId !== target)
+          this.store.unobservePort(targetId, this);
+      });
     }
   }
 
@@ -299,11 +313,10 @@ export class ConnectionState<T extends TConnection = TConnection> {
    */
   public destroy(): void {
     if (this.$destroyed.value) return;
-    this.$destroyed.value = true;
-    // Stop observing source port
-    this.store.unobservePort(this.$sourcePortId.value, this);
-
-    // Stop observing target port
-    this.store.unobservePort(this.$targetPortId.value, this);
+    batch(() => {
+      this.$destroyed.value = true;
+      this.store.unobservePort(this.$sourcePortId.value, this);
+      this.store.unobservePort(this.$targetPortId.value, this);
+    });
   }
 }

@@ -1,37 +1,47 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useLayoutEffect, useMemo } from "react";
 
-import { Anchor, AnchorState, Graph, TAnchor, anchorEntityId } from "@gravity-ui/graph";
+import { Anchor, Graph, TAnchor, anchorEntityId, hoveredTag, selectedTag } from "@gravity-ui/graph";
 
-import { useComputedSignal, useSignal } from "./hooks";
-import { useBlockAnchorPosition, useBlockAnchorState } from "./hooks/useBlockAnchorState";
+import { useBlockAnchorData, useBlockAnchorPosition } from "./hooks/useBlockAnchorPosition";
+import type { TBlockAnchorView } from "./hooks/useBlockAnchorView";
 import { useEntityStyle } from "./hooks/useEntityStyle";
+import { useSignal } from "./hooks/useSignal";
 import { cn } from "./utils/cn";
 
 import "./Anchor.css";
 
-export function GraphBlockAnchor({
-  graph,
-  anchor,
-  position = "fixed",
-  children,
-  className,
-}: {
+type Props = {
   graph: Graph;
   anchor: TAnchor;
   position: "absolute" | "fixed";
   className?: string;
-  children?: React.ReactNode | ((anchorState: AnchorState) => React.ReactNode);
-}) {
-  const anchorContainerRef = React.useRef<HTMLDivElement>(null);
-  const anchorState = useBlockAnchorState(graph, anchor);
-  const selected = useSignal(anchorState?.$selected);
-  const viewComponent = useComputedSignal(
-    () => (anchorState?.$viewComponentReady.value ? anchorState.getViewComponent() : undefined),
-    [anchorState]
-  );
-  const [raised, setRaised] = React.useState(false);
+  children?: React.ReactNode | ((view: TBlockAnchorView) => React.ReactNode);
+};
 
-  useBlockAnchorPosition(anchorState, anchorContainerRef);
+export function GraphBlockAnchor(props: Props) {
+  const data = useBlockAnchorData(props.graph, props.anchor);
+  return data ? <AnchorElement {...props} type={data.type} /> : null;
+}
+
+type AnchorElementProps = Props & { type: TAnchor["type"] };
+function AnchorElement(props: AnchorElementProps) {
+  const anchorContainerRef = React.useRef<HTMLDivElement>(null);
+  const { graph, anchor } = props;
+  const snapshot = useBlockAnchorPosition(graph, anchor, anchorContainerRef);
+  if (!snapshot && graph.getBlockComponent(anchor.blockId)?.getAnchor(anchor.id)?.lod !== undefined) return null;
+  return <AnchorVisual {...props} snapshot={snapshot} anchorContainerRef={anchorContainerRef} />;
+}
+function AnchorVisual({
+  graph,
+  anchor,
+  type,
+  position = "fixed",
+  children,
+  className,
+  snapshot,
+  anchorContainerRef,
+}: AnchorElementProps & { snapshot?: TBlockAnchorView; anchorContainerRef: React.RefObject<HTMLDivElement> }) {
+  const viewComponent = snapshot?.anchor;
 
   // Anchor ids are unique only within their block: tags address anchors by block-qualified ids.
   const entity = useMemo(
@@ -41,10 +51,12 @@ export function GraphBlockAnchor({
   const target = viewComponent ? (viewComponent.constructor as typeof Anchor) : Anchor;
   const entityStyle = useEntityStyle(graph, entity, target, "graph-block-anchor");
 
+  const selected = entityStyle.tags.has(selectedTag);
+  const raised = Boolean(viewComponent) && entityStyle.tags.has(hoveredTag);
   const classNames = useMemo(() => {
     return cn(
       "graph-block-anchor",
-      `graph-block-anchor-${anchor.type.toLocaleLowerCase()}`,
+      `graph-block-anchor-${type.toLocaleLowerCase()}`,
       `graph-block-position-${position}`,
       {
         "graph-block-anchor-raised": raised,
@@ -53,27 +65,21 @@ export function GraphBlockAnchor({
       entityStyle.className,
       className
     );
-  }, [anchor?.type, position, className, selected, raised, entityStyle.className]);
+  }, [type, position, className, selected, raised, entityStyle.className]);
 
-  useEffect(() => {
-    setRaised(viewComponent?.state.raised ?? false);
-    return viewComponent?.onChange(() => {
-      setRaised(viewComponent.state.raised);
-    });
-  }, [viewComponent]);
-
-  useEffect(() => {
+  // The hover factor can change at an LOD boundary without a new port position or style.
+  useSignal(graph.scene.$level);
+  const hoverScale = viewComponent?.getHoverFactor();
+  useLayoutEffect(() => {
     const container = anchorContainerRef.current;
-    const hoverScale = viewComponent?.getHoverFactor();
     if (hoverScale !== undefined) {
       container?.style.setProperty("--graph-block-anchor-hover-scale", hoverScale.toString());
     } else {
       container?.style.removeProperty("--graph-block-anchor-hover-scale");
     }
-  }, [viewComponent, selected]);
+  }, [hoverScale]);
 
-  if (!anchorState) return null;
-  const layout = typeof children === "function" ? children(anchorState) : children;
+  const layout = typeof children === "function" ? snapshot && children(snapshot) : children;
 
   return (
     <div ref={anchorContainerRef} className={classNames} style={entityStyle.style}>

@@ -1,6 +1,6 @@
-import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
 import type { GraphEventTarget } from "../../graphEvents";
+import { Component } from "../../lib/scene/Component";
 import type { GraphEventDispatcher } from "../events/GraphEventDispatcher";
 
 import type { PressSession } from "./PressSession";
@@ -8,7 +8,7 @@ import type { GraphPinchEvent } from "./press";
 
 /** One fixed route and two contacts, independent of the geometry underneath the moving fingers. */
 export class PinchSession {
-  private readonly path: readonly EventedComponent[];
+  private readonly path: readonly Component[];
   private baseline;
   private previous;
   private closed = false;
@@ -39,12 +39,16 @@ export class PinchSession {
     };
   }
 
-  public includes(component: EventedComponent): boolean {
+  /** A terminal event has captured its route. Its caller will release both contacts after delivery. */
+  public get isFinishing() {
+    return this.closed;
+  }
+  public includes(component: Component): boolean {
     return this.path.includes(component);
   }
 
   /** False when the owner must discard both physical presses. */
-  public deliver(phase: GraphPinchEvent["phase"], event: PointerEvent, removing?: EventedComponent): boolean {
+  public deliver(phase: GraphPinchEvent["phase"], event: PointerEvent, removing?: Component): boolean {
     if (this.closed) return true;
     const terminal = phase === "end" || phase === "cancel";
     const liveStart = this.first.livePathStart(this.path, removing);

@@ -4,7 +4,7 @@ import { ESelectionStrategy, TSelectionEntity, TSelectionEntityId } from "./type
 /**
  * A selection bucket implementation that allows multiple entities of a specific type to be selected simultaneously.
  * @template IDType The type of the unique identifier for the entities managed by this bucket (e.g., `string`, `number`)
- * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (GraphComponent or IEntityWithComponent).
+ * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (Component or IEntityWithComponent).
  * @see {@link BaseSelectionBucket}
  * @see {@link ISelectionBucket}
  * @see {@link ../../../docs/system/selection-manager.md} for more details on selection architecture.

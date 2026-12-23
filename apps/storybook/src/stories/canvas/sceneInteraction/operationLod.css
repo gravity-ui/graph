@@ -1,0 +1,158 @@
+.operation-lod {
+  display: grid;
+  grid-template-rows: auto minmax(180px, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
+  background: #f6f8fc;
+  color: #152c4b;
+  font:
+    14px/1.35 system-ui,
+    sans-serif;
+  --line: #dde4ee;
+}
+.operation-lod header,
+.operation-lod footer {
+  background: white;
+  padding: 14px 20px;
+  min-width: 0;
+}
+.operation-lod header {
+  border-bottom: 1px solid var(--line);
+}
+.operation-lod footer {
+  border-top: 1px solid var(--line);
+}
+.operation-lod h1 {
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  margin: 0 auto 0 0;
+  white-space: nowrap;
+}
+.operation-lod .lod-toolbar,
+.operation-lod .lod-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.operation-lod .lod-toolbar + .lod-toolbar {
+  margin-top: 12px;
+}
+.operation-lod .lod-switch {
+  display: flex;
+  background: #edf2f8;
+  border-radius: 9px;
+  gap: 2px;
+  padding: 3px;
+}
+.operation-lod header button {
+  font:
+    550 13px/1.2 system-ui,
+    sans-serif;
+  color: #244369;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.operation-lod .lod-tools button {
+  background: #f0f4f9;
+}
+.operation-lod header button:hover {
+  background: #dee9fb;
+}
+.operation-lod header button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.operation-lod header button[aria-pressed="true"] {
+  color: white;
+  background: #1857b9;
+}
+.operation-lod header button[data-action="call"] {
+  background: #007868;
+  color: white;
+}
+.operation-lod .lod-stage {
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.operation-lod .lod-status {
+  justify-content: space-between;
+  gap: 3px 12px;
+}
+.operation-lod .lod-status span {
+  color: #506784;
+  font-size: 13px;
+}
+.operation-lod .lod-slots {
+  display: flex;
+  margin-top: 10px;
+  gap: 12px;
+  overflow-x: auto;
+}
+.operation-lod .lod-slot {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  flex: 1;
+  border-radius: 10px;
+  padding: 9px 12px;
+  gap: 5px 10px;
+  white-space: nowrap;
+  background: #f2f5f9;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #536884;
+}
+.operation-lod .lod-slot strong {
+  font-size: 14px;
+  color: #152c4b;
+}
+.operation-lod .lod-slot span:nth-child(even) {
+  text-align: right;
+}
+.operation-lod .lod-slot[data-active="true"] {
+  background: #e8f7f3;
+}
+.operation-lod .lod-slot[data-active="true"] .lod-target {
+  color: #067861;
+  font-weight: 650;
+}
+@media (max-width: 850px), (max-height: 590px) {
+  .operation-lod header,
+  .operation-lod footer {
+    padding: 9px 12px;
+  }
+  .operation-lod h1 {
+    display: none;
+  }
+  .operation-lod .lod-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 5px;
+  }
+  .operation-lod .lod-toolbar + .lod-toolbar {
+    margin-top: 7px;
+  }
+  .operation-lod header button {
+    padding: 8px 9px;
+    font-size: 12px;
+  }
+  .operation-lod .lod-slots {
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .operation-lod .lod-slot {
+    padding: 6px 9px;
+    gap: 3px 8px;
+  }
+  .operation-lod .lod-slot strong,
+  .operation-lod .lod-status span {
+    font-size: 12px;
+  }
+}

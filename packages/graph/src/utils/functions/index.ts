@@ -1,6 +1,6 @@
-import { GraphComponent } from "../../components/canvas/GraphComponent";
 import { Block, TBlock } from "../../components/canvas/blocks/Block";
 import { ESchedulerPriority, debounce } from "../../lib/Scheduler";
+import { Component } from "../../lib/scene/Component";
 import { ECanDrag } from "../../store/settings";
 import { SELECTION_EVENT_TYPES } from "../types/events";
 import { Rect, TRect } from "../types/shapes";
@@ -140,7 +140,7 @@ export function getBlocksRect(blocks: TBlock[]): TRect {
   return rect;
 }
 
-export function getElementsRect<T extends GraphComponent = GraphComponent>(elements: T[]): TRect {
+export function getElementsRect<T extends Component = Component>(elements: T[]): TRect {
   if (elements.length === 0) {
     return Rect(0, 0, 0, 0);
   }

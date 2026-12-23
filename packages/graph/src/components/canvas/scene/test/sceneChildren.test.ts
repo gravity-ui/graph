@@ -1,8 +1,9 @@
 import { Graph } from "../../../../graph";
-import { Component } from "../../../../lib/Component";
-import type { ChildDescriptor } from "../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import type { TTileRect } from "../../../../lib/culling/TileIndex";
+import type { ComponentDispatchEvent, ComponentProps } from "../../../../lib/scene/Component";
+import { Component, isWithinComponent, pointerTargetAfter } from "../../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import type { TSceneLevel } from "../../../../services/scene/types";
 import { entityKey } from "../../../../services/tags/TagStore";
@@ -10,14 +11,10 @@ import { hoveredTag } from "../../../../services/tags/builtinTags";
 import { anchorEntityId } from "../../../../store/anchor/anchorEntityId";
 import { pointer, pointerRoot } from "../../../../test/pointer";
 import type { TRect } from "../../../../utils/types/shapes";
-import type { ComponentDispatchEvent } from "../../EventedComponent/EventedComponent";
-import { isWithinComponent, pointerTargetAfter } from "../../EventedComponent/EventedComponent";
-import type { TGraphComponentProps } from "../../GraphComponent";
 import { Anchor } from "../../anchors";
 import type { TAnchor, TAnchorClass } from "../../anchors";
 import { Block } from "../../blocks/Block";
 import type { TBlock } from "../../blocks/Block";
-import { SceneComponent } from "../SceneComponent";
 
 import { Box, TestLayer, boxSource, frames } from "./utils/sceneTestKit";
 import type { TBoxProps, TBoxSource } from "./utils/sceneTestKit";
@@ -27,7 +24,7 @@ const EVENTS = ["pointerenter", "pointerleave", "pointerover", "pointerout"] as 
 /** Every component event of the current test, as `listener:type:target`, in the order they arrive. */
 let events: string[] = [];
 
-type TChipProps = TGraphComponentProps & {
+type TChipProps = ComponentProps & {
   id: string;
   /** Left edge of its 20 x 10 look in its parent's frame; its top is at 10. */
   x: number;
@@ -47,7 +44,7 @@ let chips: ChildDescriptor[] = [];
 class ChipBox extends Box {
   public chipWidth = 20;
 
-  constructor(props: TBoxProps, parent: Component) {
+  constructor(props: TBoxProps, parent?: Component) {
     super(props, parent);
     this.on("click", (event) => events.push(`box:click:${nameOf(event.target)}`));
     EVENTS.forEach((type) => {
@@ -65,7 +62,7 @@ class ChipBox extends Box {
 
   public setChips(next: ChildDescriptor[]): void {
     chips = next;
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
   }
 
@@ -85,12 +82,12 @@ class ChipBox extends Box {
  * A child chip: a 20 x 10 rect drawn on every level (one schematic list), logging the events it gets. It puts
  * `hoveredTag` on itself while it is the pointer's target (as for other child components).
  */
-class Chip extends SceneComponent<TChipProps> {
+class Chip extends Component<TChipProps> {
   public static override entityType = "chip";
 
   public override readonly cursor = "pointer";
 
-  constructor(props: TChipProps, parent: Component) {
+  constructor(props: TChipProps, parent?: Component) {
     super(props, parent);
     this.on("click", (event) => {
       events.push(`${this.props.id}:click:${nameOf(event.target)}`);
@@ -123,11 +120,6 @@ class Chip extends SceneComponent<TChipProps> {
 
   public touch(): void {
     this.performRender();
-  }
-
-  protected override propsChanged(next: TChipProps): void {
-    this.shouldUpdateChildren = true;
-    super.propsChanged(next);
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
@@ -170,7 +162,7 @@ class Frame extends ChipBox {
 }
 
 /** A badge drawn right of its anchor's point (x 14..22), outside the anchor's own hit square of +-11 world units. */
-class AnchorBadge extends SceneComponent<TGraphComponentProps & { id: string }> {
+class AnchorBadge extends Component<ComponentProps & { id: string }> {
   public static override entityType = "badge";
 
   public override getEntityId(): string {
@@ -207,16 +199,14 @@ class SelfHoverBlock extends Block {
  * interactive it fires its own listeners and lets nothing walk on, so its own events skip the parent walk.
  */
 class KeepingBlock extends Block {
-  protected override willMount(): void {
+  protected override onMount(): void {
     // A hover state of its own, set from its own enter and leave.
     this.addEventListener("pointerenter", () => undefined);
     this.addEventListener("pointerleave", () => undefined);
-    super.willMount();
   }
 
   public override dispatchEvent(event: ComponentDispatchEvent): boolean {
-    if (!this.isInteractive()) return this._dipping(this, event);
-    if (this._hasListener(this, event.type)) this._fireEvent(this, event);
+    if (!this.isInteractive()) return super.dispatchEvent(event);
     return false;
   }
 }
@@ -224,9 +214,7 @@ class KeepingBlock extends Block {
 /** The custom dispatch invokes the hover hook before its own listeners and preserves propagation stopping. */
 class AdaptedKeepingBlock extends KeepingBlock {
   public override dispatchEvent(event: ComponentDispatchEvent): boolean {
-    if (!this.isInteractive()) return this._dipping(this, event);
-    this.onDispatchedEvent(event);
-    if (this._hasListener(this, event.type)) this._fireEvent(this, event);
+    Component.prototype.dispatchEvent.call(this, event);
     return false;
   }
 }
@@ -300,17 +288,16 @@ describe("child scene components", () => {
 
   it("tags the direct button, activates the nearest handler, and removes both hooks on unmount", () => {
     const changes: string[] = [];
-    class Button extends SceneComponent<TChipProps> {
+    class Button extends Component<TChipProps> {
       public static override entityType = "button";
       public override getEntityId(): string {
         return this.props.id;
       }
-      protected override willMount(): void {
-        super.willMount();
+      protected override onMount(): void {
         this.onHover(function (this: Button, hovered) {
           changes.push(`${this.props.id}:${hovered}`);
         });
-        this.onClick(function (this: Button, event) {
+        this.listenClick(function (this: Button, event) {
           changes.push(`${this.props.id}:${event.type}`);
         });
       }
@@ -717,7 +704,7 @@ describe("child scene components", () => {
       };
       graph.setEntities({ blocks: [block], connections: [] });
       for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
-      const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+      const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
       anchor?.setInteractive(false);
       for (let i = 0; i < 2; i++) globalScheduler.performUpdate();
       move(100, 75);
@@ -750,7 +737,7 @@ describe("child scene components", () => {
       move(100, 75);
       move(150, 94);
       expect(graph.input.$hoveredComponent.value).toBe(
-        graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent()
+        graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out")
       );
       expect([tagged("block", "a"), tagged("anchor", anchorEntityId("a", "out"))]).toEqual([true, true]);
       move(100, 75);
@@ -776,7 +763,7 @@ describe("child scene components", () => {
       };
       update();
       const state = graph.rootStore.blocksList.getBlockState("a");
-      const o2 = state?.getAnchorById("o2")?.getViewComponent();
+      const o2 = state?.getViewComponent()?.getAnchor("o2");
       // The second OUT anchor's point is (300, 220): GRID_SIZE * 2 below the first one's (300, 188). Client (150, 110).
       move(150, 110);
       expect(graph.input.$hoveredComponent.value).toBe(o2);
@@ -785,7 +772,7 @@ describe("child scene components", () => {
       graph.api.updateBlock({ id: "a", anchors: [out("o2")] });
       update();
       // The same component, keyed by its id: a moved box, not a removal.
-      expect(state?.getAnchorById("o2")?.getViewComponent()).toBe(o2);
+      expect(state?.getViewComponent()?.getAnchor("o2")).toBe(o2);
       expect(graph.input.$hoveredComponent.value === o2).toBe(true);
       move(151, 110);
       expect(graph.input.$hoveredComponent.value).toBeUndefined();

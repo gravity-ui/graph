@@ -17,7 +17,7 @@ type TBlockMeta = {
 
 class SpecificBlockView extends CanvasBlock<TBlock<TBlockMeta>> {
   protected override schematic(): TScenePrimitive[] {
-    const { width, height, meta } = this.state;
+    const { width, height, meta } = this.model;
     if (!meta) return [];
     return [{ kind: "rect", part: "body", x: 0, y: 0, width, height, fill: meta.color }];
   }

@@ -5,9 +5,9 @@ import { entityKey } from "../../../../services/tags/TagStore";
 import { hoveredTag } from "../../../../services/tags/builtinTags";
 import { anchorEntityId } from "../../../../store/anchor/anchorEntityId";
 import { pointer, pointerRoot } from "../../../../test/pointer";
+import { Anchor } from "../../anchors";
 import { Block } from "../Block";
 import type { TBlock } from "../Block";
-import { LegacyCanvasBlock } from "../LegacyCanvasBlock";
 
 const block = (id: string, x: number, is = "Block"): TBlock => ({
   id,
@@ -40,10 +40,10 @@ describe("the handover to HTML (delegateRender)", () => {
   beforeEach(() => {
     root = pointerRoot();
     Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
-    graph = new Graph({ settings: { useBlocksAnchors: true, blockComponents: { Legacy: LegacyCanvasBlock } } }, root);
+    graph = new Graph({ settings: { useBlocksAnchors: true } }, root);
     graph.start();
     at(1);
-    graph.setEntities({ blocks: [block("a", 100), block("legacy", 400, "Legacy")], connections: [] });
+    graph.setEntities({ blocks: [block("a", 100)], connections: [] });
     for (let i = 0; i < 5; i++) frame();
   });
 
@@ -61,7 +61,7 @@ describe("the handover to HTML (delegateRender)", () => {
       true,
     ]);
     // `hidden` is no longer the handover's flag.
-    expect((view("a") as unknown as { hidden: boolean }).hidden).toBe(false);
+    expect(view("a").isHiddenForOtherReason()).toBe(false);
     expect(graph.getElementOverPoint({ x: 150, y: 150 })).toBe(view("a"));
     release();
     frame();
@@ -129,20 +129,6 @@ describe("the handover to HTML (delegateRender)", () => {
     expect(texts).toContain("renamed");
   });
 
-  it("does not paint a handed-over LegacyCanvasBlock on the GraphLayer canvas", () => {
-    const legacy = view("legacy");
-    const render = jest.spyOn(legacy as unknown as { render(): void }, "render");
-    graph.getGraphLayer().performRender();
-    frame();
-    expect(render).toHaveBeenCalled();
-    render.mockClear();
-    legacy.delegateRender({ canvasVisible: false });
-    graph.getGraphLayer().performRender();
-    frame();
-    expect(render).not.toHaveBeenCalled();
-    expect(legacy.isRendered()).toBe(false);
-  });
-
   it("emits the graph's click on the anchor when its HTML is clicked at the detailed level", () => {
     // The anchor's point: the OUT anchor of "a", at (300, 188); at scale 1 and the origin, world = client.
     const html = document.createElement("div");
@@ -156,7 +142,7 @@ describe("the handover to HTML (delegateRender)", () => {
         pointer(html, type, { clientX: 300, clientY: 188 });
       }
     };
-    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
     click();
     // Without an HTML view nothing shows the anchor at the detailed level: the block is the target.
     expect(targets.length === 1 && targets[0] === view("a")).toBe(true);
@@ -172,7 +158,7 @@ describe("the handover to HTML (delegateRender)", () => {
     frame();
     expect(element("a")?.hidden).toBe(false);
     expect([view("a").isHeldByHtml(), view("a").isShownOutsideScene()]).toEqual([true, true]);
-    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
     expect(graph.getElementOverPoint({ x: 300, y: 188 })).toBe(anchor);
     release();
   });
@@ -180,7 +166,7 @@ describe("the handover to HTML (delegateRender)", () => {
   it("finds the target again when the hold is released during a drag, at the drag's release", () => {
     const release = view("a").delegateRender({ canvasVisible: false });
     frame();
-    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
     if (!anchor) throw new Error("no anchor");
     const block = view("a");
     const nameOf = (target: unknown): string => {
@@ -228,7 +214,7 @@ describe("the handover to HTML (delegateRender)", () => {
   it("lets a held retarget wait until its last release (holdRetarget, while HTML views mount)", () => {
     const release = view("a").delegateRender({ canvasVisible: false });
     frame();
-    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
     pointer(graph, "pointermove", { clientX: 300, clientY: 188 });
     graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value).toBe(anchor);
@@ -254,7 +240,7 @@ describe("the handover to HTML (delegateRender)", () => {
     at(0.5);
     frame();
     const blockView = view("a");
-    const anchor = blockView.connectedState.getAnchorById("out")?.getViewComponent();
+    const anchor = blockView.getAnchor("out");
     pointer(graph, "pointermove", { clientX: 150, clientY: 94 });
     frame();
     expect(graph.input.$hoveredComponent.value).toBe(anchor);
@@ -299,7 +285,7 @@ describe("the handover to HTML (delegateRender)", () => {
   it("bounds a retarget hold that is never released: its last frame's end releases it and serves the request", () => {
     const release = view("a").delegateRender({ canvasVisible: false });
     frame();
-    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+    const anchor = graph.rootStore.blocksList.getBlockState("a")?.getViewComponent()?.getAnchor("out");
     pointer(graph, "pointermove", { clientX: 300, clientY: 188 });
     graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value).toBe(anchor);
@@ -315,5 +301,85 @@ describe("the handover to HTML (delegateRender)", () => {
     expect([graph.input.$hoveredComponent.value === view("a"), expired.mock.calls.length]).toEqual([true, 1]);
     for (let i = 0; i < 3; i++) frame();
     expect(expired).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("presentation and pointer targets", () => {
+  class Switching extends Block {
+    protected override describeAnchor() {
+      return Anchor.create({}, { lod: this.model.name === "hidden" ? [] : ["detailed", "schematic"] });
+    }
+  }
+  class HtmlOnly extends Block {
+    protected override describeAnchor() {
+      return Anchor.create({}, { lod: ["detailed"] });
+    }
+  }
+  function start(klass: typeof HtmlOnly | typeof Switching, scale: number) {
+    const root = pointerRoot();
+    Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
+    const graph = new Graph({ settings: { useBlocksAnchors: true, blockComponents: { Block: klass } } }, root);
+    graph.start();
+    graph.cameraService.set({ x: 0, y: 0, scale });
+    graph.setEntities({ blocks: [block("a", 100)], connections: [] });
+    frame();
+    frame();
+    const card = graph.getBlockComponent("a"),
+      pin = card?.getAnchor("out");
+    if (!pin || !card) throw Error("missing port");
+    return { graph, card, pin };
+  }
+  it.each([true, false])("retains HTML input on a level with no stock dot, canvasVisible=%s", (canvasVisible) => {
+    const { graph, card, pin } = start(HtmlOnly, 1);
+    try {
+      const at = () => graph.getElementOverPoint(pin.getPosition());
+      expect(at()).toBe(card);
+      const release = card.delegateRender({ canvasVisible });
+      frame();
+      expect(at()).toBe(pin);
+      graph.cameraService.set({ scale: 0.5 });
+      frame();
+      expect(at()).not.toBe(pin);
+      release();
+    } finally {
+      graph.unmount();
+    }
+  });
+  it("rechecks a stationary pointer and cancels a held press when only the mask changes", () => {
+    const { graph, pin } = start(Switching, 0.5);
+    try {
+      const coords = { clientX: 150, clientY: 94 };
+      const events: string[] = [];
+      pin.on("pointerenter", () => {
+        events.push("enter");
+      });
+      pin.on("pointerleave", () => {
+        events.push("leave");
+      });
+      pin.on("click", () => {
+        events.push("click");
+      });
+      pointer(graph, "pointermove", coords);
+      frame();
+      expect(graph.input.$hoveredComponent.peek()).toBe(pin);
+      graph.api.updateBlock({ id: "a", name: "hidden" });
+      frame();
+      expect(graph.input.$hoveredComponent.peek()).not.toBe(pin);
+      expect(pin.tags.has(hoveredTag)).toBe(false);
+      graph.api.updateBlock({ id: "a", name: "open" });
+      frame();
+      expect(graph.input.$hoveredComponent.peek()).toBe(pin);
+      expect(events).toEqual(["enter", "leave", "enter"]);
+      pointer(graph, "pointerdown", coords);
+      graph.api.updateBlock({ id: "a", name: "hidden" });
+      frame();
+      graph.api.updateBlock({ id: "a", name: "open" });
+      frame();
+      pointer(graph, "pointerup", coords);
+      frame();
+      expect(events).not.toContain("click");
+    } finally {
+      graph.unmount();
+    }
   });
 });

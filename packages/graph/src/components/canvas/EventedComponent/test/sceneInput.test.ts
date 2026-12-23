@@ -1,7 +1,9 @@
 import { Graph } from "../../../../graph";
 import type { GraphEventMap } from "../../../../graphEvents";
-import type { ChildDescriptor } from "../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../lib/Scheduler";
+import type { ComponentProps } from "../../../../lib/scene/Component";
+import { GraphComponent } from "../../../../lib/scene/GraphComponent";
+import type { ChildDescriptor } from "../../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { Layer } from "../../../../services/Layer";
 import type {
@@ -11,18 +13,16 @@ import type {
   ResolveDragClaimConflict,
 } from "../../../../services/input/press";
 import { hoverEvent, pointer, pointerRoot } from "../../../../test/pointer";
-import type { TGraphComponentProps } from "../../GraphComponent";
 import { Block } from "../../blocks/Block";
 import type { TBlock } from "../../blocks/Block";
-import { SceneComponent } from "../../scene/SceneComponent";
 
-type TButtonProps = TGraphComponentProps & { id: string; width: number };
+type TButtonProps = ComponentProps & { id: string; width: number };
 
 /** The run button of the latest mounted block. */
 let button: RunButton | undefined;
 
 /** A block's run button: a 40 x 30 rect 8 units in from its top right, on the schematic level. It stops nothing. */
-class RunButton extends SceneComponent<TButtonProps> {
+class RunButton extends GraphComponent<TButtonProps> {
   public static override entityType = "runButton";
 
   public claimNextBackgroundDrag(operation: GraphDragOperation) {
@@ -63,8 +63,8 @@ class ButtonBlock extends Block {
       button = component;
     };
     return [
-      RunButton.create({ id: String(this.props.id), width: this.state.width }, { key: "run", ref }),
-      ...super.updateChildren(),
+      RunButton.create({ id: String(this.props.id), width: this.model.width }, { key: "run", ref }),
+      ...(super.updateChildren() ?? []),
     ];
   }
 }
@@ -237,7 +237,10 @@ describe("scene input delivery", () => {
       graph.blocks.deleteBlocks(["a"]);
       graph.api.addBlock({ ...blockData, name: "replacement" });
       for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
-      expect(graph.blocks.getBlockState("a")?.getViewComponent() === block).toBe(true);
+      const replacement = graph.blocks.getBlockState("a")?.getViewComponent();
+      expect(replacement?.isMounted()).toBe(true);
+      expect(replacement === block).toBe(false);
+      expect(block.isMounted()).toBe(false);
     }
 
     function watchRoute() {
@@ -248,7 +251,7 @@ describe("scene input delivery", () => {
     }
 
     it.each(["pointermove", "pointerup", "pointercancel"])(
-      "cancels both contacts on %s when the common block was rebound in place",
+      "cancels both contacts on %s when the common block was replaced with the same id",
       (sample) => {
         watchRoute();
         const camera = graph.$camera.peek();
@@ -285,7 +288,7 @@ describe("scene input delivery", () => {
       expect(graph.$camera.peek()).toBe(camera);
     });
 
-    it("finishes delivery to the graph if an end listener rebinds its own block", () => {
+    it("finishes delivery to the graph if an end listener replaces its own block", () => {
       block.on("pinch", ({ phase }) => {
         if (phase === "end") {
           log.push("finished");
@@ -314,7 +317,7 @@ describe("scene input delivery", () => {
       graph.updateSettings({ useBlocksAnchors: true });
       graph.api.updateBlock({ id: "a", anchors: [{ id: "out", blockId: "a", type: "OUT" }] });
       for (let i = 0; i < 4; i++) globalScheduler.performUpdate();
-      const anchor = graph.blocks.getBlockState("a")?.getAnchorById("out")?.getViewComponent();
+      const anchor = graph.blocks.getBlockState("a")?.getViewComponent()?.getAnchor("out");
       if (!anchor) throw new Error("The output anchor must be mounted");
       watchRoute();
       anchor.on("pinch", ({ phase }) => log.push(`${phase}:anchor`));
@@ -368,7 +371,7 @@ describe("scene input delivery", () => {
     button?.on("press", record);
     block.on("press", record);
     graph.on("press", record);
-    graph.getGraphLayer().$.camera?.on("press", () => log.push("camera"));
+    graph.getGraphLayer().camera?.on("press", () => log.push("camera"));
     const hit = jest.spyOn(graph, "getElementOverPoint");
     const native = send("pointerdown", [136.25, 61.5], { ctrlKey: true });
     expect(hit).toHaveBeenCalledTimes(1);

@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals-core";
 
-import { GraphComponent } from "../../components/canvas/GraphComponent";
 import type { Graph } from "../../graph";
+import { Component } from "../../lib/scene/Component";
 import { ECanDrag } from "../../store/settings";
 import { isMetaKeyEvent } from "../../utils/functions";
 import { EVENTS } from "../../utils/types/events";
@@ -29,7 +29,7 @@ type ComponentDrag = Pick<DragContext, "signal" | "components">;
  */
 export class DragService {
   /** A keyed view can be rebound to a new entity in place, even while it is being dragged. */
-  private readonly dragBindings = new Map<GraphComponent, ReturnType<GraphComponent["getEntityBinding"]>>();
+  private readonly dragBindings = new Map<Component, ReturnType<Component["getEntityBinding"]>>();
 
   /** Starting coordinates in world space */
   private startCoords: [number, number] | null = null;
@@ -82,7 +82,7 @@ export class DragService {
    */
   private createDragState(
     event: PointerEvent,
-    components: readonly GraphComponent[],
+    components: readonly Component[],
     startCoords: [number, number]
   ): DragState {
     const componentTypes = new Set(components.map((c) => c.constructor.name));
@@ -124,12 +124,12 @@ export class DragService {
 
   /** @internal The recognizer calls this after the drag threshold and claim arbitration. */
   public startDefaultDrag(
-    hit: GraphComponent | undefined,
+    hit: Component | undefined,
     down: PointerEvent,
     move: SceneDragStart,
     start: CameraPoint,
     signal: AbortSignal,
-    selectedAtPress?: readonly GraphComponent[]
+    selectedAtPress?: readonly Component[]
   ): "camera" | "component" | undefined {
     if (signal.aborted || this.currentDragEmitter) return undefined;
     const settings = this.graph.rootStore.settings;
@@ -141,7 +141,7 @@ export class DragService {
     );
     if (down.button === 1 || !target) {
       if (settings.$settings.peek().camera.navigation && !isMetaKeyEvent(down)) {
-        this.graph.getGraphLayer().$.camera?.startPan(hit, down, move, signal);
+        this.graph.getGraphLayer().camera?.startPan(hit, down, move, signal);
         return "camera";
       }
       return undefined;
@@ -181,7 +181,7 @@ export class DragService {
    * - ALL: If target is in selection, drag all selected draggable components. Otherwise drag only target.
    * - ONLY_SELECTED: Only selected components can be dragged. If target is not selected, returns empty array.
    */
-  private collectDragComponents(target: GraphComponent, canDrag: ECanDrag, pointerType: string): GraphComponent[] {
+  private collectDragComponents(target: Component, canDrag: ECanDrag, pointerType: string): Component[] {
     const selectedComponents = this.graph.selectionService.$selectedComponents.value;
 
     // Check if target is among selected components
@@ -193,7 +193,7 @@ export class DragService {
     return canDrag === ECanDrag.ALL ? [target] : [];
   }
 
-  private hasDragBinding = (component: GraphComponent): boolean =>
+  private hasDragBinding = (component: Component): boolean =>
     component.getEntityBinding() === this.dragBindings.get(component) && component.isEntityAvailable();
 
   private handleDragStart(event: PointerEvent, coords: [number, number], drag: ComponentDrag): void {
@@ -359,7 +359,7 @@ export class DragService {
     initialEvent: PointerEvent,
     move: SceneDragStart,
     start: CameraPoint,
-    hit: GraphComponent | undefined,
+    hit: Component | undefined,
     ...signals: (AbortSignal | undefined)[]
   ): void {
     if (signals.some((signal) => signal?.aborted)) return;
@@ -367,7 +367,7 @@ export class DragService {
       { onStart: operation.start, onUpdate: operation.move, onEnd: operation.end, onCancel: operation.cancel },
       {
         ...operation,
-        component: operation.component ?? hit ?? this.graph.getGraphLayer().$.camera,
+        component: operation.component ?? hit ?? this.graph.getGraphLayer().camera,
         hasLiveTargets: move.hasLiveTarget,
         initialEvent,
         signals,

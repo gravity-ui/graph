@@ -1,7 +1,7 @@
 import type { TTileRect } from "../../../lib/culling/TileIndex";
 import type { TElementPatch, TSceneElementInput } from "../../../lib/scene/store/SceneStore";
 import type { TSceneElement, TSceneStyle } from "../../../lib/scene/types";
-import type { GraphScene } from "../../../services/scene/GraphScene";
+import type { SceneSurface } from "../../../services/scene/Scene";
 import type { TSceneKey } from "../../../services/scene/sceneKey";
 import type { TStyleTarget } from "../../../services/styles/types";
 import type { TEntityAddress } from "../../../services/tags/types";
@@ -17,7 +17,7 @@ export class SceneElementWriter {
   private unbind?: () => void;
 
   constructor(
-    private readonly scene: GraphScene,
+    private readonly scene: SceneSurface,
     input: TSceneElementInput,
     owner?: object
   ) {
@@ -30,7 +30,7 @@ export class SceneElementWriter {
   }
 
   public bindStyle(entity: TEntityAddress, target: TStyleTarget, onChange?: (style: TSceneStyle) => void): void {
-    this.unbind = this.scene.bindStyle(this.element, entity, target, onChange);
+    this.unbind = this.scene.bindStyle?.(this.element, entity, target, onChange);
   }
 
   public update(next: TElementPatch): TElementPatch | undefined {

@@ -247,7 +247,7 @@ underlying content show through. Changing opacity can move affected primitives t
 
 ### Rules declared on a component
 
-Override `static getSceneStyles()` from `SceneComponent` to ship rules with a block, connection, anchor or custom
+Override `static getSceneStyles()` from `Component` to ship rules with a block, connection, anchor or custom
 scene component. The scene supplies each rule's target. Use `TSceneStyles<typeof this>` as the return type to
 check the names in `style.parts` against that class.
 

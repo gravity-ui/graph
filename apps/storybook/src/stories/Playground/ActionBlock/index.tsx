@@ -54,7 +54,7 @@ export class ActionBlock extends CanvasBlock<TGravityActionBlock> {
 
   /** Body and border, shared by every level; the theme colours them, and the rules below style hover and selection. */
   private card(): readonly TScenePrimitive[] {
-    const { width, height } = this.state;
+    const { width, height } = this.model;
     if (this.cardCache?.width !== width || this.cardCache.height !== height) {
       this.cardCache = {
         width,
@@ -78,7 +78,7 @@ export class ActionBlock extends CanvasBlock<TGravityActionBlock> {
   }
 
   protected override minimalistic(): TScenePrimitive[] {
-    const { width, height } = this.state;
+    const { width, height } = this.model;
     const centerX = width / 2;
     const centerY = height / 2;
     return [
@@ -97,7 +97,7 @@ export class ActionBlock extends CanvasBlock<TGravityActionBlock> {
   }
 
   protected override schematic(): TScenePrimitive[] {
-    const { width, height, name } = this.state;
+    const { width, height, name } = this.model;
     const look = this.blockLook;
     return [
       ...this.card(),
@@ -142,7 +142,7 @@ export class ActionBlock extends CanvasBlock<TGravityActionBlock> {
     const index = this.connectedState.$anchorIndexs.value?.get(anchor.id) || 0;
     const y = getAnchorY(index);
     return {
-      x: anchor.type === EAnchorType.OUT ? this.state.width : 0,
+      x: anchor.type === EAnchorType.OUT ? this.model.width : 0,
       y: a + y,
     };
   }

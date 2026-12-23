@@ -87,7 +87,7 @@ describe("a connection added back in the same frame gets a component of its own"
     expect(oldView.isMounted()).toBe(false);
     expect(elementOf(oldView)).toBeUndefined();
     expect(elementOf(view)?.primitives.find(({ kind }) => kind === "text")).toMatchObject({ text: "second" });
-    expect(view.state.label).toBe("second");
+    expect(view.model.label).toBe("second");
     expect(view.connectionPoints).toEqual(oldView.connectionPoints);
     expect(view.isPathVisible()).toBe(true);
   });
@@ -117,9 +117,10 @@ describe("a connection added back in the same frame gets a component of its own"
     expect(fourth === third).toBe(false);
     expect(third.isMounted()).toBe(false);
     expect(elementOf(fourth)).toBeDefined();
-    // Exactly one component per connection: the kept ones are gone from the tree.
-    const parent = fourth.getParent() as unknown as { getChildComponents(): readonly unknown[] };
-    expect(parent.getChildComponents().filter((child) => child instanceof BlockConnection)).toHaveLength(1);
+    // One live view per model, with no intermediate list owning a second copy.
+    expect(fourth.getParent()).toBeUndefined();
+    expect(graph.connections.$connections.peek().map((model) => model.getViewComponent())).toEqual([fourth]);
+    expect(graph.scene.store.get(fourth.getSceneElementId())).toBe(elementOf(fourth));
   });
 
   it("keys a replacement apart from every connection id, those with control characters included", () => {
@@ -147,6 +148,7 @@ describe("a connection added back in the same frame gets a component of its own"
     start();
     const view = viewOf();
     const primitives = elementOf(view)?.primitives;
+    const geometry = jest.spyOn(BlockConnection, "geometry");
     const setProps = jest.spyOn(view, "setProps");
     expect(primitives).toBeDefined();
     graph.rootStore.connectionsList.addConnection({ id: "d", sourceBlockId: "b", targetBlockId: "a" });
@@ -158,6 +160,8 @@ describe("a connection added back in the same frame gets a component of its own"
     frames();
     expect(elementOf(view)?.primitives).toBe(primitives);
     expect(setProps).not.toHaveBeenCalled();
+    expect(geometry).toHaveBeenCalledTimes(1); // The newly added line only.
+    geometry.mockRestore();
     view.setProps({ showConnectionArrows: !view.props.showConnectionArrows });
     frames();
     expect(elementOf(view)?.primitives).not.toBe(primitives);
@@ -190,7 +194,7 @@ describe("a connection added back in the same frame gets a component of its own"
   it("keeps change notifications for subscribed stock views and their ancestors", () => {
     start();
     const view = viewOf();
-    const camera = graph.getGraphLayer().$.camera;
+    const camera = graph.getGraphLayer().camera;
     if (!(camera instanceof Camera)) throw new Error("missing camera component");
     const setProps = jest.spyOn(view, "setProps");
     const own = jest.fn();
@@ -205,7 +209,7 @@ describe("a connection added back in the same frame gets a component of its own"
     above.mockClear();
     graph.connections.deleteConnections([stateOf("d")]);
     frames();
-    expect(setProps).toHaveBeenCalled();
+    expect(setProps).not.toHaveBeenCalled();
     expect(above).toHaveBeenCalled();
     stopAbove();
     setProps.mockClear();

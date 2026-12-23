@@ -1,136 +1,16 @@
 import React, { useEffect } from "react";
 
-import { Anchor, CanvasBlock, EAnchorType, Graph, TBlock, TPoint, createAnchorPortId } from "@gravity-ui/graph";
+import { EAnchorType, Graph, TBlock, TPoint } from "@gravity-ui/graph";
 import { ConnectionEditingLayer } from "@gravity-ui/graph-connection-editing";
-import type { IPortConnectionMeta } from "@gravity-ui/graph-connection-editing";
 import { GraphCanvas, useGraph, useLayer } from "@gravity-ui/graph-react";
 import { ThemeProvider } from "@gravity-ui/uikit";
 import type { Meta, StoryFn } from "@storybook/react-webpack5";
 
 import { BlockStory } from "../../main/Block";
 
+import { ConditionalPortBlock, PortBasedBlock } from "./portBlocks";
+
 import "@gravity-ui/uikit/styles/styles.css";
-
-/**
- * Helper function to check if two ports belong to the same block
- */
-function isSameBlock(sourcePort: { owner?: unknown }, targetPort: { owner?: unknown }): boolean {
-  return sourcePort.owner === targetPort.owner;
-}
-
-/**
- * Helper function to check if connection is valid (IN↔OUT bidirectional)
- */
-function isValidConnection(sourcePort: { owner?: unknown }, targetPort: { owner?: unknown }): boolean {
-  const sourceComponent = sourcePort.owner;
-  const targetComponent = targetPort.owner;
-
-  if (!sourceComponent || !targetComponent) {
-    return true;
-  }
-
-  const isSourceAnchor = sourceComponent instanceof Anchor;
-  const isTargetAnchor = targetComponent instanceof Anchor;
-
-  if (isSourceAnchor && isTargetAnchor) {
-    const sourceType = sourceComponent.connectedState.state.type;
-    const targetType = targetComponent.connectedState.state.type;
-    return sourceType !== targetType;
-  }
-
-  return true;
-}
-
-/**
- * Custom block with port-based snapping using ConnectionEditingLayer
- * Demonstrates the new port-centric approach
- * Rules:
- * - Can connect IN to OUT or OUT to IN (bidirectional)
- * - Cannot connect same types (IN to IN or OUT to OUT)
- * - Cannot connect ports of the same block
- */
-class PortBasedBlock extends CanvasBlock {
-  protected override willMount(): void {
-    super.willMount();
-
-    // Configure snapping for all anchors using new PortMetaKey
-    this.state.anchors?.forEach((anchor) => {
-      const portId = createAnchorPortId(this.state.id, anchor.id);
-
-      const snapMeta: IPortConnectionMeta = {
-        snappable: true,
-        snapCondition: (ctx) => {
-          // Cannot connect to the same block
-          if (isSameBlock(ctx.sourcePort, ctx.targetPort)) {
-            return false;
-          }
-
-          // Can connect IN ↔ OUT (bidirectional)
-          return isValidConnection(ctx.sourcePort, ctx.targetPort);
-        },
-      };
-
-      // Configure port for snapping
-      this.updatePort(portId, {
-        meta: {
-          [ConnectionEditingLayer.PortMetaKey]: snapMeta,
-        },
-      });
-    });
-  }
-}
-
-/**
- * Custom block with conditional snapping and data types
- * Demonstrates advanced port validation with metadata
- * This block passes "number" type through - both IN and OUT have same type
- */
-class ConditionalPortBlock extends CanvasBlock {
-  protected override willMount(): void {
-    super.willMount();
-
-    this.state.anchors?.forEach((anchor) => {
-      const portId = createAnchorPortId(this.state.id, anchor.id);
-      // Both IN and OUT have the same data type so they can connect
-      const dataType = "number";
-
-      const snapMeta: IPortConnectionMeta = {
-        snappable: true,
-        snapCondition: (ctx) => {
-          // Cannot connect to the same block
-          if (isSameBlock(ctx.sourcePort, ctx.targetPort)) {
-            return false;
-          }
-
-          // Can connect IN ↔ OUT (bidirectional)
-          if (!isValidConnection(ctx.sourcePort, ctx.targetPort)) {
-            return false;
-          }
-
-          // Check data types match
-          const sourceMeta = ctx.sourcePort.meta as Record<string, unknown> | undefined;
-          const targetMeta = ctx.targetPort.meta as Record<string, unknown> | undefined;
-          const sourceDataType = sourceMeta?.dataType;
-          const targetDataType = targetMeta?.dataType;
-
-          if (!sourceDataType || !targetDataType) {
-            return true;
-          }
-
-          return sourceDataType === targetDataType;
-        },
-      };
-
-      // Store both snap metadata and data type
-      this.updatePort(portId, {
-        meta: {
-          [ConnectionEditingLayer.PortMetaKey]: snapMeta,
-          dataType: dataType,
-        },
-      });
-    });
-  }
-}
 
 const generatePortBlocks = (): TBlock[] => {
   return [

@@ -144,7 +144,7 @@ export class ConnectionEditingPageObject {
   }
 
   /**
-   * Adds groups rendered by the BlockGroups layer (plain GraphComponents, neither blocks nor anchors).
+   * Adds groups rendered by the BlockGroups layer as distinct port owners.
    * Groups are draggable: the camera does not pan when a drag starts on a draggable component.
    */
   public async addGroups(

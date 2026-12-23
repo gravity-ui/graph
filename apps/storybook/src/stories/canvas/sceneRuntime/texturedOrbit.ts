@@ -1,5 +1,5 @@
-import { Layer, SceneComponent } from "@gravity-ui/graph";
-import type { ChildDescriptor, Graph, LayerProps, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
+import { Component, Layer } from "@gravity-ui/graph";
+import type { ComponentProps, Graph, LayerProps, TScenePrimitive } from "@gravity-ui/graph";
 import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
 import { orbitBounds, orbitMotion } from "./orbitMascot";
@@ -39,9 +39,9 @@ const stillEffect = { fragment };
 
 export type SpriteParams = readonly [offset: number, playing: number, shimmer: number, overview: number];
 type SpriteProps = { image: HTMLImageElement; playback: ReadonlySignal<SpriteParams> };
-type SpriteElementProps = TGraphComponentProps & { image: HTMLImageElement; params: SpriteParams };
+type SpriteElementProps = ComponentProps & { image: HTMLImageElement; params: SpriteParams };
 
-class TexturedOrbit extends SceneComponent<SpriteElementProps> {
+class TexturedOrbit extends Component<SpriteElementProps> {
   public static override entityType = "mascot";
 
   public override getEntityId() {
@@ -56,16 +56,10 @@ class TexturedOrbit extends SceneComponent<SpriteElementProps> {
 
 export class TexturedOrbitLayer extends Layer<LayerProps & SpriteProps> {
   protected override afterInit(): void {
-    this.onSignal(this.props.playback, () => {
-      this.shouldUpdateChildren = true;
-      this.performRender();
-    });
-    super.afterInit();
-  }
-
-  protected override updateChildren(): ChildDescriptor[] {
     const { image, playback } = this.props;
-    return [TexturedOrbit.create({ image, params: playback.peek() })];
+    const orbit = this.mountComponent(TexturedOrbit.create({ image, params: playback.peek() }));
+    this.onSignal(playback, (params) => orbit.setProps({ params }));
+    super.afterInit();
   }
 }
 

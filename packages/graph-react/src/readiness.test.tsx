@@ -1,6 +1,6 @@
 import React, { createRef } from "react";
 
-import { Graph, Layer, TBlock } from "@gravity-ui/graph";
+import { Anchor, CanvasBlock, Graph, Layer, TBlock } from "@gravity-ui/graph";
 import { act, render, waitFor } from "@testing-library/react";
 
 import { GraphBlockAnchor } from "./Anchor";
@@ -75,7 +75,7 @@ test("block DOM refs and anchor hooks follow missing, ready and removed entities
     graph.attach(document.createElement("div"));
     graph.setEntities({ blocks: [block] });
     graph.start();
-    graph.getGraphLayer().iterate();
+    graph.scheduler.performUpdate();
   });
   await waitFor(() => expect(ref.current).toBeInstanceOf(HTMLDivElement));
   const anchor = container.querySelector<HTMLDivElement>(".graph-block-anchor");
@@ -112,9 +112,16 @@ test("anchor subscribes when its canvas view mounts after the React anchor", asy
     graph.start();
   });
   await waitFor(() => expect(element.style.getPropertyValue("--graph-block-anchor-hover-scale")).not.toBe(""));
-  const state = graph.rootStore.blocksList.getBlockState(block.id)?.getAnchorById("anchor");
-  const view = state?.getViewComponent();
+  const state = graph.blocks.getBlockState(block.id);
+  const view = state?.getViewComponent()?.getAnchor("anchor");
   if (!view || !state) throw new Error("Expected a ready anchor view");
+  for (const scale of [0.5, 1, 0.5]) {
+    act(() => {
+      graph.cameraService.set({ x: 0, y: 0, scale, width: 800, height: 600 });
+      graph.scheduler.performUpdate();
+    });
+    expect(element.style.getPropertyValue("--graph-block-anchor-hover-scale")).toBe(String(view.getHoverFactor()));
+  }
   act(() => {
     // The default canvas anchor is hit at the schematic level.
     graph.cameraService.set({ x: 0, y: 0, scale: 0.5, width: 800, height: 600 });
@@ -133,14 +140,60 @@ test("anchor subscribes when its canvas view mounts after the React anchor", asy
     graph.scheduler.performUpdate();
   });
   await waitFor(() => expect(element.classList.contains("graph-block-anchor-raised")).toBe(true));
-  act(() => state.setSelection(true));
+  act(() => state.onAnchorSelected("anchor", true));
   expect(element.classList.contains("graph-block-anchor-selected")).toBe(true);
-  act(() => state.unsetViewComponent());
+  act(() => {
+    graph.updateSettings({ useBlocksAnchors: false });
+    graph.scheduler.performUpdate();
+  });
+  expect(state.getViewComponent()?.getAnchor("anchor")).toBeUndefined();
   expect(element.classList.contains("graph-block-anchor-raised")).toBe(false);
   expect(element.style.getPropertyValue("--graph-block-anchor-hover-scale")).toBe("");
   act(() => graph.setEntities({ blocks: [] }));
   expect(queryByText("anchor")).toBeNull();
   unmount();
+  graph.unmount();
+});
+
+test("the HTML render prop follows the port and committed props of the same live child", () => {
+  const graph = new Graph({});
+  const anchor = { id: "in", blockId: "read", type: "IN" };
+  const block = { id: "read", is: "Block", name: "Read", x: 10, y: 20, width: 120, height: 100, anchors: [anchor] };
+  const ui = render(
+    <GraphBlockAnchor graph={graph} anchor={anchor} position="fixed">
+      {(view) => (
+        <span data-testid="data">
+          {anchor.id}/{view.props?.size ?? "pending"}
+        </span>
+      )}
+    </GraphBlockAnchor>
+  );
+  expect(ui.queryByTestId("data")).toBeNull();
+  act(() => {
+    graph.attach(document.createElement("div"));
+    graph.setEntities({ blocks: [block] });
+    graph.start();
+    graph.cameraService.set({ scale: 0.1, x: 0, y: 0, width: 800, height: 600 });
+    graph.scheduler.performUpdate();
+  });
+  const label = ui.getByTestId("data");
+  expect(label.textContent).toBe("in/pending");
+  act(() => {
+    graph.cameraService.set({ scale: 0.5 });
+    graph.scheduler.performUpdate();
+  });
+  const owner = graph.blocks.getBlockState("read")?.getViewComponent();
+  const child = owner?.getAnchor("in");
+  if (!child) throw new Error("Missing mounted anchor");
+  expect(label.textContent).toBe("in/18");
+  act(() => {
+    child.setProps({ size: 12 });
+    graph.scheduler.performUpdate();
+  });
+  expect(owner?.getAnchor("in")).toBe(child);
+  expect(ui.getByTestId("data")).toBe(label);
+  expect(label.textContent).toBe("in/12");
+  ui.unmount();
   graph.unmount();
 });
 
@@ -175,5 +228,52 @@ test("layer refs follow stop and direct detachment without a graph state change"
   act(() => graph.detachLayer(layer));
   expect(ref.current).toBeNull();
   unmount();
+  graph.unmount();
+});
+
+test("a logical mount after React hides an early fallback, then exposes only the allowed levels", async () => {
+  class Card extends CanvasBlock {
+    protected override describeAnchor() {
+      return Anchor.create({}, { lod: this.model.name === "hidden" ? [] : ["schematic"] });
+    }
+  }
+  const block = {
+    id: "a",
+    is: "Card",
+    name: "hidden",
+    x: 20,
+    y: 10,
+    width: 100,
+    height: 90,
+    anchors: [{ id: "in", blockId: "a", type: "IN" }],
+  };
+  const graph = new Graph({ blocks: [block], settings: { blockComponents: { Card }, useBlocksAnchors: true } });
+  const ui = render(
+    <GraphBlockAnchor graph={graph} anchor={block.anchors[0]} position="fixed">
+      <button>port</button>
+    </GraphBlockAnchor>
+  );
+  expect(ui.queryByText("port")).not.toBeNull();
+  act(() => {
+    graph.attach(document.createElement("div"));
+    graph.start();
+    graph.cameraService.set({ scale: 0.5, width: 800, height: 600, x: 0, y: 0 });
+    graph.scheduler.performUpdate();
+  });
+  await waitFor(() => expect(ui.queryByText("port")).toBeNull());
+  const anchor = graph.getBlockComponent("a")?.getAnchor("in");
+  expect(anchor?.isMounted()).toBe(true);
+  act(() => {
+    graph.api.updateBlock({ id: "a", name: "open" });
+    graph.scheduler.performUpdate();
+  });
+  expect(ui.queryByText("port")).not.toBeNull();
+  act(() => {
+    graph.cameraService.set({ scale: 1 });
+    graph.scheduler.performUpdate();
+  });
+  expect(ui.queryByText("port")).toBeNull();
+  expect(graph.getBlockComponent("a")?.getAnchor("in")).toBe(anchor);
+  ui.unmount();
   graph.unmount();
 });

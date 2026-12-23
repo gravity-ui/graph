@@ -152,10 +152,10 @@ describe("connection label pass", () => {
     expect(connection.context.labels.has(connection.labelItem)).toBe(false);
   });
 
-  it("draws no labels while the connections component does not walk its children, but still strokes lines", () => {
+  it("draws no labels while the layer suppresses its children, but still strokes lines", () => {
     mount([{ id: "label", x: 100, y: 100, label: "label" }]);
     const connection = view("label");
-    const parent = connection.getParent() as unknown as { shouldRenderChildren: boolean };
+    const parent = graph.getGraphLayer() as unknown as { shouldRenderChildren: boolean };
     const style = jest.spyOn(connection.lineItem, "style");
     parent.shouldRenderChildren = false;
     connection.labels = 0;

@@ -2,7 +2,6 @@ import { Anchor, CanvasBlock, defineTag, hoveredTag, selectedTag } from "@gravit
 import type {
   TAnchorClass,
   TBlock,
-  TBlockId,
   TSceneEffectScaleRange,
   TScenePrimitive,
   TStyleParts,
@@ -43,7 +42,7 @@ export type TStageBlock = TBlock & {
   rowsPerSecond: number;
 };
 
-type TStageState = TStageBlock & { levelTransitions?: boolean };
+type TStageState = { levelTransitions?: boolean };
 
 export function isStageBlock(block: TBlock): block is TStageBlock {
   return block.is === STAGE_IS;
@@ -237,9 +236,7 @@ class StageAnchor extends Anchor {
  * (two zoom ranges); closer it shows the kind, the name and the throughput. The status stripe and every effect are
  * parts styled by `stageRules`: the status tag decides which effects show.
  */
-export class StageBlock extends CanvasBlock<TStageState> {
-  public static override readonly selectionAffectsPrimitives: boolean = false;
-
+export class StageBlock extends CanvasBlock<TStageBlock, TStageState> {
   public declare readonly __styleParts?: TStyleParts<
     "body" | "border" | "title" | "halo" | "badge" | "surface" | TEffectPart
   >;
@@ -252,9 +249,9 @@ export class StageBlock extends CanvasBlock<TStageState> {
   }
 
   protected override minimalistic(): readonly TScenePrimitive[] {
-    const primitives = stageFace(this.state.width, this.state.height);
+    const primitives = stageFace(this.model.width, this.model.height);
     for (const { look, minScale, maxScale } of overviewBands) {
-      for (const primitive of effects(this.state, look, stripeWidth + 24, this.effectRange)) {
+      for (const primitive of effects(this.model, look, stripeWidth + 24, this.effectRange)) {
         if (primitive.kind === "path" && primitive.part === "particles") {
           // A solid throughput stroke looks like a full progress bar when the particles are inactive.
           const start = Math.max(minScale, this.effectRange.minScale ?? 0);
@@ -280,7 +277,8 @@ export class StageBlock extends CanvasBlock<TStageState> {
   }
 
   private near(): TScenePrimitive[] {
-    const { width, height, name, kind, pipeline, rowsPerSecond, levelTransitions } = this.state;
+    const { width, height, name, kind, pipeline, rowsPerSecond } = this.model;
+    const { levelTransitions } = this.state;
     const schematicScale = this.context.constants.block.SCALES[1];
     const labelFade = levelTransitions ? { minScale: schematicScale, fadeInUntil: schematicScale + 0.075 } : undefined;
     const left = 24;
@@ -339,7 +337,7 @@ export class StageBlock extends CanvasBlock<TStageState> {
         minScale: 0.35,
         fadeInUntil: levelTransitions ? 0.42 : undefined,
       },
-      ...effects(this.state, nearLook, left, this.effectRange),
+      ...effects(this.model, nearLook, left, this.effectRange),
       ...spinner(
         width - 26,
         26,
@@ -356,16 +354,9 @@ export function createStageBlock(minScale: number, levelTransitions: ReadonlySig
   return class extends StageBlock {
     protected override readonly effectRange = { minScale };
 
-    protected override subscribe(id: TBlockId): void {
-      super.subscribe(id);
-      // Rebinding a retained block replaces its entity state; initialize the local setting for the new binding too.
-      this.setState({ levelTransitions: levelTransitions.peek() });
-    }
-
-    protected override willMount(): void {
-      super.willMount();
+    protected override onMount(): void {
       this.subscribeSignal(levelTransitions, (enabled) => {
-        if (this.getNextState().levelTransitions !== enabled) this.setState({ levelTransitions: enabled });
+        if (this.getState().levelTransitions !== enabled) this.setState({ levelTransitions: enabled });
       });
     }
   };

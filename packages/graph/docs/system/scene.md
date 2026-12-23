@@ -7,7 +7,7 @@ See [Scene decisions](../design/scene-decisions.md) for the reasoning behind hit
 
 ## Writing scene elements
 
-Use `graph.scene.entities` for data you already have as drawing primitives. Use a `SceneComponent` for behavior, managed children and input. Read snapshots with `graph.scene.query()`.
+Use `graph.scene.entities` for data you already have as drawing primitives. Use a `GraphComponent` for behavior, managed children and input. Read snapshots with `graph.scene.query()`.
 
 ```ts
 class Tile {
@@ -70,8 +70,8 @@ motion fixed when switching renderers.
 
 ## Add an element to the scene
 
-For an annotation, badge or character with its own position and pointer target, return a `SceneComponent` from a
-layer's `updateChildren()`. The graph mounts it, draws it with the current renderer and removes it when its owner
+For an annotation, badge or character with its own position and pointer target, mount a `GraphComponent` in a
+layer's `afterInit()`. The graph mounts it, draws it with the current renderer and removes it when its owner
 unmounts. The layer can own components without creating a canvas or HTML overlay.
 
 ### Define the look and hit area
@@ -82,13 +82,13 @@ own hit rectangle in **world** coordinates. This makes the marker a pointer targ
 decorative standalone component, omit `getHitRect()` so the pointer reaches the graph underneath.
 
 ```ts
-import { Layer, SceneComponent } from "@gravity-ui/graph";
-import type { Graph, LayerProps, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
+import { Layer, GraphComponent } from "@gravity-ui/graph";
+import type { Graph, LayerProps, Inputs, ComponentProps, TScenePrimitive } from "@gravity-ui/graph";
 
 type MarkerData = { id: string; x: number; y: number; color: string };
 const side = 24;
 
-class Marker extends SceneComponent<TGraphComponentProps & MarkerData> {
+class Marker extends GraphComponent<ComponentProps & MarkerData> {
   public static override entityType = "marker";
 
   public override getEntityId() {
@@ -99,8 +99,8 @@ class Marker extends SceneComponent<TGraphComponentProps & MarkerData> {
     return { x: this.props.x, y: this.props.y };
   }
 
-  protected override shouldUpdateScene(nextProps: TGraphComponentProps & MarkerData): boolean {
-    return nextProps.color !== this.props.color;
+  protected override shouldRebuildDrawing(prev: Inputs<MarkerData, {}>, next: Inputs<MarkerData, {}>) {
+    return prev.props.color !== next.props.color;
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
@@ -115,22 +115,23 @@ class Marker extends SceneComponent<TGraphComponentProps & MarkerData> {
 type MarkerLayerProps = LayerProps & { marker: MarkerData };
 
 class MarkerLayer extends Layer<MarkerLayerProps> {
-  protected override propsChanged(next: MarkerLayerProps) {
-    super.propsChanged(next);
-    this.shouldUpdateChildren = true;
+  private view?: Marker;
+
+  protected override afterInit() {
+    this.view = this.mountComponent(Marker.create(this.props.marker));
+    super.afterInit();
   }
 
-  protected override updateChildren() {
-    const { marker } = this.props;
-    return [Marker.create(marker, { key: marker.id })];
+  protected override propsChanged(next: MarkerLayerProps) {
+    super.propsChanged(next);
+    this.view?.setProps(next.marker);
   }
 }
 ```
 
 ### Mount, update and remove it
 
-The layer below owns one marker. Its key stays the same when its props change, so the graph updates the same
-component. Moving it changes its origin and hit area. The marker rebuilds its rectangle only when its colour
+The layer below owns one marker. The layer forwards props to the same instance. Moving it changes its origin and hit area. The marker rebuilds its rectangle only when its colour
 changes. A click on the marker recolours it.
 
 ```ts
@@ -166,9 +167,9 @@ such as `graph.getElementOverPoint({ x: 192, y: 132 })`, returns the topmost poi
 in an area, use `graph.scene.query({ x: 180, y: 120, width: 24, height: 24 }, { entityTypes: ["marker"] })`. Query
 results are snapshots. Apply edits to the model that supplies the component's props. Individual primitives draw as
 part of their component and share its pointer target. For a separately clickable part, return a child
-[`SceneComponent`](../components/block-component.md#child-components).
+[`GraphComponent`](../components/block-component.md#child-components).
 
-Call `marker.dispose()` when its view closes. For a collection, one layer can return multiple keyed descriptors.
+Call `marker.dispose()` when its view closes. For a collection, have the layer mount a root component that returns keyed descriptors.
 Omit a descriptor from the next `updateChildren()` result to remove just that component. If the entity is a graph
 block with anchors and connections, register a [custom block](../components/block-component.md#registering-custom-blocks)
 and use `graph.api.addBlock()` and `graph.api.updateBlock()` to manage its data.
@@ -266,7 +267,7 @@ of the camera scale-level strategy and on a change of graph constants. With the 
 minimalistic below `block.SCALES[1]` (0.225), schematic from it, and detailed from `block.SCALES[2]` (0.7).
 
 `$level` filters primitives. A primitive with a `levelMask` is drawn only on the levels in it (the sum of
-minimalistic 1, schematic 2, detailed 4); a primitive without one is drawn on every level. A `SceneComponent` sets the
+minimalistic 1, schematic 2, detailed 4); a primitive without one is drawn on every level. A `GraphComponent` sets the
 mask from the level method that returned the primitive. Both renderers filter when they draw (WebGL by a uniform), so a
 level change needs no re-encode of its own (except the glyphs of camera-aware texts whose lines change, see
 [Text primitives](#text-primitives)). (A rule scoped by `scope.levels` recomputes styles on a level change,
@@ -477,12 +478,8 @@ const crop = graph.scene.toImage({ rect: { x: 0, y: 0, width: 2000, height: 1000
   nested deeper.
 - **Texts** are laid out at the export's `scale` under the `cameraAwareText` setting: a camera-aware name re-fits its
   box as it would on screen at that scale.
-- **Cost.** `toImage` is synchronous. A whole-graph export at a level that draws anchors creates and drops every
-  missing anchor component in the call: about 0.75 s and +200 MB of peak JS heap for 10,000 blocks with 39,687 anchors
-  (Apple M3 Pro). The next frame applies what the export queued: for each temporary anchor
-  `AnchorState.$viewComponentReady` went `true` and back to `false`, `graph-component-unmounted` was dispatched, its
-  hit box was added and destroyed (`hitTest.isUnstable` until the next hit-test run), and the connections at its port
-  recompute their geometry.
+- **Cost.** `toImage` is synchronous. Exporting a large area can create many temporary anchor
+  views. Their mount and cleanup hooks run during export. Keep the hooks cheap and release subscriptions.
 - **`Anchor.LOOK_EXTENT`.** The export finds the blocks that need temporary anchors by their rect, widened by their
   anchor points and by the `LOOK_EXTENT` of their anchor classes: 11.5 world units for the default dot and ring
   (`SIZE` 18, `LINE_WIDTH` 2). An `Anchor` subclass whose look reaches farther, or one with a larger `SIZE` or
@@ -494,11 +491,11 @@ const crop = graph.scene.toImage({ rect: { x: 0, y: 0, width: 2000, height: 1000
   as a candidate. The export can call `getAnchorClass` again when it constructs the anchors: keep it a pure function
   of the anchor and the block's data. A throw from it there aborts the export.
 - **Errors.** A call while another export prepares, draws or cleans up throws. So does a call from a block's own
-  lifecycle hook (`stateChanged`, `willIterate`, ...) when that block has to create anchors for the export: "cannot
+  lifecycle hook (for example `didUpdate`) when that block has to create anchors for the export: "cannot
   create the anchors of block `<id>` from that block's own update". Running that update again would run its hooks
   twice. Calls from elsewhere work: an event handler, a layer's `render()`, another component's hook.
 - **Timing.** The picture shows the updates applied so far. Inside `batch()` the store's subscribers have not run yet,
-  so an export there shows the state before the batch. After `setContext()`, components that derive their look from
+  so an export there shows the state before the batch. After a context change, components that derive their look from
   the context show it after their next update. Call `toImage()` after the batch, or on the next frame.
 - `toImage` reads no signal for its caller: an effect that exports does not re-run on what the export read.
 
@@ -559,7 +556,7 @@ it out with one shared layout (`lib/scene/text/textLayout.ts`), the rules of v1'
 const name: TScenePrimitive = {
   kind: "text",
   part: "title",
-  text: this.state.name,
+  text: this.model.name,
   family: "sans-serif",
   weight: "500",
   size: 9,
@@ -567,8 +564,8 @@ const name: TScenePrimitive = {
   lineHeight: 9,
   x: 10,
   y: 10,
-  width: this.state.width - 20,
-  height: this.state.height - 20,
+  width: this.model.width - 20,
+  height: this.model.height - 20,
   align: "center",
   verticalAlign: "middle",
 };
@@ -581,7 +578,7 @@ const status: TScenePrimitive = {
   lineHeight: 24,
   x: 46,
   y: 97,
-  width: this.state.width - 62,
+  width: this.model.width - 62,
   wrap: false,
   maxLines: 1,
   overflow: "ellipsis",

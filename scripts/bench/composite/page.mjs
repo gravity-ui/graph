@@ -23,7 +23,7 @@ window.init = async (options) => {
   class Composite extends Block {
     schematic() {
       builds++;
-      return (this.list = primitives(Number(this.state.id), this.state.meta?.tick ?? 0, scenario, profile));
+      return (this.list = primitives(Number(this.model.id), this.model.meta?.tick ?? 0, scenario, profile));
     }
     detailed() {
       return this.list;

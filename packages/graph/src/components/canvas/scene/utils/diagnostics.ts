@@ -21,15 +21,6 @@ export function reportMissingParent(owner: string, parent: string): void {
   reportOnce(owner, "parent", `${owner}: its parent element ${parent} is not in the scene`, "error");
 }
 
-export function reportMissingSuper(owner: string): void {
-  reportOnce(
-    owner,
-    "willMount",
-    `${owner}.willMount() did not call super.willMount(): its scene element is never written`,
-    "error"
-  );
-}
-
 export function reportElementIdConflict(owner: string, id: string, holder: object | undefined): void {
   const name = holder?.constructor.name ?? "another writer";
   reportOnce(

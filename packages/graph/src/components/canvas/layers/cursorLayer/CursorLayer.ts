@@ -1,8 +1,8 @@
 import { Graph } from "../../../../graph";
 import { ESchedulerPriority } from "../../../../lib";
+import { Component } from "../../../../lib/scene/Component";
 import { Layer, LayerContext, LayerProps } from "../../../../services/Layer";
 import { debounce } from "../../../../utils/functions";
-import { EventedComponent } from "../../EventedComponent/EventedComponent";
 
 /**
  * All supported CSS cursor types for the CursorLayer.
@@ -109,10 +109,10 @@ export class CursorLayer extends Layer<TCursorLayerProps, TCursorLayerContext> {
   private manualCursor?: CursorLayerCursorTypes;
 
   /** Component currently under the mouse cursor */
-  private currentTarget?: EventedComponent;
+  private currentTarget?: Component;
 
   /** Debounced cursor update function to prevent flickering on large scales */
-  private debouncedUpdateCursor: ReturnType<typeof debounce<(target?: EventedComponent) => void>>;
+  private debouncedUpdateCursor: ReturnType<typeof debounce<(target?: Component) => void>>;
 
   /**
    * Creates a new CursorLayer instance.
@@ -127,7 +127,7 @@ export class CursorLayer extends Layer<TCursorLayerProps, TCursorLayerContext> {
 
     // Create debounced version with 10 frames delay to prevent cursor flickering
     this.debouncedUpdateCursor = debounce(
-      (target?: EventedComponent) => {
+      (target?: Component) => {
         this.updateCursorForTarget(target);
       },
       {
@@ -190,7 +190,7 @@ export class CursorLayer extends Layer<TCursorLayerProps, TCursorLayerContext> {
    * @param target - The component under the mouse cursor
    * @private
    */
-  private updateCursorForTarget(target?: EventedComponent): void {
+  private updateCursorForTarget(target?: Component): void {
     if (target && typeof target.isInteractive === "function" && target.isInteractive() && target.cursor) {
       this.applyCursor(target.cursor as CursorLayerCursorTypes);
     } else {
@@ -363,7 +363,7 @@ export class CursorLayer extends Layer<TCursorLayerProps, TCursorLayerContext> {
    * }
    * ```
    */
-  public getCurrentTarget(): EventedComponent | undefined {
+  public getCurrentTarget(): Component | undefined {
     return this.currentTarget;
   }
 }

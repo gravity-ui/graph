@@ -188,7 +188,7 @@ test.describe("CollapsibleGroup", () => {
   }
 
   // ---------------------------------------------------------------------------
-  // Group rendering and GraphComponent behavior
+  // Group rendering and input
   // ---------------------------------------------------------------------------
 
   test.describe("rendering and events", () => {
@@ -196,39 +196,33 @@ test.describe("CollapsibleGroup", () => {
       await setupWithDblclick(page);
     });
 
-    test("group is a full GraphComponent — receives click events", async () => {
+    test("group receives click events", async () => {
       const listener = await graphPO.events.listen("click");
 
       await graphPO.clickAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
 
-    test("group is a full GraphComponent — receives pointerenter events", async () => {
+    test("group receives pointerenter events", async () => {
       const listener = await graphPO.events.listen("pointerenter");
 
       await graphPO.hoverAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y });
       await graphPO.waitForFrames(2);
 
-      const targets = await listener.analyze((events) =>
-        events.map((e) => e.target.props.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e) => e.target.props.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
 
-    test("group is a full GraphComponent — receives dblclick events", async () => {
+    test("group receives dblclick events", async () => {
       const listener = await graphPO.events.listen("dblclick");
 
       await graphPO.doubleClickAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y }, { waitForFrames: 5 });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
@@ -421,28 +415,18 @@ test.describe("CollapsibleGroup", () => {
       // Collapse programmatically
       await graphPO.page.evaluate(() => {
         const { CollapsibleGroup } = window.GraphModule;
-        const layers = window.graph.layers.getLayers();
-        for (const layer of layers) {
-          const group = layer.$?.["group-1"];
-          if (group instanceof CollapsibleGroup) {
-            group.collapse();
-            break;
-          }
-        }
+        const group = window.graph.rootStore.groupsList.getGroupState("group-1")?.getViewComponent();
+        if (!(group instanceof CollapsibleGroup)) throw new Error("Missing group");
+        group.collapse();
       });
       await graphPO.waitForFrames(5);
 
       // Expand programmatically
       await graphPO.page.evaluate(() => {
         const { CollapsibleGroup } = window.GraphModule;
-        const layers = window.graph.layers.getLayers();
-        for (const layer of layers) {
-          const group = layer.$?.["group-1"];
-          if (group instanceof CollapsibleGroup) {
-            group.expand();
-            break;
-          }
-        }
+        const group = window.graph.rootStore.groupsList.getGroupState("group-1")?.getViewComponent();
+        if (!(group instanceof CollapsibleGroup)) throw new Error("Missing group");
+        group.expand();
       });
       await graphPO.waitForFrames(5);
 
@@ -450,9 +434,7 @@ test.describe("CollapsibleGroup", () => {
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
@@ -553,7 +535,7 @@ test.describe("CollapsibleGroup", () => {
         const blockA = store.blocksList.$blocksMap.value.get("block-a");
         const canvasBlock = blockA?.getViewComponent();
 
-        const anchorPort = canvasBlock?.getAnchorPort("anchor-out");
+        const anchorPort = canvasBlock?.requireAnchorPort("anchor-out");
         const point = anchorPort?.$point?.value;
         const gs = store.groupsList.getGroupState<TCollapsibleGroup>("group-anchors")?.$state.value;
         const groupRect = gs?.collapsedRect ?? gs?.rect;
@@ -579,7 +561,7 @@ test.describe("CollapsibleGroup", () => {
         const blockA = store.blocksList.$blocksMap.value.get("block-a");
         const canvasBlock = blockA?.getViewComponent();
 
-        const anchorPort = canvasBlock?.getAnchorPort("anchor-in");
+        const anchorPort = canvasBlock?.requireAnchorPort("anchor-in");
         const point = anchorPort?.$point?.value;
         const gs = store.groupsList.getGroupState<TCollapsibleGroup>("group-anchors")?.$state.value;
         const groupRect = gs?.collapsedRect ?? gs?.rect;
@@ -842,9 +824,7 @@ test.describe("CollapsibleGroup", () => {
       };
       const listener2 = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: headerCenter.x, y: headerCenter.y });
-      targets = await listener2.analyze((events: any[]) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      targets = await listener2.analyze((events: any[]) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener2.stop();
     });
@@ -939,9 +919,7 @@ test.describe("CollapsibleGroup", () => {
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: collapsedCenter.x, y: collapsedCenter.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
@@ -955,9 +933,7 @@ test.describe("CollapsibleGroup", () => {
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: belowCollapsedHeader.x, y: belowCollapsedHeader.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       // Without the fix, the hitbox was the expanded visual rect so this click
       // would incorrectly land on the group.
       expect(targets).not.toContain("group-1");
@@ -1310,9 +1286,7 @@ test.describe("CollapsibleGroup", () => {
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: belowCollapsedHeader.x, y: belowCollapsedHeader.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).not.toContain("group-1");
       await listener.stop();
     });
@@ -1354,9 +1328,7 @@ test.describe("CollapsibleGroup", () => {
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y });
 
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });
@@ -1651,9 +1623,7 @@ test.describe("CollapsibleGroup", () => {
       // Click on group should work
       const listener = await graphPO.events.listen("click");
       await graphPO.clickAt({ x: GROUP_CLICK.x, y: GROUP_CLICK.y });
-      const targets = await listener.analyze((events) =>
-        events.map((e: any) => e.target?.props?.id).filter(Boolean)
-      );
+      const targets = await listener.analyze((events) => events.map((e: any) => e.target?.props?.id).filter(Boolean));
       expect(targets).toContain("group-1");
       await listener.stop();
     });

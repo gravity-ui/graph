@@ -109,7 +109,7 @@ export class MultipointConnection extends BlockConnection<TMultipointConnection>
     this.labelsGeometry.forEach(({ x, y, text, height, width }) => {
       ctx.fillStyle = this.context.colors.connectionLabel.text;
 
-      if (this.state.hovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
+      if (this.isHovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
       if (this.isSelected()) ctx.fillStyle = this.context.colors.connectionLabel.selectedText;
 
       ctx.textAlign = "left";
@@ -118,7 +118,7 @@ export class MultipointConnection extends BlockConnection<TMultipointConnection>
 
       ctx.fillStyle = this.context.colors.connectionLabel.background;
 
-      if (this.state.hovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
+      if (this.isHovered) ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
       if (this.isSelected()) ctx.fillStyle = this.context.colors.connectionLabel.selectedBackground;
 
       ctx.fillRect(

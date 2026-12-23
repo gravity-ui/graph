@@ -21,7 +21,7 @@ export class TextBlock extends CanvasBlock<TGravityTextBlock> {
 
   /** The body and dashed border are shared by all levels. */
   private frame(): readonly TScenePrimitive[] {
-    const { width, height } = this.state;
+    const { width, height } = this.model;
     if (this.frameCache?.width === width && this.frameCache.height === height) return this.frameCache.primitives;
     this.frameCache = {
       width,
@@ -48,7 +48,7 @@ export class TextBlock extends CanvasBlock<TGravityTextBlock> {
   }
 
   protected override schematic(): readonly TScenePrimitive[] {
-    const { width, height, meta } = this.state;
+    const { width, height, meta } = this.model;
     const look = this.blockLook;
     return [
       ...this.frame(),

@@ -2,12 +2,12 @@ import { Graph } from "../../../../graph";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import type { TSceneLevel } from "../../../../services/scene/types";
 import { entityKey } from "../../../../services/tags/TagStore";
+import { selectedTag } from "../../../../services/tags/builtinTags";
 import { Anchor } from "../../anchors";
 import type { TAnchor, TAnchorClass, TAnchorProps } from "../../anchors";
 import { anchorLimitsOf } from "../../anchors/utils/anchorLayout";
 import { Block } from "../Block";
-import type { TBlock, TBlockComponentState } from "../Block";
-import { LegacyCanvasBlock } from "../LegacyCanvasBlock";
+import type { TBlock } from "../Block";
 
 import { FAR, NEAR, anchored as anchoredBlock, frames, startAnchoredGraph } from "./utils/anchoredGraph";
 
@@ -75,7 +75,7 @@ class UndeclaredBlock extends Block {
 /** The class follows the block's meta, as Nirvana picks shapes from `meta.anchorsMeta`. */
 class MetaChosenBlock extends Block {
   protected override getAnchorClass(): TAnchorClass {
-    const meta = this.state.meta as { far?: boolean; square?: boolean } | undefined;
+    const meta = this.model.meta as { far?: boolean; square?: boolean } | undefined;
     if (meta?.far) return FarDotAnchor;
     return meta?.square ? SquareAnchor : Anchor;
   }
@@ -84,22 +84,8 @@ class MetaChosenBlock extends Block {
 /** Throws while its meta says `broken`; otherwise OUT anchors are squares and IN anchors far dots. */
 class ThrowingBlock extends Block {
   protected override getAnchorClass(anchor: TAnchor): TAnchorClass {
-    if ((this.state.meta as { broken?: boolean } | undefined)?.broken) throw new Error("no classes");
+    if ((this.model.meta as { broken?: boolean } | undefined)?.broken) throw new Error("no classes");
     return anchor.type === "OUT" ? SquareAnchor : FarDotAnchor;
-  }
-}
-
-/** Still defines the hook `getAnchorClass` replaced: blocks never call it. */
-class RenderAnchorBlock extends Block {
-  protected renderAnchor(): void {
-    // the removed hook
-  }
-}
-
-/** The same on a legacy canvas block, which is not told about imperative members. */
-class RenderAnchorLegacyBlock extends LegacyCanvasBlock {
-  protected renderAnchor(): void {
-    // the removed hook
   }
 }
 
@@ -115,14 +101,12 @@ describe("anchor classes from getAnchorClass", () => {
         Undeclared: UndeclaredBlock,
         Meta: MetaChosenBlock,
         Throwing: ThrowingBlock,
-        OldAnchors: RenderAnchorBlock,
-        OldLegacyAnchors: RenderAnchorLegacyBlock,
       },
     });
   }
 
   const anchorOf = (id: string, anchorId: string): Anchor | undefined =>
-    graph.rootStore.blocksList.getBlockState(id)?.getAnchorById(anchorId)?.getViewComponent();
+    graph.rootStore.blocksList.getBlockState(id)?.getViewComponent()?.getAnchor(anchorId);
   const anchorChildren = (id: string): number => graph.scene.store.childrenOf(entityKey("block", id)).length;
 
   afterEach(() => {
@@ -143,7 +127,7 @@ describe("anchor classes from getAnchorClass", () => {
 
   it("changes the anchor class only on a selection change of its own block", () => {
     class SelectableBlock extends Block {
-      public static override readonly selectionAffectsPrimitives: boolean = true;
+      public static override readonly geometryTags = [selectedTag];
 
       protected override getAnchorClass(): TAnchorClass {
         return this.isSelected() ? SquareAnchor : Anchor;
@@ -167,8 +151,7 @@ describe("anchor classes from getAnchorClass", () => {
   it("updates a custom anchor from a parent field without rebuilding on a move", () => {
     class NamedAnchor extends Anchor {
       protected override schematic(): readonly TScenePrimitive[] {
-        const parent = this.getParent();
-        const r = parent instanceof Block && parent.state.name === "wide" ? 8 : 4;
+        const r = this.props.wide ? 8 : 4;
         return [{ kind: "circle", cx: 0, cy: 0, r }];
       }
     }
@@ -177,9 +160,8 @@ describe("anchor classes from getAnchorClass", () => {
         return NamedAnchor;
       }
 
-      protected override stateChanged(next: TBlockComponentState): void {
-        if (next.name !== this.state.name) this.invalidateChildren();
-        super.stateChanged(next);
+      protected override getAnchorProps() {
+        return { wide: this.model.name === "wide" };
       }
     }
 
@@ -269,25 +251,6 @@ describe("anchor classes from getAnchorClass", () => {
     graph.rootStore.blocksList.deleteBlocks(["dot"]);
     frames();
     expect(anchorLimitsOf(graph).levels).toBe(6);
-  });
-
-  it("warns once per class that still defines renderAnchor, a legacy canvas block too", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
-    start(
-      [anchored("r1", 100, "OldAnchors"), anchored("r2", 400, "OldAnchors"), anchored("l", 700, "OldLegacyAnchors")],
-      NEAR
-    );
-    const messages = warn.mock.calls.map(([message]) => String(message));
-    const reports = messages.filter((text) => text.includes("renderAnchor"));
-    expect(reports.map((text) => text.slice(0, text.indexOf(":"))).sort()).toEqual([
-      "RenderAnchorBlock",
-      "RenderAnchorLegacyBlock",
-    ]);
-    for (const text of reports) expect(text).toMatch(/getAnchorClass\(anchor\).*SIZE and LINE_WIDTH/);
-    // A legacy canvas block keeps its imperative members: it is not told they never draw.
-    expect(messages.some((text) => text.startsWith("RenderAnchorLegacyBlock") && text.includes("imperative"))).toBe(
-      false
-    );
   });
 
   describe("a getAnchorClass that throws", () => {

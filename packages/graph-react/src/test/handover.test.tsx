@@ -226,7 +226,7 @@ describe("the handover through GraphCanvas, with a pointer on an anchor", () => 
     frames(4);
     const nameOf = (target: unknown): string => {
       const state = graph.rootStore.blocksList.getBlockState("a");
-      if (target === state?.getAnchorById("out")?.getViewComponent()) return "anchor";
+      if (target === state?.getViewComponent()?.getAnchor("out")) return "anchor";
       return target === state?.getViewComponent() ? "block" : "other";
     };
     const log: string[] = [];

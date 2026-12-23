@@ -1,8 +1,7 @@
-import { EventedComponent } from "../../../components/canvas/EventedComponent/EventedComponent";
 import { Block } from "../../../components/canvas/blocks/Block";
 import { frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import { Graph } from "../../../graph";
-import { Component } from "../../../lib/Component";
+import { Component } from "../../../lib/scene/Component";
 import { ECanDrag } from "../../../store/settings";
 import { EVENTS } from "../../../utils/types/events";
 import { createDragSession, stopDragListening } from "../dragSession";
@@ -13,6 +12,12 @@ function pointer(type: string, init: PointerEventInit = {}): PointerEvent {
 
 function firstMove(event: PointerEvent) {
   return { crossing: event, event };
+}
+
+function mountBlock(graph: Graph, id = "block"): Block {
+  const block = graph.scene.runtime.mount(Block.create({ id }));
+  graph.scene.runtime.flush();
+  return block;
 }
 
 function startBlockDrag(graph: Graph, block: Block, clientX: number): void {
@@ -59,8 +64,8 @@ test.each(["pointerdown", "blur", "visibilitychange"])(
     const disable = jest.spyOn(graph.cameraService, "disableAutoPanning");
     const unlock = jest.spyOn(graph, "unlockCursor");
     const release = jest.spyOn(graph.input.hover, "releaseCapture");
-    const parent = new Component({});
-    const component = new EventedComponent({}, parent);
+    const component = graph.scene.runtime.mount(Component.create({}));
+    graph.scene.runtime.flush();
     const emitter = createDragSession(document, {
       graph,
       component,
@@ -90,8 +95,6 @@ test.each(["pointerdown", "blur", "visibilitychange"])(
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(cancel.mock.calls[0][0]).toBe(move);
     graph.unmount();
-    Component.unmount(component);
-    Component.unmount(parent);
   }
 );
 
@@ -99,8 +102,7 @@ test("startDrag captures its component and cancel stops active and pending opera
   const graph = new Graph({
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
-  const layer = graph.getGraphLayer();
-  const block = new Block({ id: "block" }, layer);
+  const block = mountBlock(graph);
   const onCancel = jest.fn();
   const onEnd = jest.fn();
   graph.dragService.startDrag(
@@ -123,7 +125,7 @@ test("startDrag captures its component and cancel stops active and pending opera
   expect(onCancel).toHaveBeenCalledTimes(1);
   expect(onEnd).not.toHaveBeenCalled();
   expect(pending).not.toHaveBeenCalled();
-  Component.unmount(block);
+  graph.scene.runtime.unmount(block);
   graph.unmount();
 });
 
@@ -163,7 +165,7 @@ test("a second pointerdown cancels the active component drag and permits another
     settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
-  const block = new Block({ id: "block" }, graph.getGraphLayer());
+  const block = mountBlock(graph);
   const end = jest.spyOn(block, "handleDragEnd");
   const cancel = jest.spyOn(block, "handleDragCancel").mockImplementation(() => {});
   startBlockDrag(graph, block, 10);
@@ -177,7 +179,7 @@ test("a second pointerdown cancels the active component drag and permits another
   document.dispatchEvent(pointer("pointerup"));
   expect(graph.dragService.$state.value.isDragging).toBe(false);
   expect(end).toHaveBeenCalledTimes(1);
-  Component.unmount(block);
+  graph.scene.runtime.unmount(block);
   graph.unmount();
 });
 
@@ -186,7 +188,7 @@ test("a drag state subscriber can cancel an update before moving the block", () 
     settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
-  const block = new Block({ id: "block" }, graph.getGraphLayer());
+  const block = mountBlock(graph);
   const move = jest.spyOn(block, "handleDrag");
   const unsubscribe = graph.dragService.$state.subscribe((state) => {
     if (state.currentEvent?.clientX === 20) graph.dragService.cancel();
@@ -199,7 +201,7 @@ test("a drag state subscriber can cancel an update before moving the block", () 
   expect(move).not.toHaveBeenCalled();
   expect(graph.dragService.$state.value.isDragging).toBe(false);
   unsubscribe();
-  Component.unmount(block);
+  graph.scene.runtime.unmount(block);
   graph.unmount();
 });
 
@@ -208,7 +210,7 @@ test("deleting a block during drag stops its movement and drop callbacks", () =>
     settings: { canDrag: ECanDrag.ALL, input: { dragThreshold: 0 } },
     blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }],
   });
-  const block = new Block({ id: "block" }, graph.getGraphLayer());
+  const block = mountBlock(graph);
   const move = jest.spyOn(block, "handleDrag");
   const end = jest.spyOn(block, "handleDragEnd");
   startBlockDrag(graph, block, 10);
@@ -219,7 +221,7 @@ test("deleting a block during drag stops its movement and drop callbacks", () =>
   document.dispatchEvent(pointer("pointerup"));
   expect(move).not.toHaveBeenCalled();
   expect(end).not.toHaveBeenCalled();
-  Component.unmount(block);
+  graph.scene.runtime.unmount(block);
   graph.unmount();
 });
 
@@ -313,7 +315,7 @@ describe("synchronous drag failures", () => {
   });
 
   test("a component failure cancels the drag and returns to idle", () => {
-    const block = new Block({ id: "block" }, graph.getGraphLayer());
+    const block = mountBlock(graph);
     const cancel = jest.spyOn(block, "handleDragCancel").mockImplementation(() => {});
     const end = jest.spyOn(block, "handleDragEnd");
     startBlockDrag(graph, block, 10);
@@ -324,7 +326,7 @@ describe("synchronous drag failures", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(end).not.toHaveBeenCalled();
     expect(graph.dragService.$state.peek()).toMatchObject({ isDragging: false, cancelled: true });
-    Component.unmount(block);
+    graph.scene.runtime.unmount(block);
   });
 
   test("a scene update failure cancels once even if cancellation re-enters the handle", () => {
@@ -448,7 +450,7 @@ test("a cleanup failure still releases the remaining resources and completes the
     blocks: [{ id: "test", is: "Block", name: "Test", x: 0, y: 0, width: 100, height: 100 }],
     connections: [],
   });
-  const block = new Block({ id: "test" }, graph.getGraphLayer());
+  const block = mountBlock(graph, "test");
   const release = jest.spyOn(graph.input.hover, "releaseCapture");
   const emitter = graph.dragService.startDrag({}, { component: block, cursor: "grabbing", threshold: 0 });
   document.dispatchEvent(pointer("pointermove"));
@@ -462,7 +464,7 @@ test("a cleanup failure still releases the remaining resources and completes the
   expect(() => stopDragListening(emitter)).not.toThrow();
   expect(release).toHaveBeenCalledTimes(1);
   fail.mockRestore();
-  Component.unmount(block);
+  graph.scene.runtime.unmount(block);
   graph.unmount();
 });
 

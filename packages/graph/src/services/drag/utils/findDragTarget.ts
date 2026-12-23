@@ -1,5 +1,4 @@
-import { GraphComponent } from "../../../components/canvas/GraphComponent";
-import type { CoreComponent } from "../../../lib/CoreComponent";
+import { Component } from "../../../lib/scene/Component";
 
 /**
  * A press on a child can drag its nearest draggable ancestor. Selected-only mode also requires
@@ -7,16 +6,12 @@ import type { CoreComponent } from "../../../lib/CoreComponent";
  * The caller checks entity availability and handles camera pan when no component qualifies.
  */
 export function findDragTarget(
-  target: CoreComponent | undefined,
+  target: Component | undefined,
   pointerType?: string,
-  selectedAtPress?: readonly GraphComponent[]
-): GraphComponent | undefined {
-  for (let node: CoreComponent | undefined = target; node; node = node.getParent()) {
-    if (
-      node instanceof GraphComponent &&
-      node.isDraggable(pointerType) &&
-      (!selectedAtPress || selectedAtPress.includes(node))
-    ) {
+  selectedAtPress?: readonly Component[]
+): Component | undefined {
+  for (let node: Component | undefined = target; node; node = node.getParent()) {
+    if (node.isDraggable(pointerType) && (!selectedAtPress || selectedAtPress.includes(node))) {
       return node;
     }
   }

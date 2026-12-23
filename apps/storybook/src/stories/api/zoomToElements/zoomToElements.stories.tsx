@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import { Graph, GraphComponent } from "@gravity-ui/graph";
+import { Component, Graph } from "@gravity-ui/graph";
 import { Button, ButtonButtonProps, Flex, Text, TextInput, ThemeProvider } from "@gravity-ui/uikit";
 import type { Meta, StoryFn } from "@storybook/react-webpack5";
 
@@ -14,7 +14,7 @@ const config = generatePrettyBlocks({ layersCount: 10, connectionsPerLayer: 10, 
 const GraphApp = () => {
   const [transition, setTransition] = useState("1000");
   const [padding, setPadding] = useState("50");
-  const [selectedComponents, setSelectedComponents] = useState<GraphComponent[]>([]);
+  const [selectedComponents, setSelectedComponents] = useState<Component[]>([]);
 
   const graphRef = useRef<Graph | undefined>(undefined);
 

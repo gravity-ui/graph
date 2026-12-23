@@ -1,8 +1,8 @@
 import { Block, TBlock, TBlockProps } from "../components/canvas/blocks/Block";
 import { BlockConnection } from "../components/canvas/connections/BlockConnection";
 import { Graph } from "../graph";
-import { Component } from "../lib/Component";
 import { globalScheduler } from "../lib/Scheduler";
+import { Component } from "../lib/scene/Component";
 import { PortState } from "../store/connection/port/Port";
 import { createBlockPointPortId } from "../store/connection/port/utils";
 
@@ -75,46 +75,47 @@ describe("Graph entity updates", () => {
 
     graph.setEntities(decorated);
     frames();
-    expect(block.state.meta).toEqual(decoratedBlock.meta);
-    expect(connection.state.label).toBe(decoratedEdge.label);
+    expect(block.model.meta).toEqual(decoratedBlock.meta);
+    expect(connection.model.label).toBe(decoratedEdge.label);
     connection.markPreview();
     graph.setEntities(snapshot);
-    expect(block.getState()).not.toHaveProperty("meta");
-    expect(connection.getState()).not.toHaveProperty("label");
+    expect(block.connectedState.$state.peek()).not.toHaveProperty("meta");
+    expect(graph.connections.getConnectionState("c1")?.$state.peek()).not.toHaveProperty("label");
     frames();
     expect(blockView("a")).toBe(block);
     expect(connectionView("c1")).toBe(connection);
-    expect(block.state).not.toHaveProperty("meta");
-    expect(connection.state).not.toHaveProperty("styles");
-    expect(connection.state).not.toHaveProperty("label");
+    expect(block.model).not.toHaveProperty("meta");
+    expect(connection.model).not.toHaveProperty("styles");
+    expect(connection.model).not.toHaveProperty("label");
     expect(connection.state.preview).toBe(true);
 
     graph.setEntities(decorated);
     graph.setEntities(snapshot);
     graph.updateEntities({ connections: [{ id: edge.id, label: "New label" }] });
     frames();
-    expect(block.state).not.toHaveProperty("meta");
-    expect(connection.state.label).toBe("New label");
-    expect(connection.state.styles).not.toHaveProperty("background");
+    expect(block.model).not.toHaveProperty("meta");
+    expect(connection.model.label).toBe("New label");
+    expect(connection.model.styles).not.toHaveProperty("background");
 
     graph.setEntities(snapshot);
     graph.setEntities({ blocks, connections: [{ ...plainEdge, label: undefined }] });
     frames();
-    expect(connection.state).toHaveProperty("label", undefined);
+    expect(connection.model).toHaveProperty("label", undefined);
   });
 
   it("drops queued data from the old block when two snapshots remove and restore its ID before a frame", () => {
     start();
     const retained = blockView("a");
     graph.updateEntities({ blocks: [{ ...stage, meta: { status: "old" } }] });
-    expect(retained.getState().meta).toEqual({ status: "old" });
+    expect(retained.connectedState.$state.peek().meta).toEqual({ status: "old" });
 
     graph.setEntities({ blocks: blocks.slice(1) });
     graph.setEntities({ blocks });
     frames();
 
-    expect(blockView("a")).toBe(retained);
-    expect(retained.state).not.toHaveProperty("meta");
+    expect(blockView("a")).not.toBe(retained);
+    expect(retained.isMounted()).toBe(false);
+    expect(blockView("a").model).not.toHaveProperty("meta");
   });
 
   it("applies existing rows without delivering unchanged parent props to the entire list", () => {
@@ -153,7 +154,7 @@ describe("Graph entity updates", () => {
     frames();
 
     expect(blockView("a") === moved).toBe(true);
-    expect(moved.state.x).toBe(50);
+    expect(moved.model.x).toBe(50);
     expect(change).toHaveBeenCalledWith(moved);
     expect(connectionView("c1") === link).toBe(true);
     expect(edgeState.$state.value.styles).toEqual({ background: "red", dashes: [4, 4] });
@@ -193,7 +194,7 @@ describe("Graph entity updates", () => {
       connections: [{ id: "c3", sourceBlockId: "a", targetBlockId: "e" }],
     });
     frames();
-    expect(blockView("e").state.x).toBe(920);
+    expect(blockView("e").model.x).toBe(920);
     expect(graph.blocks.$blocks.value.map(({ id }) => id)).toEqual(["a", "b", "c", "d", "e"]);
     expect(connectionView("c3").connectionPoints).toEqual([
       { x: 110, y: 25 },
@@ -201,19 +202,17 @@ describe("Graph entity updates", () => {
     ]);
   });
 
-  it("keeps explicit custom parent-props hooks on entity publications", () => {
+  it("runs custom prepare hooks on changed model rows", () => {
     const blockPropsChanged = jest.fn();
     class ParentPropsBlock extends StageBlock {
-      protected override propsChanged = (props: TBlockProps): void => {
-        super.propsChanged(props);
+      protected override onPrepared(): void {
         blockPropsChanged(this.props.id);
-      };
+      }
     }
     const receiveParentProps = jest.fn();
     class ParentPropsConnection extends FlowConnection {
-      protected override shouldReceiveParentProps(): boolean {
+      protected override onPrepared(): void {
         receiveParentProps(this.props.id);
-        return true;
       }
     }
     start(ParentPropsBlock, ParentPropsConnection);
@@ -223,15 +222,15 @@ describe("Graph entity updates", () => {
     graph.updateEntities({ blocks: [{ ...stage, x: 25 }], connections: [{ ...edge, label: "new" }] });
     frames();
 
-    expect(blockPropsChanged).toHaveBeenCalledWith("b");
-    expect(receiveParentProps).toHaveBeenCalledWith("c2");
+    expect(blockPropsChanged).toHaveBeenCalledWith("a");
+    expect(receiveParentProps).toHaveBeenCalledWith("c1");
   });
 
   it("retries a block whose constructor rejected its old data", () => {
     class CheckedBlock extends StageBlock {
-      constructor(props: TBlockProps, parent: Component) {
+      constructor(props: TBlockProps, parent?: Component) {
         super(props, parent);
-        if (this.getState().name === "invalid") throw new Error("invalid block");
+        if (this.model.name === "invalid") throw new Error("invalid block");
       }
     }
     start(CheckedBlock);
@@ -248,7 +247,7 @@ describe("Graph entity updates", () => {
     class CheckedConnection extends FlowConnection {
       constructor(...args: ConstructorParameters<typeof FlowConnection>) {
         super(...args);
-        if (this.getState().label === "invalid") throw new Error("invalid connection");
+        if (this.model.label === "invalid") throw new Error("invalid connection");
       }
     }
     start(StageBlock, CheckedConnection);

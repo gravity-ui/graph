@@ -1,3 +1,4 @@
+import { NEAR, frames, startAnchoredGraph } from "../../../components/canvas/blocks/test/utils/anchoredGraph";
 import { Graph } from "../../../graph";
 import { anchorEntityId } from "../../anchor/anchorEntityId";
 import { PortState } from "../port/Port";
@@ -176,15 +177,28 @@ test("zooming an empty rectangle before attachment keeps camera coordinates fini
   expect([camera.x, camera.y, camera.scale].every(Number.isFinite)).toBe(true);
 });
 
-test("retained anchor state cannot select a replacement with the same ID", () => {
+test("a retired anchor cannot select a replacement with the same ID", () => {
   const anchor = { id: "a", blockId: 0, type: "OUT" };
-  const graph = new Graph({ blocks: [{ ...block, anchors: [anchor] }] });
-  const state = graph.blocks.getBlockState(0);
-  const previous = state?.getAnchorById("a");
-  state?.updateAnchors([]);
-  state?.updateAnchors([anchor]);
-  previous?.setSelection(true);
-  expect(graph.blocks.anchorSelectionBucket.isSelected(anchorEntityId(0, "a"))).toBe(false);
+  const graph = startAnchoredGraph([{ ...block, anchors: [anchor] }], NEAR);
+  try {
+    const state = graph.blocks.getBlockState(0);
+    const previous = state?.getViewComponent()?.getAnchor("a");
+    if (!previous || !state) throw new Error("Missing mounted anchor");
+    state.updateAnchors([]);
+    state.updateAnchors([anchor]);
+    previous.toggleSelected();
+    expect(graph.blocks.anchorSelectionBucket.isSelected(anchorEntityId(0, "a"))).toBe(false);
+    frames();
+    const replacement = state.getViewComponent()?.getAnchor("a");
+    if (!replacement) throw new Error("Missing replacement");
+    expect(replacement).not.toBe(previous);
+    previous.toggleSelected();
+    expect(state.isAnchorSelected("a")).toBe(false);
+    replacement.toggleSelected();
+    expect(state.isAnchorSelected("a")).toBe(true);
+  } finally {
+    graph.unmount();
+  }
 });
 
 test("arbitrary anchor types produce finite per-type indexes", () => {

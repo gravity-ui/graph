@@ -16,7 +16,7 @@ class Parent extends Component {
     return this.descriptors;
   }
   public childOrder() {
-    return Array.from(this.__comp.treeNode.children, (node) => node.data);
+    return Array.from(this.walkNode.children, (node) => node.data);
   }
   public syncChildren() {
     this.__updateChildren();
@@ -126,10 +126,10 @@ function countRegistrations(): number {
 class RenderingRoot extends Parent {
   public readonly rendered = jest.fn();
   public childCount(): number {
-    return this.__comp.children.size;
+    return this.__comp.children?.size ?? 0;
   }
   public refresh(): void {
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
   }
   protected render(): void {

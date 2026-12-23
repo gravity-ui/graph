@@ -1,9 +1,11 @@
 import { signal } from "@preact/signals-core";
 
 import { Graph } from "../../../../graph";
-import type { ChildDescriptor } from "../../../../lib/CoreComponent";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import type { TTileRect } from "../../../../lib/culling/TileIndex";
+import type { ComponentProps, TSceneParent } from "../../../../lib/scene/Component";
+import { Component } from "../../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { ECameraScaleLevel } from "../../../../services/camera/cameraScaleEnums";
 import type { TSceneLevel } from "../../../../services/scene/types";
@@ -11,21 +13,18 @@ import { hoveredTag } from "../../../../services/tags/builtinTags";
 import { anchorEntityId } from "../../../../store/anchor/anchorEntityId";
 import { pointer, pointerRoot } from "../../../../test/pointer";
 import type { TRect } from "../../../../utils/types/shapes";
-import type { TGraphComponentProps } from "../../GraphComponent";
 import { Anchor } from "../../anchors";
 import type { TAnchorClass } from "../../anchors";
 import { Block } from "../../blocks/Block";
 import type { TBlock } from "../../blocks/Block";
 import { selectionDrag } from "../../layers/selectionLayer/test/selectionDrag";
-import { SceneComponent } from "../SceneComponent";
-import type { TSceneParent } from "../SceneComponent";
 
 import { Box, TestLayer, boxSource, frames } from "./utils/sceneTestKit";
 
-type TPinProps = TGraphComponentProps & { id: string; inner?: ChildDescriptor[] };
+type TPinProps = ComponentProps & { id: string; inner?: ChildDescriptor[] };
 
 /** A child of its box: a radius-4 dot at (100, 10) in the box's frame, on the schematic level only. */
-class Pin extends SceneComponent<TPinProps> {
+class Pin extends Component<TPinProps> {
   public static override entityType = "pin";
 
   public override getEntityId(): string {
@@ -107,8 +106,7 @@ class OrphanPin extends Pin {
     return { elementId: "missing", order: 0 };
   }
 
-  protected override willMount(): void {
-    super.willMount();
+  protected override onMount(): void {
     this.setHitBox(96, 6, 104, 14);
   }
 }
@@ -119,7 +117,7 @@ type TMovingState = { readonly level: TSceneLevel };
 const dotLevel = signal<TSceneLevel>("schematic");
 
 /** A pin whose dot (the `Pin` dot, at the same place) is drawn on the level `dotLevel` names: its bounds stay. */
-class MovingPin extends SceneComponent<TPinProps, TMovingState> {
+class MovingPin extends Component<TPinProps, TMovingState> {
   public static override entityType = "pin";
 
   public override getEntityId(): string {
@@ -128,8 +126,7 @@ class MovingPin extends SceneComponent<TPinProps, TMovingState> {
 
   public override state = { level: dotLevel.peek() };
 
-  protected override willMount(): void {
-    super.willMount();
+  protected override onMount(): void {
     this.subscribeSignal(dotLevel, (level) => {
       if (this.getState().level !== level) this.setState({ level });
     });
@@ -667,7 +664,7 @@ describe("hit levels of anchors", () => {
   };
   const state = (id: string): ReturnType<Graph["rootStore"]["blocksList"]["getBlockState"]> =>
     graph.rootStore.blocksList.getBlockState(id);
-  const out = (id: string): Anchor | undefined => state(id)?.getAnchorById("out")?.getViewComponent();
+  const out = (id: string): Anchor | undefined => state(id)?.getViewComponent()?.getAnchor("out");
 
   beforeEach(() => {
     const root = pointerRoot();
@@ -741,7 +738,7 @@ describe("hit levels of anchors", () => {
     expect(busEntered.length === 1 && busEntered[0] === block).toBe(true);
     expect(graph.scene.tags.peekOf("anchor", anchorEntityId("plain", "out")).has(hoveredTag)).toBe(false);
     expect(targets.length === 2 && targets.every((target) => target === block)).toBe(true);
-    expect(state("plain")?.getAnchorById("out")?.$selected.value).toBe(false);
+    expect(state("plain")?.isAnchorSelected("out")).toBe(false);
     const rect = { x: 290, y: 178, width: 20, height: 20 };
     expect(graph.getElementsOverRect(rect, [Anchor])).toEqual([]);
     expect(graph.getElementsInViewport([Anchor]).includes(anchor as Anchor)).toBe(false);
@@ -776,7 +773,7 @@ describe("hit levels of anchors", () => {
     // Four anchors of one class, each with its own hit box from its port.
     for (const id of ["l1", "l2"]) {
       for (const anchorId of ["in", "out"]) {
-        expect(state(id)?.getAnchorById(anchorId)?.getViewComponent() instanceof LooklessAnchor).toBe(true);
+        expect(state(id)?.getViewComponent()?.getAnchor(anchorId) instanceof LooklessAnchor).toBe(true);
       }
     }
     const warnings = warn.mock.calls.filter(([message]) => String(message).includes("hitLevels"));

@@ -1,7 +1,7 @@
-import { Signal, computed, signal } from "@preact/signals-core";
+import { Signal, batch, computed, effect, signal, untracked } from "@preact/signals-core";
 import isPlainObject from "lodash/isPlainObject";
 
-import { Component } from "../../../lib";
+import { Component } from "../../../lib/scene/Component";
 import { TPoint } from "../../../utils/types/shapes";
 
 function isPlainRecord(value: unknown): value is Record<PropertyKey, unknown> {
@@ -31,6 +31,45 @@ export type TPort<T = unknown> = {
   meta?: T;
 };
 
+/** @internal Only the anchor displaying this port needs a direct invalidation. */
+export const portChanged = Symbol("portChanged");
+
+export type PortChange = "state" | "point" | "meta" | "ownership";
+
+interface PortListener {
+  [portChanged](signal: Signal<TPort>, change: PortChange): void;
+}
+
+function listensToPort(owner?: Component): owner is Component & PortListener {
+  return Boolean(owner && portChanged in owner);
+}
+
+/**
+ * Keep the public writable signal, including writes that bypass updatePort(). Only a mounted
+ * anchor needs a recipient. A retained signal must not keep the former owner or port alive.
+ */
+class PortSignal<T> extends Signal<TPort<T>> {
+  public declare listener?: PortListener;
+
+  public override get value(): TPort<T> {
+    return super.value;
+  }
+
+  public override set value(next: TPort<T>) {
+    const listener = this.listener;
+    if (!listener) {
+      super.value = next;
+      return;
+    }
+    const previous = this.peek();
+    if (previous === next) return;
+    batch(() => {
+      super.value = next;
+      untracked(() => listener[portChanged](this, Object.is(previous.meta, next.meta) ? "state" : "meta"));
+    });
+  }
+}
+
 /**
  * PortState - Reactive state container for a connection port
  *
@@ -59,6 +98,7 @@ export class PortState<T = unknown> {
   private $delegate = signal<PortState | undefined>(undefined);
 
   private savedPoint: TPoint | undefined;
+  private declare stopPoint?: () => void;
 
   /**
    * Set of references observing this port's changes
@@ -137,11 +177,49 @@ export class PortState<T = unknown> {
   }
 
   constructor(port: TPort<T>) {
-    this.$state = signal({ ...port });
+    this.$state = new PortSignal<T>({ ...port });
     // Initialize owner if component was provided in the constructor
     if (port.component) {
       this.owner = port.component;
+      this.watchOwner();
     }
+  }
+
+  private watchOwner(reattach = false): void {
+    if (this.stopPoint) {
+      this.stopPoint();
+      this.stopPoint = undefined;
+    }
+    const state = this.$state;
+    const owner = listensToPort(this.owner) ? this.owner : undefined;
+    if (state instanceof PortSignal && state.listener !== owner) state.listener = owner;
+    if (!owner) return;
+    // A live anchor regaining this port may have missed metadata writes while detached.
+    if (reattach && owner.isMounted()) owner[portChanged](state, "ownership");
+    if (state instanceof PortSignal) {
+      if (this.$delegate.peek()) {
+        // Follow the computed chain, so a retarget with equal coordinates switches dependencies too.
+        this.stopPoint = this.$point.subscribe(() => owner[portChanged](state, "point"));
+      }
+    } else {
+      // A caller-supplied Signal installed before attachment has no direct delivery in its setter.
+      let meta = state.peek().meta;
+      this.stopPoint = effect(() => {
+        this.getPoint();
+        const current = state.value.meta;
+        const changed = !Object.is(current, meta);
+        meta = current;
+        untracked(() => owner[portChanged](state, changed ? "meta" : "point"));
+      });
+    }
+  }
+
+  private changeOwner(owner: Component | undefined): void {
+    const previous = this.owner;
+    if (previous === owner) return;
+    this.owner = owner;
+    this.watchOwner(true);
+    if (listensToPort(previous) && previous.isMounted()) previous[portChanged](this.$state, "ownership");
   }
 
   /**
@@ -150,16 +228,20 @@ export class PortState<T = unknown> {
    * @returns void
    */
   public setOwner(owner: Component): void {
-    this.owner = owner;
-    this.updatePort({ component: owner, lookup: false });
+    batch(() => {
+      this.changeOwner(owner);
+      this.updatePort({ component: owner, lookup: false });
+    });
   }
 
   /**
    * Remove the current owner from this port
    */
   public removeOwner(): void {
-    this.owner = undefined;
-    this.updatePort({ component: undefined, lookup: true });
+    batch(() => {
+      this.changeOwner(undefined);
+      this.updatePort({ component: undefined, lookup: true });
+    });
   }
 
   /**
@@ -210,8 +292,12 @@ export class PortState<T = unknown> {
    * @param target The port to mirror
    */
   public delegate(target: PortState): void {
-    this.savedPoint = { x: this.$state.value.x, y: this.$state.value.y };
-    this.$delegate.value = target;
+    const first = !this.$delegate.peek();
+    if (first) this.savedPoint = { x: this.$state.value.x, y: this.$state.value.y };
+    batch(() => {
+      this.$delegate.value = target;
+      if (first) this.watchOwner();
+    });
   }
 
   /**
@@ -220,11 +306,13 @@ export class PortState<T = unknown> {
    * Otherwise, the position from before delegation is restored.
    */
   public undelegate(): void {
-    this.$delegate.value = undefined;
-    if (this.savedPoint) {
-      this.updatePort({ x: this.savedPoint.x, y: this.savedPoint.y });
+    batch(() => {
+      const saved = this.savedPoint;
       this.savedPoint = undefined;
-    }
+      this.$delegate.value = undefined;
+      this.watchOwner();
+      if (saved) this.updatePort(saved);
+    });
   }
 
   /**
@@ -248,6 +336,23 @@ export class PortState<T = unknown> {
       ...("meta" in port ? { meta } : {}),
       id: this.id,
     };
+  }
+
+  /** @internal Remove hooks installed by an anchor that is going away, preserving later client writes. */
+  public restoreMountMeta(previous: unknown, mounted: unknown): void {
+    const current = this.$state.peek();
+    if (current.meta === mounted) {
+      this.$state.value = { ...current, meta: previous as T };
+    } else if (isPlainRecord(mounted) && isPlainRecord(current.meta)) {
+      const next = { ...current.meta };
+      for (const key of Reflect.ownKeys(mounted)) {
+        if (!Object.is(Reflect.get(current.meta, key), mounted[key])) continue;
+        if (isPlainRecord(previous) && Object.prototype.hasOwnProperty.call(previous, key)) {
+          Reflect.set(next, key, previous[key]);
+        } else Reflect.deleteProperty(next, key);
+      }
+      this.$state.value = { ...current, meta: next };
+    }
   }
 
   /**

@@ -75,6 +75,10 @@ export class TagStore {
    */
   private readonly strays = new Map<string, Set<Signal<TTagSet>>>();
 
+  private readonly watched = new WeakSet<Signal<TTagSet>>();
+
+  private readonly observers = new Map<(keys: readonly string[]) => void, (key: string) => boolean>();
+
   private readonly bound = new Map<TTag<unknown>, () => void>();
 
   constructor() {
@@ -179,6 +183,47 @@ export class TagStore {
     return entry;
   }
 
+  /** @internal One subscription for all scene records. Publish each address once per signals batch. */
+  public subscribeChanges(
+    update: (key: string, tags: TTagSet) => void,
+    hasBinding: (key: string) => boolean
+  ): () => void {
+    const changed = signal(0);
+    let pending = new Set<string>();
+    const enqueue = (keys: readonly string[]) => {
+      for (const key of keys) pending.add(key);
+      changed.value = changed.peek() + 1;
+    };
+    const stop = changed.subscribe(() => {
+      if (!pending.size) return;
+      // Writes from a rule or store observer belong to the next pass, even for the same key.
+      const keys = pending;
+      pending = new Set();
+      let failure: { error: unknown } | undefined;
+      for (const key of keys) {
+        try {
+          update(key, this.entityTags.get(key) ?? EMPTY_TAGS);
+        } catch (error) {
+          // As with separate effects, a throwing rule must not starve other records.
+          failure ??= { error };
+        }
+      }
+      if (failure) throw failure.error;
+    });
+    this.observers.set(enqueue, hasBinding);
+    return () => {
+      this.observers.delete(enqueue);
+      stop();
+    };
+  }
+
+  /** @internal A scene binding used to watch $of itself. Keep a requested signal current for
+   * the same lifetime, then release it unless an external subscriber still needs it. */
+  public releaseBinding(key: string): void {
+    const entry = this.signals.get(key);
+    if (entry && !this.watched.has(entry)) this.unwatch(key, entry);
+  }
+
   /** The entity's tags now, without creating or tracking a signal. */
   public peekOf(type: TEntityType, id: TEntityId): TTagSet {
     return this.tagsOf(entityKey(type, id));
@@ -195,6 +240,7 @@ export class TagStore {
    * one meanwhile, and catches up with the tags written while it was released. The subscriber has not read it yet.
    */
   private watch(key: string, entry: Signal<TTagSet>): void {
+    this.watched.add(entry);
     const current = this.signals.get(key);
     if (current === entry) return;
     if (current === undefined) {
@@ -210,8 +256,10 @@ export class TagStore {
 
   /** A signal lost its last subscriber: the store releases it, and a stray of the entity takes its place. */
   private unwatch(key: string, entry: Signal<TTagSet>): void {
+    this.watched.delete(entry);
     const strays = this.strays.get(key);
     if (this.signals.get(key) === entry) {
+      for (const hasBinding of this.observers.values()) if (hasBinding(key)) return;
       this.signals.delete(key);
       const next = strays?.values().next().value;
       if (strays && next) {
@@ -274,6 +322,7 @@ export class TagStore {
         if (entry) entry.value = value;
         if (strays) for (const stray of strays) stray.value = value;
       }
+      for (const enqueue of this.observers.keys()) enqueue(changed);
     });
   }
 }

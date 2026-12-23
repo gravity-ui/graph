@@ -1,25 +1,28 @@
-import { Component, CoreComponent, type ChildDescriptor } from "@gravity-ui/graph";
+import { Component, Scene, type ChildDescriptor } from "@gravity-ui/graph";
 
 class Label extends Component<{ label: string }> {
   getLabel() { return this.props.label.toUpperCase(); }
 }
 class NoProps extends Component { constructor() { super({}); } }
 class Defaults extends Component<{ label: string }> {
-  constructor(props = { label: "default" }, parent?: CoreComponent) { super(props, parent); }
+  constructor(props = { label: "default" }, parent?: Component) { super(props, parent); }
 }
 class DefaultsWithRequiredParent extends Component<{ label: string }> {
-  constructor(props = { label: "default" }, parent: CoreComponent) { super(props, parent); }
+  constructor(props = { label: "default" }, parent: Component) { super(props, parent); }
 }
 // Compile-only contracts in both strict and non-strict consumers.
 function factoryContracts() {
-  Label.create({ label: "checked" });
-  Component.mount(Label, { label: "checked" }).getLabel();
+  const scene = new Scene();
+  Label.create({ label: "checked" }, { key: "name", lod: ["schematic", "detailed"] });
+  // @ts-expect-error Only scene levels are valid.
+  Label.create({ label: "checked" }, { lod: ["close"] });
+  scene.mount(Label.create({ label: "checked" })).getLabel();
   // @ts-expect-error A required constructor argument remains required without strictNullChecks.
   Label.create();
-  // @ts-expect-error mount must also require the constructor props in non-strict consumers.
-  Component.mount(Label);
-  NoProps.create(); Component.mount(NoProps);
-  Defaults.create(); Component.mount(Defaults);
+  // @ts-expect-error mount takes a validated descriptor in both strict and non-strict consumers.
+  scene.mount(Label);
+  NoProps.create(); scene.mount(NoProps.create());
+  Defaults.create(); scene.mount(Defaults.create());
   // A default before a required parent is not an optional tuple element in published non-strict declarations.
   DefaultsWithRequiredParent.create(undefined);
   // @ts-expect-error Pass undefined explicitly when a later constructor parameter is required.

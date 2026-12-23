@@ -1,7 +1,7 @@
 import { computed, signal } from "@preact/signals-core";
 import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
-import { GraphComponent } from "../../components/canvas/GraphComponent";
+import { Component } from "../../lib/scene/Component";
 
 import type { SelectionService } from "./SelectionService";
 import { ESelectionStrategy, ISelectionBucket, TSelectionDiff, TSelectionEntity, TSelectionEntityId } from "./types";
@@ -9,7 +9,7 @@ import { ESelectionStrategy, ISelectionBucket, TSelectionDiff, TSelectionEntity,
 /**
  * @abstract
  * @template IDType The type of the unique identifier for the entities managed by this bucket (e.g., `string`, `number`).
- * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (GraphComponent or IEntityWithComponent).
+ * @template TEntity The type of the entity that IDs resolve to. Must extend TSelectionEntity (Component or IEntityWithComponent).
  *
  * Base class for selection buckets.
  *
@@ -62,13 +62,13 @@ export abstract class BaseSelectionBucket<
   });
 
   /**
-   * Computed signal that resolves selected entities to their GraphComponent views.
+   * Computed signal that resolves selected entities to their Component views.
    * Works with entities that:
-   * - Are GraphComponent instances themselves
+   * - Are Component instances themselves
    * - Implement IEntityWithComponent interface (have getViewComponent() method)
    * Returns an empty array if entities cannot be resolved to components.
    */
-  public readonly $selectedComponents: ReadonlySignal<GraphComponent[]> = computed(() => {
+  public readonly $selectedComponents: ReadonlySignal<Component[]> = computed(() => {
     const entities = this.$selectedEntities.value;
     if (entities.length === 0) {
       return [];
@@ -76,14 +76,14 @@ export abstract class BaseSelectionBucket<
 
     return entities
       .map((entity) => {
-        if (entity instanceof GraphComponent) return entity;
+        if (entity instanceof Component) return entity;
         if ("getViewComponent" in entity && typeof entity.getViewComponent === "function") {
           const component: unknown = entity.getViewComponent();
-          return component instanceof GraphComponent ? component : undefined;
+          return component instanceof Component ? component : undefined;
         }
         return undefined;
       })
-      .filter((component): component is GraphComponent => component !== undefined);
+      .filter((component): component is Component => component !== undefined);
   });
 
   protected manager?: SelectionService;
@@ -97,7 +97,7 @@ export abstract class BaseSelectionBucket<
       const result = defaultAction();
       return result ?? true;
     },
-    public isRelatedElement?: (element: GraphComponent) => boolean,
+    public isRelatedElement?: (element: Component) => boolean,
     protected resolver?: (ids: IDType[]) => TEntity[]
   ) {}
 

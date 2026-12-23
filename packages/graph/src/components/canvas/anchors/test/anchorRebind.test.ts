@@ -1,19 +1,13 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
 import { hoveredTag, selectedTag } from "../../../../services/tags/builtinTags";
-import type { AnchorState } from "../../../../store/anchor/Anchor";
 import { anchorEntityId } from "../../../../store/anchor/anchorEntityId";
 import { createAnchorPortId } from "../../../../store/connection/port/utils";
 import { ECanDrag } from "../../../../store/settings";
 import { pointer, pointerRoot } from "../../../../test/pointer";
 import type { TBlock } from "../../blocks/Block";
 import { Anchor } from "../index";
-import type { TAnchor, TAnchorProps } from "../index";
-
-/**
- * A block removed from the store and added back with the same id before a frame keeps its component and its
- * anchor components (keyed by id), but the store made new anchor states. A retained anchor rebinds to the new state.
- */
+import type { TAnchor } from "../index";
 
 /** Schematic (0.225 to 0.7): stock anchors are created and hit. */
 const NEAR = 0.5;
@@ -39,7 +33,7 @@ function frames(count = 6): void {
   for (let i = 0; i < count; i++) globalScheduler.performUpdate();
 }
 
-describe("a retained anchor rebinds to the new anchor state of a block added back in the same frame", () => {
+describe("anchors follow the lifetime of the owner and of each local id", () => {
   let graph: Graph;
 
   /** Blocks a (x 100..300, anchors in at (100, 188) and out at (300, 188)) and b (x 600..800, out at (800, 188)). */
@@ -61,14 +55,15 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     frames();
   }
 
-  const stateOf = (blockId: string, anchorId: string): AnchorState => {
-    const state = graph.rootStore.blocksList.getBlockState(blockId)?.getAnchorById(anchorId);
-    if (!state) throw new Error(`no anchor state ${blockId}/${anchorId}`);
+  const stateOf = (blockId: string) => {
+    const state = graph.blocks.getBlockState(blockId);
+    if (!state) throw new Error("Missing block");
     return state;
   };
+  const selected = () => graph.scene.tags.peekOf("anchor", anchorEntityId("a", "out")).has(selectedTag);
   const viewOf = (blockId: string, anchorId: string): Anchor => {
-    const view = stateOf(blockId, anchorId).getViewComponent();
-    if (!(view instanceof Anchor)) throw new Error(`no anchor component ${blockId}/${anchorId}`);
+    const view = stateOf(blockId).getViewComponent()?.getAnchor(anchorId);
+    if (!view) throw new Error("Missing anchor");
     return view;
   };
   /** Removes block a and adds it back with the same id and these anchors, with no frame in between. */
@@ -84,44 +79,47 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     jest.restoreAllMocks();
   });
 
-  it("binds the kept component to the new state and unbinds the old one", () => {
+  it("retires the old instance before the next commit and binds the replacement", () => {
     start();
-    const oldState = stateOf("a", "out");
+    const oldState = stateOf("a");
     const component = viewOf("a", "out");
     readd([IN, OUT]);
+    expect(component.isEntityAvailable()).toBe(false);
+    expect(component.getEntityBinding()).toBeUndefined();
     frames();
-    const newState = stateOf("a", "out");
-    expect(newState).not.toBe(oldState);
-    expect(component.isMounted()).toBe(true);
-    expect(component.connectedState === newState).toBe(true);
-    expect(newState.getViewComponent() === component).toBe(true);
+    const next = stateOf("a");
+    const current = viewOf("a", "out");
+    expect(next).not.toBe(oldState);
+    expect(component.isMounted()).toBe(false);
     expect(oldState.getViewComponent()).toBeUndefined();
-    // The old state keeps no reference to the live component.
-    expect((oldState as unknown as { anchorView?: Anchor }).anchorView).toBeUndefined();
-    expect(component.isEntityAvailable()).toBe(true);
-    expect(component.getEntityId()).toBe(anchorEntityId("a", "out"));
+    expect(current).not.toBe(component);
+    expect(current.getBlockState()).toBe(next);
+    expect(current.isEntityAvailable()).toBe(true);
+    expect(current.getEntityId()).toBe(anchorEntityId("a", "out"));
   });
 
-  it("rebinds after a setEntities that replaces the block, and after its anchor left the list and came back", () => {
+  it("replaces instances after setEntities and after an id left and came back before a frame", () => {
     start();
     const component = viewOf("a", "out");
     graph.setEntities({ blocks: [], connections: [] });
     graph.setEntities({ blocks: [block("a", 100, [IN, OUT])], connections: [] });
     frames();
-    expect(component.connectedState === stateOf("a", "out")).toBe(true);
-    expect(stateOf("a", "out").getViewComponent() === component).toBe(true);
-    // The same block state, a new state of the anchor's id: the anchor left the list and came back before a frame.
-    const before = stateOf("a", "out");
+    const owner = stateOf("a");
+    const before = viewOf("a", "out");
+    expect(component.isMounted()).toBe(false);
+    expect(before).not.toBe(component);
+    expect(before.getBlockState()).toBe(owner);
     graph.api.updateBlock({ id: "a", anchors: [IN] });
     graph.api.updateBlock({ id: "a", anchors: [IN, OUT] });
+    expect(before.isEntityAvailable()).toBe(false);
+    expect(owner.getViewComponent()?.getAnchor("out")).toBeUndefined();
     frames();
-    expect(stateOf("a", "out") === before).toBe(false);
-    expect(component.isMounted()).toBe(true);
-    expect(component.connectedState === stateOf("a", "out")).toBe(true);
-    expect(before.getViewComponent()).toBeUndefined();
-    expect(component.isEntityAvailable()).toBe(true);
-    // It still owns its port: the block reclaimed it while the anchor was out of the list.
-    expect(component.getPorts()[0]?.owner === component).toBe(true);
+    const current = viewOf("a", "out");
+    expect(before.isMounted()).toBe(false);
+    expect(current).not.toBe(before);
+    expect(current.getBlockState()).toBe(owner);
+    expect(current.isEntityAvailable()).toBe(true);
+    expect(current.getPorts()[0]?.owner).toBe(current);
   });
 
   // `$sourceBlock`, `$targetBlock` and `$hidden` follow the endpoint component's state binding.
@@ -137,15 +135,17 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     readd([IN, OUT]);
     frames();
     const newBlockState = graph.rootStore.blocksList.getBlockState("a");
-    expect(blockView !== undefined && newBlockState?.getViewComponent() === blockView).toBe(true);
-    expect(blockView?.connectedState === newBlockState).toBe(true);
+    const next = newBlockState?.getViewComponent();
+    expect(next).not.toBe(blockView);
+    expect(blockView?.isMounted()).toBe(false);
+    expect(next?.connectedState).toBe(newBlockState);
     expect(oldBlockState?.getViewComponent()).toBeUndefined();
     expect(connection?.$targetBlock.value === newBlockState).toBe(true);
     // A move keeps it: the port's own state changes, the binding does not.
     graph.api.updateBlock({ id: "a", x: 150 });
     frames();
     expect(connection?.$targetBlock.value === newBlockState).toBe(true);
-    expect(connection?.$targetBlock.value?.getViewComponent() === blockView).toBe(true);
+    expect(connection?.$targetBlock.value?.getViewComponent()).toBe(next);
     stop?.();
   });
 
@@ -169,24 +169,30 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     expect(blockView?.getPorts().some((each) => each.id === createAnchorPortId("a", "in"))).toBe(false);
   });
 
-  it("uses the new state and its selection tag without mirroring it on the stock anchor", () => {
+  it("exposes only the selected replacement and ignores a retired view's selection request", () => {
     start();
-    const component = viewOf("a", "out");
+    const old = viewOf("a", "out");
     readd([IN, OUT]);
     frames();
-    const setState = jest.spyOn(component as unknown as { setState(state: object): void }, "setState");
-    graph.rootStore.blocksList.setAnchorSelection("a", "out", true);
+    const current = viewOf("a", "out");
+    const local = current.state;
+    graph.blocks.setAnchorSelection("a", "out", true);
     frames();
-    expect(component.state).not.toHaveProperty("selected");
-    expect(component.connectedState.$selected.peek()).toBe(true);
-    expect(setState.mock.calls.filter(([state]) => "selected" in state)).toHaveLength(0);
+    expect(selected()).toBe(true);
+    expect(graph.selectionService.$selectedComponents.value).toHaveLength(1);
+    expect(graph.selectionService.$selectedComponents.value[0]).toBe(current);
+    old.toggleSelected();
+    frames();
+    expect(selected()).toBe(true);
+    expect(current.state).toBe(local);
+    expect("selected" in local).toBe(false);
   });
 
   it("toggles the new state's selection on a click through GraphLayer", () => {
     start();
-    const component = viewOf("a", "out");
     readd([IN, OUT]);
     frames();
+    const component = viewOf("a", "out");
     const at = client(300, 188);
     pointer(graph, "pointermove", at);
     graph.scheduler.performUpdate();
@@ -198,18 +204,17 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
       frames();
     };
     click();
-    expect(stateOf("a", "out").$selected.value).toBe(true);
-    expect(graph.scene.tags.peekOf("anchor", component.getEntityId()).has(selectedTag)).toBe(true);
+    expect(stateOf("a").isAnchorSelected("out")).toBe(true);
+    expect(selected()).toBe(true);
     click();
-    expect(stateOf("a", "out").$selected.value).toBe(false);
-    expect(graph.scene.tags.peekOf("anchor", component.getEntityId()).has(selectedTag)).toBe(false);
+    expect(stateOf("a").isAnchorSelected("out")).toBe(false);
   });
 
   it("accepts a drag that starts on it, and the drag moves the new block state", () => {
     start();
-    const component = viewOf("a", "out");
     readd([IN, OUT]);
     frames();
+    const component = viewOf("a", "out");
     pointer(graph, "pointermove", client(300, 188));
     graph.scheduler.performUpdate();
     expect(graph.input.$hoveredComponent.value === component).toBe(true);
@@ -225,43 +230,39 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     expect(graph.rootStore.blocksList.getBlockState("a")?.x).toBe(120);
   });
 
-  it("keeps an unchanged anchor's state: a reconcile that finds the same state rebinds nothing", () => {
+  it("keeps an unchanged owner and id bound through an update of its anchor data", () => {
     start();
-    const otherState = stateOf("b", "out");
+    const otherState = stateOf("b");
     const other = viewOf("b", "out");
-    const setView = jest.spyOn(otherState, "setViewComponent");
-    const unsetView = jest.spyOn(otherState, "unsetViewComponent");
-    const propsChanged = jest.spyOn(other as unknown as { propsChanged(props: TAnchorProps): void }, "propsChanged");
+    const bind = jest.spyOn(otherState, "bindAnchorView");
+    const unbind = jest.spyOn(otherState, "unbindAnchorView");
     readd([IN, OUT]);
-    // The same anchor list again: block b reconciles its anchors, and the store keeps their states.
-    graph.api.updateBlock({ id: "b", anchors: [{ id: "out", blockId: "b", type: "OUT" }] });
+    graph.api.updateBlock({ id: "b", anchors: [{ id: "out", blockId: "b", type: "OUT", index: 3 }] });
     frames();
-    expect(propsChanged).toHaveBeenCalled();
-    expect(stateOf("b", "out") === otherState).toBe(true);
-    expect(other.connectedState === otherState).toBe(true);
-    expect(otherState.getViewComponent() === other).toBe(true);
-    expect(setView).not.toHaveBeenCalled();
-    expect(unsetView).not.toHaveBeenCalled();
+    expect(stateOf("b")).toBe(otherState);
+    expect(viewOf("b", "out")).toBe(other);
+    expect(other.getBlockState()).toBe(otherState);
+    expect(other.model.index).toBe(3);
+    expect(bind).not.toHaveBeenCalled();
+    expect(unbind).not.toHaveBeenCalled();
   });
 
-  it("rebinds the kept anchors by id when the anchor list changed: one removed, one added", () => {
+  it("retains the unchanged anchor of a live owner when one id is removed and another added", () => {
     start();
-    const removedState = stateOf("a", "in");
     const removed = viewOf("a", "in");
     const kept = viewOf("a", "out");
-    readd([OUT, EXTRA]);
+    graph.api.updateBlock({ id: "a", anchors: [OUT, EXTRA] });
     frames();
     expect(removed.isMounted()).toBe(false);
-    expect(removedState.getViewComponent()).toBeUndefined();
-    expect(stateOf("a", "out").getViewComponent() === kept).toBe(true);
-    expect(kept.connectedState === stateOf("a", "out")).toBe(true);
+    expect(stateOf("a").getViewComponent()?.getAnchor("in")).toBeUndefined();
+    expect(viewOf("a", "out")).toBe(kept);
+    expect(kept.getBlockState()).toBe(stateOf("a"));
     const added = viewOf("a", "extra");
-    expect(added === removed).toBe(false);
-    expect(added.connectedState === stateOf("a", "extra")).toBe(true);
+    expect(added).not.toBe(removed);
+    expect(added.getBlockState()).toBe(stateOf("a"));
     expect(kept.isEntityAvailable() && added.isEntityAvailable()).toBe(true);
-    // Both are hit where they are: out at (300, 188), and extra, now the block's only IN anchor, where in was.
-    expect(graph.getElementOverPoint({ x: 300, y: 188 }) === kept).toBe(true);
-    expect(graph.getElementOverPoint({ x: 100, y: 188 }) === added).toBe(true);
+    expect(graph.getElementOverPoint({ x: 300, y: 188 })).toBe(kept);
+    expect(graph.getElementOverPoint({ x: 100, y: 188 })).toBe(added);
   });
 
   it("gives the ports of the anchors it drops back to the block, as for an anchor list change", () => {
@@ -280,7 +281,7 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     expect(port?.lookup).toBe(false);
   });
 
-  it("keeps the hover tag on the anchor's entity and asks for no retarget of its own", () => {
+  it("retargets a stationary pointer to a new instance of the same entity", () => {
     start();
     const component = viewOf("a", "out");
     pointer(graph, "pointermove", client(300, 188));
@@ -288,12 +289,11 @@ describe("a retained anchor rebinds to the new anchor state of a block added bac
     expect(graph.input.$hoveredComponent.value === component).toBe(true);
     const tagged = (): boolean => graph.scene.tags.peekOf("anchor", anchorEntityId("a", "out")).has(hoveredTag);
     expect(tagged()).toBe(true);
-    const queries = jest.spyOn(graph, "getElementOverPoint");
+
     readd([IN, OUT]);
     frames();
-    // Same place, same component: the target and its tag stay, and nothing finds the target again.
-    expect(queries).not.toHaveBeenCalled();
-    expect(graph.input.$hoveredComponent.value === component).toBe(true);
+    expect(component.isMounted()).toBe(false);
+    expect(graph.input.$hoveredComponent.value === viewOf("a", "out")).toBe(true);
     expect(tagged()).toBe(true);
     // The pointer leaves: the tag goes from the same entity.
     pointer(graph, "pointermove", client(500, 500));

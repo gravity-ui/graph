@@ -1,42 +1,49 @@
 import { computed } from "@preact/signals-core";
 import type { ReadonlySignal } from "@preact/signals-core";
-import cloneDeep from "lodash/cloneDeep";
 import isObject from "lodash/isObject";
 
 import type { Graph } from "../../../graph";
-import { Component } from "../../../lib/Component";
-import { CoreComponent } from "../../../lib/CoreComponent";
-import type { ChildDescriptor } from "../../../lib/CoreComponent";
 import type { TTileRect } from "../../../lib/culling/TileIndex";
-import { isOnLevel, unionLevelMasks } from "../../../lib/scene/levels";
+import { Component, isWithinComponent, pointerTargetAfter } from "../../../lib/scene/Component";
+import type { ChildInputs, ComponentDispatchEvent, ComponentProps } from "../../../lib/scene/Component";
+import { GraphComponent } from "../../../lib/scene/GraphComponent";
+import type { ChildDescriptor } from "../../../lib/scene/descriptors";
+import { isOnLevel, levelMaskOf, levelsOf, unionLevelMasks } from "../../../lib/scene/levels";
+import {
+  arrange,
+  describeChildren,
+  identity,
+  placement,
+  readModel,
+  refreshEnvironment,
+  releaseModel,
+} from "../../../lib/scene/lifecycle";
 import type { TScenePrimitive } from "../../../lib/scene/types";
 import { DragContext, DragDiff } from "../../../services/drag";
+import { observesEvent } from "../../../services/events/GraphEventListeners";
 import type { GraphClickEvent } from "../../../services/input/press";
 import type { TSceneLevel } from "../../../services/scene/types";
 import { ESelectionStrategy } from "../../../services/selection";
 import type { TStyleParts } from "../../../services/styles/types";
-import { selectedTag } from "../../../services/tags/builtinTags";
 import { TGraphSettingsConfig } from "../../../store";
 import { EAnchorType } from "../../../store/anchor/Anchor";
-import { BlockState, IS_BLOCK_TYPE, TBlockId } from "../../../store/block/Block";
+import { BlockState, IS_BLOCK_TYPE, LINEAR_ANCHOR_LIMIT, TBlockId } from "../../../store/block/Block";
 import { PortState } from "../../../store/connection/port/Port";
 import { createAnchorPortId, createBlockPointPortId } from "../../../store/connection/port/utils";
+import { ECanDrag } from "../../../store/settings";
 import { HAS_NODE_ENV } from "../../../utils/development";
-import { isAllowDrag, isMetaKeyEvent } from "../../../utils/functions";
+import { isMetaKeyEvent } from "../../../utils/functions";
 import { TPoint, TRect } from "../../../utils/types/shapes";
-import { isWithinComponent, pointerTargetAfter } from "../EventedComponent/EventedComponent";
-import type { ComponentDispatchEvent, EventedComponent } from "../EventedComponent/EventedComponent";
-import { TGraphComponentProps } from "../GraphComponent";
-import { Anchor } from "../anchors";
-import type { TAnchor, TAnchorClass } from "../anchors";
+import { Anchor, BoundAnchor } from "../anchors";
+import type { AnchorDescription, TAnchor, TAnchorClass, TAnchorProps } from "../anchors";
 import { STOCK_ANCHORS, anchorLimitsOf, describeAnchorClasses } from "../anchors/utils/anchorLayout";
 import type { TAnchorLook, TResolvedAnchorClasses } from "../anchors/utils/anchorLayout";
 import { TGraphLayerContext } from "../layers/graphLayer/GraphLayer";
-import { SceneComponent } from "../scene/SceneComponent";
 import { sameComponentInputs, sameInputs, sameSymbolInputs } from "../scene/utils/sceneEquality";
 
 import { warnLegacyMembers } from "./utils/blockWarnings";
 
+export type BlockInputs<M, S> = ChildInputs<S, TBlockProps, M>;
 export type TBlockSettings = {
   /** Phantom blocks are blocks whose dimensions and position
    * are not taken into account when calculating the usable rect.
@@ -64,7 +71,7 @@ export type TBlock<T extends Record<string, unknown> = {}> = {
   meta?: T;
 };
 
-export type TBlockProps = TGraphComponentProps & {
+export type TBlockProps = ComponentProps & {
   id: TBlockId;
   font?: string;
 };
@@ -110,9 +117,6 @@ export type THtmlViewRequest = {
   readonly canvasVisible: boolean;
 };
 
-/** The component holds block data. Query selection with isSelected(). */
-export type TBlockComponentState<T extends TBlock = TBlock> = T;
-
 /** Text, border and threshold constants of the default look. */
 export type TBlockLook = { fontSize: number; padding: number; borderWidth: number; textMinScale: number };
 
@@ -133,23 +137,15 @@ const BADGE_INSET = 16;
 const BADGE_RADIUS = 8;
 const blockConstants = new WeakMap<Graph, ReadonlySignal<TBlockConstants>>();
 
-/** Local geometry is independent of world position. Style-only selection also leaves primitives unchanged. */
-function sameBlockInputs(state: object, next: object): boolean {
-  if (state === next) return true;
-  for (const key in next) {
-    if (key === "x" || key === "y") continue;
-    if (
-      !Object.prototype.hasOwnProperty.call(state, key) ||
-      !Object.is(Reflect.get(state, key), Reflect.get(next, key))
-    )
+/** Local drawings move with their owner. A world-space look can opt into a different predicate. */
+function sameBlockInputs(a: TBlock, b: TBlock): boolean {
+  if (a === b) return true;
+  for (const key in a) {
+    if (key !== "x" && key !== "y" && (!(key in b) || !Object.is(Reflect.get(a, key), Reflect.get(b, key))))
       return false;
   }
-  for (const key in state) {
-    if (!Object.prototype.hasOwnProperty.call(next, key)) {
-      return false;
-    }
-  }
-  return sameSymbolInputs(state, next);
+  for (const key in b) if (!(key in a)) return false;
+  return sameSymbolInputs(a, b);
 }
 
 type TExportPort = {
@@ -191,17 +187,12 @@ function blockConstantsOf(graph: Graph): ReadonlySignal<TBlockConstants> {
  * A retained block. Level methods describe its look, and the theme styles its element for selection, dragging and
  * hover. Anchors are child elements of the block. GraphLayer hosts the component for events, hit tests and drags.
  */
-export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlockProps> extends SceneComponent<
-  Props,
-  TBlockComponentState<T>,
-  TGraphLayerContext
-> {
+export class Block<
+  T extends TBlock = TBlock,
+  Local extends Record<string, unknown> = Record<string, unknown>,
+  Props extends TBlockProps = TBlockProps,
+> extends GraphComponent<Props, Local, TGraphLayerContext, T> {
   public static IS = IS_BLOCK_TYPE;
-
-  /** Opt in when level methods or getAnchorClass depend on isSelected(). Styles already follow selectedTag. */
-  public static readonly selectionAffectsPrimitives: boolean = false;
-
-  /** The entity type of the selection bucket and of tag addresses. */
   public static override entityType = "block";
 
   /**
@@ -217,17 +208,13 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
 
   public declare context: TGraphLayerContext;
 
-  public declare state: TBlockComponentState<T>;
-
   public declare props: Props;
 
   public connectedState: BlockState<T>;
 
-  private connectedStateUnsubscribers: (() => void)[] = [];
+  protected declare lastDragEvent?: PointerEvent;
 
-  protected lastDragEvent?: PointerEvent;
-
-  protected startDragCoords: number[] = [];
+  protected declare startDragCoords?: number[];
 
   /**
    * True when the block is fully hidden by CollapsibleGroup (hitbox removed). The handover (`isRenderDelegated()`:
@@ -236,7 +223,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    */
   private blockHidden = false;
 
-  private defaultLookCache?: TDefaultLook;
+  private declare defaultLookCache?: TDefaultLook;
 
   /**
    * Whether this block has created its anchor components. They are created lazily (user decision, 2026-11-14): once
@@ -249,7 +236,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   private anchorOverflow = 0;
 
   /** Latest successful selection, in anchor order. Stock blocks use the shared STOCK_ANCHORS. */
-  private resolvedAnchorClasses?: TResolvedAnchorClasses;
+  private declare resolvedAnchorClasses?: TResolvedAnchorClasses;
 
   /** Whether block data `getAnchorClass` may read changed since the classes were read. */
   private anchorClassesDirty = true;
@@ -258,7 +245,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   private anchorClassErrorReported = false;
 
   /** The ids of the anchor list last seen, to release the ports of anchors that leave it. */
-  private anchorIds = new Set<string>();
 
   /**
    * Whether this block holds anchor components an export created (`createExportAnchors`) that the lazy rule would not
@@ -267,53 +253,54 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   private exportAnchors = false;
 
   /** The anchor ports' owner and lookup before an export created their components; restored when it drops them. */
-  private exportPorts?: readonly TExportPort[];
+  private declare exportPorts?: readonly TExportPort[];
 
   /** The HTML views holding this block (`delegateRender`), each its own record; created on the first hold. */
-  private htmlViews?: THtmlViewRequest[];
+  private declare htmlViews?: THtmlViewRequest[];
 
   /** Follows `$level` while an HTML view holds the block: a level change re-derives the handover. */
-  private unwatchLevel?: () => void;
+  private declare unwatchLevel?: () => void;
 
   protected currentState(): T {
     return this.connectedState.$state.value;
   }
 
-  /** @internal Anchors are projected from their own signal. */
-  public override clearRemovedData(previous: object, next: object): void {
-    super.clearRemovedData(previous, next, ["anchors"]);
+  /** The current selection is independent of both local state and the last committed model. */
+  public isSelected(): boolean {
+    return this.connectedState.isSelected();
   }
 
-  /**
-   * The React container's order is the dense rank among the blocks shown in HTML, zIndex 0, so graph-react's
-   * `zIndex + order` is the rank. A container that watches it counts the block in, and leaves it out when it stops; the
-   * object stays while the rank does, so other containers do not re-run.
-   */
-  public readonly $viewState: ReadonlySignal<BlockViewState> = this.createViewState();
-
-  constructor(props: Props, parent: Component) {
+  private declare viewState?: ReadonlySignal<BlockViewState>;
+  public get $viewState() {
+    return (this.viewState ??= this.createViewState());
+  }
+  constructor(props: Props, parent?: Component) {
     super(props, parent);
     if (HAS_NODE_ENV && process.env.NODE_ENV !== "production") warnLegacyMembers(this.constructor, Block);
-
     this.connectedState = this.getConnectedState(props.id);
-    this.subscribe(props.id);
+    this.model = this.connectedState.$state.peek();
+    this.connectedState.setViewComponent(this);
   }
-
-  /** @internal */
+  public override [readModel](): T {
+    return this.connectedState.$state.peek();
+  }
   public override getEntityBinding() {
     return this.connectedState;
   }
 
+  public get tags() {
+    return this.graph.scene.tags.peekOf("block", this.model.id);
+  }
   public getEntityId(): TBlockId {
     return this.props.id;
   }
 
   public getGeometry(): TRect {
     return {
-      x: this.state.x,
-      y: this.state.y,
-      width: this.state.width,
-      height: this.state.height,
+      x: this.model.x,
+      y: this.model.y,
+      width: this.model.width,
+      height: this.model.height,
     };
   }
 
@@ -337,98 +324,18 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return blockState as BlockState<T>;
   }
 
-  /** Read the committed selection, including changes made since the last frame. */
-  public isSelected(): boolean {
-    return this.connectedState.isSelected();
+  /** Removed addresses must not resolve to an earlier binding before reconciliation. */
+  private declare removedAnchors?: string[];
+  public noteRemovedAnchor(anchor: TAnchor): void {
+    const { id } = anchor;
+    const old = this.ports.get(createAnchorPortId(this.props.id, id))?.owner;
+    if (old instanceof Anchor) old.detachBinding(anchor);
+    (this.removedAnchors ??= []).push(id);
   }
 
-  /** Only blocks that opt into selection-dependent geometry need to rebuild their levels. */
-  protected selectionChanged(): void {
-    this.anchorClassesDirty = true;
-    this.invalidate();
-  }
-
-  /** A v1 snapshot may carry a stale selected flag. Keep it out of the view without changing the input. */
-  private viewData(): T {
-    const data = this.connectedState.$state.value;
-    if (!("selected" in data)) return data;
-    const copy = { ...data };
-    Reflect.deleteProperty(copy, "selected");
-    return copy;
-  }
-
-  protected subscribe(id: TBlockId): void {
-    this.connectedStateUnsubscribers.forEach((unsub) => unsub());
-    this.connectedStateUnsubscribers = [];
-
-    const previous = this.connectedState;
-    this.connectedState = this.getConnectedState(id);
-    if (previous !== this.connectedState) {
-      // Queued edits belong to the old block, including edits that have never reached this.state.
-      this.__data.nextState = undefined;
-      this.__data.removedStateKeys = undefined;
-    }
-    // The ids of another block's state must not be compared with the new list (the first emission below). Those of
-    // the same block's last list are: the ports of the anchors a re-add left out are released, as for a list change.
-    if (previous.$state.peek().id !== id) {
-      this.anchorIds = new Set(this.connectedState.$anchors.peek().map((anchor) => anchor.id));
-    }
-    this.state = cloneDeep(this.viewData());
-    // `connectedState` is assigned first: the connections' endpoint computeds (`ConnectionState.$sourceBlock`,
-    // `$targetBlock`, `$hidden`) read a block's state through this component and depend on the bound state's view, so
-    // the writes below make them read the new state.
-    this.connectedState.setViewComponent(this);
-    if (previous !== this.connectedState) {
-      // A rebind (the block was removed and added back with its id in one frame): the old state names nothing, and
-      // the new state's hidden value applies, `false` included, as for a new component. A hide requested on the new
-      // state before this bind was applied by `setViewComponent`.
-      this.lastDragEvent = undefined;
-      this.startDragCoords = [];
-      this.invalidate();
-      this.unbindConnectedState(previous);
-      const hidden = this.connectedState.$hidden.peek();
-      if (hidden !== this.blockHidden) this.setHiddenBlock(hidden);
-    }
-    this.connectedStateUnsubscribers = [
-      this.connectedState.$anchors.subscribe((anchors) => {
-        this.setState({
-          anchors: this.connectedState.$anchors.value,
-        });
-        this.releaseRemovedAnchorPorts(anchors);
-        // A new anchor list is created lazily again: in this update while the block is in view at a level that draws
-        // anchors (the kept components are reconciled by key), else once the camera shows it there.
-        this.anchorsCreated = false;
-        this.anchorClassesDirty = true;
-        this.shouldUpdateChildren = true;
-      }),
-      this.connectedState.$state.subscribe(() => {
-        this.setState({
-          ...this.viewData(),
-          anchors: this.connectedState.$anchors.value,
-        });
-        this.updateHitBox(this.connectedState.$geometry.value);
-        if (!this.blockHidden) {
-          this.updatePortPositions();
-        }
-      }),
-    ];
-
-    if ((this.constructor as typeof Block).selectionAffectsPrimitives) {
-      // Watch this entity only. Other tags (e.g. hover) do not change the result of the computed.
-      const tags = this.context.graph.scene.tags.$of("block", id);
-      const selected = computed(() => tags.value.has(selectedTag));
-      this.connectedStateUnsubscribers.push(
-        selected.subscribe(() => {
-          if (!this.firstIterate) this.selectionChanged();
-        })
-      );
-    }
-  }
-
-  /** Sets `lookup` on the anchor ports this block owns: `true` hides their connections (`useBlocksAnchors` off). */
   private setAnchorPortsLookup(lookup: boolean): void {
     this.connectedState.$anchors.peek().forEach((anchor) => {
-      const port = this.ports.get(createAnchorPortId(this.state.id, anchor.id));
+      const port = this.ports.get(createAnchorPortId(this.model.id, anchor.id));
       if (port?.owner === this && port.lookup !== lookup) port.updatePort({ lookup });
     });
   }
@@ -439,74 +346,71 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * would keep drawing at the anchor's last point. A removed anchor's component gives its port up in its own unmount.
    */
 
-  private releaseRemovedAnchorPorts(anchors: readonly TAnchor[]): void {
-    const next = new Set(anchors.map((anchor) => anchor.id));
-    const connections = this.context.graph.rootStore.connectionsList;
-    for (const id of this.anchorIds) {
-      if (next.has(id)) continue;
-      const portId = createAnchorPortId(this.state.id, id);
-      this.ports.delete(portId);
-      // Only while the block owns it: an anchor component that owns it releases it when it unmounts.
-      connections.releasePort(portId, this);
-    }
-    this.anchorIds = next;
+  private hasCustomPortLayout(): boolean {
+    const base = Block.prototype;
+    return (
+      this.updatePortPositions !== base.updatePortPositions ||
+      this.getAnchorPosition !== base.getAnchorPosition ||
+      this.getConnectionPoint !== base.getConnectionPoint ||
+      this.getConnectionAnchorPosition !== base.getConnectionAnchorPosition
+    );
   }
 
-  protected propsChanged(nextProps: Props): void {
-    const nextBlockState = this.context.graph.rootStore.blocksList.$blocksMap.value.get(nextProps.id);
-    if (nextBlockState && nextBlockState !== this.connectedState) {
-      this.subscribe(nextProps.id);
-    }
-    this.anchorClassesDirty = true;
-    super.propsChanged(nextProps);
-  }
-
-  protected override stateChanged(nextState: TBlockComponentState<T>): void {
-    // Anything but a move may change the anchor classes; a move never asks getAnchorClass again.
-    if (!this.anchorClassesDirty && this.picksAnchorClasses() && !sameBlockInputs(this.state, nextState)) {
+  public override [refreshEnvironment](previous: TGraphLayerContext): void {
+    if (previous.constants !== this.context.constants || previous.colors !== this.context.colors) {
       this.anchorClassesDirty = true;
+      this.childrenDirty = true;
     }
-    super.stateChanged(nextState);
+    super[refreshEnvironment](previous);
   }
 
-  protected getNextState(): TBlockComponentState<T> {
-    return this.__data.nextState || this.state;
-  }
-
-  protected willMount(): void {
-    super.willMount();
-    const constants = blockConstantsOf(this.context.graph);
-    let look = constants.peek().look;
-    this.subscribeSignal(constants, (next) => {
-      if (look === next.look) return;
-      look = next.look;
-      this.invalidate();
-    });
-    let anchorsSetting = true;
-    this.subscribeSignal(this.context.graph.rootStore.settings.$useBlocksAnchors, (enabled) => {
-      if (anchorsSetting) {
-        anchorsSetting = false;
-        return;
-      }
-      // Turning this setting off at runtime hides connections attached to anchors by putting their ports in lookup
-      // mode. Turning it on restores their positions. A graph that starts with the setting off draws them.
-      // This holds whether or not the anchor components exist: the block does it for the ports it owns, and an anchor
-      // that unmounts because of the setting does it for its own port (`Anchor.unmount`).
-      this.setAnchorPortsLookup(!enabled);
-      // Anchors were reconciled only on anchor changes: turning the setting off left them mounted and hittable.
-      this.shouldUpdateChildren = true;
+  /** Shared settings are compared once by BlockViews, not observed by each block. */
+  public refreshSettings(anchorsChanged: boolean, fontChanged: boolean): void {
+    if (anchorsChanged) {
+      this.setAnchorPortsLookup(!this.getConfigFlag("useBlocksAnchors"));
+      this.childrenDirty = true;
       this.performRender();
-    });
+    }
+    if (fontChanged) this.invalidate();
   }
 
-  protected willIterate(): void {
-    super.willIterate();
+  public override [arrange](prev: ChildInputs<Local, Props, T>, changed: boolean, tags: boolean): void {
+    const first = this.anchorClassesDirty;
+    if (prev.model.anchors !== this.model.anchors || this.removedAnchors) {
+      this.anchorsCreated = false;
+      this.childrenDirty = true;
+    }
+    if (
+      tags ||
+      (changed &&
+        this.picksAnchorClasses() &&
+        (!sameBlockInputs(prev.model, this.model) ||
+          (this.shouldUpdateChildren !== Block.prototype.shouldUpdateChildren &&
+            (prev.model.x !== this.model.x || prev.model.y !== this.model.y)) ||
+          !sameComponentInputs(prev.state, this.state) ||
+          !sameComponentInputs(prev.props, this.props)))
+    )
+      this.anchorClassesDirty = true;
+    if (first || tags || prev.model !== this.model || (changed && this.hasCustomPortLayout())) {
+      if (this.removedAnchors) {
+        for (const id of this.removedAnchors) {
+          if (this.connectedState.getAnchorData(id)) continue;
+          const portId = createAnchorPortId(this.props.id, id);
+          this.ports.delete(portId);
+          this.context.graph.rootStore.connectionsList.releasePort(portId, this);
+        }
+        this.removedAnchors = undefined;
+      }
+      this.updateHitBox(this.connectedState.$geometry.peek());
+      this.updatePortPositions();
+    }
+
     this.syncAnchorClasses();
     // Lazy anchors: a block that mounted, moved or was shown in view at a level that draws anchors creates them in
     // this update, so they draw in the frame that first draws it. The camera's view test (`Blocks`) covers camera and
     // level changes. Cheapest checks first: a walked block runs this in every frame until it has them.
-    if (!this.anchorsCreated && !this.shouldUpdateChildren && this.isAnchorsAllowed() && this.shouldCreateAnchors()) {
-      this.shouldUpdateChildren = true;
+    if (!this.anchorsCreated && !this.childrenDirty && this.isAnchorsAllowed() && this.shouldCreateAnchors()) {
+      this.childrenDirty = true;
     }
   }
 
@@ -515,7 +419,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return (
       this.requestAnchors === Block.prototype.requestAnchors &&
       (this.anchorsCreated ||
-        (this.isAnchorsAllowed === Block.prototype.isAnchorsAllowed && !this.state.anchors?.length))
+        (this.isAnchorsAllowed === Block.prototype.isAnchorsAllowed && !this.model.anchors?.length))
     );
   }
 
@@ -576,7 +480,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     const anchors = this.connectedState.$anchors.peek();
     if (anchors.length === 0 || !this.getConfigFlag("useBlocksAnchors")) return false;
     if (!this.anchorsShowIn(rect, level)) return false;
-    if (this.__comp.updating) {
+    if (this[placement].updating) {
       throw new Error(
         `graph.scene.toImage() cannot create the anchors of block ${String(this.props.id)} from that block's own ` +
           "update: it was called from one of the block's lifecycle hooks (stateChanged, willIterate, ...) while the " +
@@ -585,15 +489,15 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
       );
     }
     this.exportPorts = anchors.map((anchor) => {
-      const port = this.getAnchorPort(anchor.id);
+      const port = this.ensureAnchorPort(anchor.id);
       return { anchorId: anchor.id, port, owner: port.owner, lookup: port.lookup };
     });
     this.exportAnchors = true;
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
     try {
       // The block's own update first (its element, then its children), then the anchors' first updates.
-      CoreComponent.applyUpdatesNow(this);
+      this.runtime.applyNow(this, 3);
     } catch (error) {
       try {
         this.releaseExportAnchors();
@@ -621,14 +525,14 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     this.exportAnchors = false;
     const ports = this.exportPorts;
     this.exportPorts = undefined;
-    this.shouldUpdateChildren = true;
+    this.childrenDirty = true;
     this.performRender();
-    CoreComponent.applyUpdatesNow(this);
+    this.runtime.applyNow(this, 3);
     // An unmounted block released its ports itself.
     if (this.anchorsCreated || !ports || !this.isMounted()) return;
     for (const { anchorId, port, owner, lookup } of ports) {
       // An anchor removed meanwhile released its port; a kept one gets back what it had.
-      if (!this.anchorIds.has(anchorId)) continue;
+      if (!this.connectedState.getAnchorData(anchorId)) continue;
       if (port.owner !== owner) {
         if (owner) port.setOwner(owner);
         else port.removeOwner();
@@ -668,12 +572,9 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * `getAnchorClass` override reads (`this.state`, `this.props`) may be stale then.
    */
   private hasPendingUpdate(): boolean {
-    const data = this.__data;
-    const entry = this.__comp.detached;
-    return data.nextProps !== undefined || data.nextState !== undefined || (entry !== undefined && entry.slot >= 0);
+    return this[placement].slot >= 0;
   }
 
-  /** During a custom block's pending update its anchor reach and export levels are still unknown. */
   private anchorLook(): TAnchorLook | undefined {
     if (!this.picksAnchorClasses()) return STOCK_ANCHORS;
     return this.anchorClassesDirty || this.hasPendingUpdate() ? undefined : this.resolvedAnchorClasses;
@@ -681,7 +582,9 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
 
   /** Whether this block's class overrides `getAnchorClass`; without an override every anchor is an `Anchor`. */
   private picksAnchorClasses(): boolean {
-    return this.getAnchorClass !== Block.prototype.getAnchorClass;
+    return (
+      this.describeAnchor !== Block.prototype.describeAnchor || this.getAnchorClass !== Block.prototype.getAnchorClass
+    );
   }
 
   /**
@@ -689,13 +592,34 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * the block's update: their reach and creation levels widen the camera's lazy search, an offscreen
    * block's too, and a change of the chosen classes reconciles the anchors, so each component has the class chosen now.
    */
+  private declare anchorLevels?: (number | undefined)[];
+  private declare anchorInputs?: readonly (ComponentProps | undefined)[];
   private syncAnchorClasses(): void {
     if (!this.anchorClassesDirty) return;
     this.anchorClassesDirty = false;
     if (!this.picksAnchorClasses()) return;
     let list: TAnchorClass[];
     try {
-      list = this.connectedState.$anchors.peek().map((anchor) => this.getAnchorClass(anchor));
+      const data = this.connectedState.$anchors.peek();
+      if (this.describeAnchor !== Block.prototype.describeAnchor) {
+        let levels: (number | undefined)[] | undefined;
+        let inputs: (ComponentProps | undefined)[] | undefined;
+        list = data.map((anchor, index) => {
+          const description = this.describeAnchor(anchor);
+          const props = description.props;
+          if (description.options.lod !== undefined)
+            (levels ??= new Array<number | undefined>(data.length).fill(undefined))[index] = levelMaskOf(
+              description.options.lod
+            );
+          if (props && Reflect.ownKeys(props).length) (inputs ??= new Array(data.length))[index] = props;
+          return description.klass;
+        });
+        const before = this.anchorLevels;
+        if (before?.length !== levels?.length || levels?.some((mask, i) => mask !== before?.[i]))
+          this.childrenDirty = true;
+        this.anchorLevels = levels;
+        this.anchorInputs = inputs;
+      } else list = data.map((anchor) => this.getAnchorClass(anchor));
     } catch (error) {
       if (!this.anchorClassErrorReported) {
         this.anchorClassErrorReported = true;
@@ -717,11 +641,11 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     limits.reach = Math.max(limits.reach, next.reach);
     limits.levels = unionLevelMasks(limits.levels, next.levels);
     if (
-      this.anchorsCreated &&
+      (this.anchorsCreated || this.anchorLevels) &&
       previous &&
       (previous.length !== list.length || previous.some((klass, i) => klass !== list[i]))
     ) {
-      this.shouldUpdateChildren = true;
+      this.childrenDirty = true;
     }
   }
 
@@ -731,28 +655,38 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   /** Moving a block translates its local primitives. A subclass drawing from world x/y can opt into rebuilding. */
-  protected override shouldUpdateScene(
-    nextProps: Props,
-    nextState: TBlockComponentState<T>,
-    nextContext: TGraphLayerContext
+  protected override shouldRebuildDrawing(
+    prev: ChildInputs<Local, Props, T>,
+    next: ChildInputs<Local, Props, T>
   ): boolean {
-    // The built-in levels read just these fields and the graph's look constants. A subclass may draw from more.
-    if (this.constructor === Block) {
+    if (this.constructor === Block)
       return (
-        this.state.name !== nextState.name ||
-        this.state.width !== nextState.width ||
-        this.state.height !== nextState.height ||
-        this.context.graph !== nextContext.graph
+        prev.model.width !== next.model.width ||
+        prev.model.height !== next.model.height ||
+        prev.model.name !== next.model.name
       );
-    }
     return (
-      !sameBlockInputs(this.state, nextState) ||
-      !sameComponentInputs(this.props, nextProps) ||
-      !sameComponentInputs(this.context, nextContext)
+      !sameBlockInputs(prev.model, next.model) ||
+      !sameComponentInputs(prev.state, next.state) ||
+      !sameComponentInputs(prev.props, next.props)
     );
   }
-
-  /** Resolved font, padding, border and scale threshold for the block's default look. */
+  protected override shouldUpdateChildren(
+    prev: ChildInputs<Local, Props, T>,
+    next: ChildInputs<Local, Props, T>
+  ): boolean {
+    if (
+      this.updateChildren === Block.prototype.updateChildren &&
+      this.describeAnchor === Block.prototype.describeAnchor &&
+      this.getAnchorProps === Block.prototype.getAnchorProps
+    )
+      return false;
+    return (
+      !sameBlockInputs(prev.model, next.model) ||
+      !sameComponentInputs(prev.state, next.state) ||
+      !sameComponentInputs(prev.props, next.props)
+    );
+  }
   protected get blockLook(): Readonly<TBlockLook> {
     return blockConstantsOf(this.context.graph).peek().look;
   }
@@ -864,8 +798,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     if (!silent) {
       this.connectedState.updateXY(x, y);
     }
-    this.setState({ x, y });
-    this.updatePortPositions();
   }
 
   protected updatePortPositions(): void {
@@ -884,7 +816,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     const { x, y, width, height } = this.connectedState;
     let overflow = 0;
     this.connectedState.$anchors.value.forEach((anchor) => {
-      const port = this.getAnchorPort(anchor.id);
+      const port = this.ensureAnchorPort(anchor.id);
       if (port) {
         const anchorPoint = this.getConnectionAnchorPosition(anchor);
         port.setPoint(anchorPoint.x, anchorPoint.y);
@@ -903,15 +835,44 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   public getInputPort(): PortState {
-    return this.getPort(createBlockPointPortId(this.state.id, true));
+    return this.getPort(createBlockPointPortId(this.model.id, true));
   }
 
   public getOutputPort(): PortState {
-    return this.getPort(createBlockPointPortId(this.state.id, false));
+    return this.getPort(createBlockPointPortId(this.model.id, false));
   }
 
-  public getAnchorPort(anchorId: string): PortState {
-    return this.getPort(createAnchorPortId(this.state.id, anchorId));
+  /** The live child, if this address still belongs to this block and has appeared. */
+  public getAnchor(id: TAnchor["id"]): Anchor | undefined {
+    const model = this.connectedState;
+    if (this[placement].unmounted || this.removedAnchors?.includes(id) || !model.isAttached()) return undefined;
+    // Small blocks already have a compact ordered list. Avoid allocating and hashing a composite port ID per read.
+    const children = this[placement].owned;
+    if (children && children.length <= LINEAR_ANCHOR_LIMIT) {
+      for (const child of children) {
+        if (child instanceof Anchor && child.model.id === id && child.port.owner === child && child.isBoundTo(model)) {
+          return child;
+        }
+      }
+      return undefined;
+    }
+    const view = this.ports.get(createAnchorPortId(this.props.id, id))?.owner;
+    return view instanceof Anchor && view.model.id === id && view.isBoundTo(model) ? view : undefined;
+  }
+
+  /** A lookup must never reclaim a port on behalf of a removed owner or model child. */
+  public getAnchorPort(anchorId: string): PortState | undefined {
+    if (this[placement].unmounted || !this.connectedState.isAttached() || !this.connectedState.getAnchorData(anchorId))
+      return undefined;
+    return this.ensureAnchorPort(anchorId);
+  }
+  public requireAnchorPort(anchorId: string): PortState {
+    const port = this.getAnchorPort(anchorId);
+    if (!port) throw new Error("Missing anchor " + anchorId);
+    return port;
+  }
+  private ensureAnchorPort(anchorId: string): PortState {
+    return this.getPort(createAnchorPortId(this.model.id, anchorId));
   }
 
   /**
@@ -919,7 +880,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    */
   public override isDraggable(pointerType?: string): boolean {
     const canDrag = this.context.graph.rootStore.settings.getCanDrag(pointerType);
-    return isAllowDrag(canDrag, this.isSelected());
+    return canDrag === ECanDrag.ALL || (canDrag === ECanDrag.ONLY_SELECTED && this.isSelected());
   }
 
   /**
@@ -927,20 +888,20 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    */
   public override handleDragStart(context: DragContext): void {
     const block = this.connectedState;
-    this.context.graph.executеDefaultEventAction(
-      "block-drag-start",
-      {
-        nativeEvent: context.sourceEvent,
-        block: block.asTBlock(),
-      },
-      () => {
-        if (context.signal.aborted || !block.isAttached()) return;
-        this.lastDragEvent = context.sourceEvent;
-        // Store start coords: [worldX, worldY, blockX, blockY]
-        this.startDragCoords = [...context.startCoords, this.state.x, this.state.y];
-        this.raiseOnDragStart();
-      }
-    );
+    const graph = this.context.graph;
+    const start = () => {
+      if (context.signal.aborted || !block.isAttached()) return;
+      this.lastDragEvent = context.sourceEvent;
+      this.startDragCoords = [...context.startCoords, this.model.x, this.model.y];
+      this.raiseOnDragStart();
+    };
+    if (graph[observesEvent]("block-drag-start")) {
+      graph.executеDefaultEventAction(
+        "block-drag-start",
+        { nativeEvent: context.sourceEvent, block: block.asTBlock() },
+        start
+      );
+    } else start();
   }
 
   public override applyClickDefault(event: GraphClickEvent): boolean {
@@ -948,56 +909,56 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     return true;
   }
 
-  protected handleSelectionChange = (event: PointerEvent): void => {
+  protected handleSelectionChange(event: PointerEvent): void {
     this.connectedState.setSelection(
       !isMetaKeyEvent(event) ? true : !this.isSelected(),
       !isMetaKeyEvent(event) ? ESelectionStrategy.REPLACE : ESelectionStrategy.APPEND
     );
-  };
+  }
 
   /**
    * Handle drag update - calculate new position and update block
    */
   public override handleDrag(diff: DragDiff, context: DragContext): void {
-    if (!this.startDragCoords.length) return;
+    if (!this.startDragCoords?.length) return;
 
     const block = this.connectedState;
     this.lastDragEvent = context.sourceEvent;
 
     const [x, y] = this.calcNextDragPosition(context.currentCoords[0], context.currentCoords[1]);
 
-    this.context.graph.executеDefaultEventAction(
-      "block-drag",
-      {
-        nativeEvent: context.sourceEvent,
-        block: block.asTBlock(),
-        x,
-        y,
-      },
-      () => {
-        if (!context.signal.aborted && block.isAttached()) this.applyNextPosition(x, y);
-      }
-    );
+    const graph = this.context.graph;
+    const move = () => {
+      if (!context.signal.aborted && block.isAttached()) this.applyNextPosition(x, y);
+    };
+    if (graph[observesEvent]("block-drag")) {
+      graph.executеDefaultEventAction(
+        "block-drag",
+        { nativeEvent: context.sourceEvent, block: block.asTBlock(), x, y },
+        move
+      );
+    } else move();
   }
 
   /**
    * Handle drag end - finalize drag state
    */
   public override handleDragEnd(context: DragContext): void {
-    if (!this.startDragCoords.length) return;
+    if (!this.startDragCoords?.length) return;
 
-    this.context.graph.emit("block-drag-end", {
-      nativeEvent: context.sourceEvent,
-      block: this.connectedState.asTBlock(),
-    });
+    const graph = this.context.graph;
+    if (graph[observesEvent]("block-drag-end")) {
+      graph.emit("block-drag-end", { nativeEvent: context.sourceEvent, block: this.connectedState.asTBlock() });
+    }
 
     this.lastDragEvent = undefined;
-    this.startDragCoords = [];
-    this.updateHitBox(this.state);
+    this.startDragCoords = undefined;
+    this.updateHitBox(this.model);
   }
 
   protected calcNextDragPosition(x: number, y: number): [number, number] {
     // Calculate displacement from drag start (consistent with DragDiff API)
+    if (!this.startDragCoords) return [x, y];
     const diffX = (x - this.startDragCoords[0]) | 0;
     const diffY = (y - this.startDragCoords[1]) | 0;
 
@@ -1019,10 +980,10 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     this.updatePosition(x, y);
   }
 
-  public updateHitBox = (geometry: TRect, force?: boolean): void => {
+  public updateHitBox(geometry: TRect, force?: boolean): void {
     if (this.blockHidden) return;
     this.setHitBox(geometry.x, geometry.y, geometry.x + geometry.width, geometry.y + geometry.height, force);
-  };
+  }
 
   /* Calculate the position of the anchor based on the absolute position of the block. */
   public getConnectionAnchorPosition(anchor: TAnchor): TPoint {
@@ -1034,7 +995,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   /* Calculate the position of the anchors relative to the block container. */
-  public getAnchorPosition(anchor: TAnchor): TPoint {
+  protected getAnchorPosition(anchor: TAnchor): TPoint {
     const index = this.connectedState.$anchorIndexs.value?.get(anchor.id) || 0;
     const offset = this.context.constants.block.HEAD_HEIGHT + this.context.constants.block.BODY_PADDING;
     return {
@@ -1050,70 +1011,94 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     };
   }
 
-  /**
-   * The class of one anchor's component: `Anchor` by default. Return a subclass for another look: its
-   * level methods describe it from its props and state. Its statics `SIZE`,
-   * `LINE_WIDTH`, `LOOK_EXTENT` and `CREATION_LEVELS` give its size, reach and levels. The block creates the component
-   * with the anchor's data and port, keyed by the anchor's id.
-   *
-   * Calling contract: a pure function of the anchor and the block's data (`this.state`, `this.props`,
-   * `this.connectedState`), without side effects. The block calls it in its update after that data changed (a move
-   * excepted), and reconciles its anchors when a class changes. It learns of a change in `stateChanged` and
-   * `propsChanged`: a subclass that overrides either must call `super`, or its anchor classes stop following the data.
-   * A throw is reported (`console.error`); the block keeps the classes it read before, if any.
-   */
+  /** Choose a class and its typed inputs once. Class metadata also determines creation levels and export reach. */
+  protected describeAnchor(_anchor: TAnchor): AnchorDescription {
+    return Anchor.create({});
+  }
+  /** Legacy class-only extension point used by existing custom blocks. */
   protected getAnchorClass(_anchor: TAnchor): TAnchorClass {
     return Anchor;
   }
 
-  /** One anchor's component: its class with the anchor's data, its port and the class's `SIZE` and `LINE_WIDTH`. */
+  /** Additional inputs from the owner. Identity and the port remain model-owned. */
+  protected getAnchorProps(_anchor: TAnchor): Partial<TAnchorProps> | undefined {
+    return undefined;
+  }
+
+  /** Anchor ports stay bound across reordering and same-frame reattachment. */
+  public override [identity](descriptor: ChildDescriptor): Component | undefined | null {
+    if (!(descriptor instanceof BoundAnchor)) return null;
+    const owner = descriptor.port.owner;
+    return owner instanceof Anchor && owner.isBoundTo(this.connectedState) ? owner : undefined;
+  }
+
   private anchorDescriptor(anchor: TAnchor, index: number): ChildDescriptor {
     const list = this.resolvedAnchorClasses?.list;
-    const klass = list && list.length === (this.state.anchors ?? []).length ? list[index] : this.getAnchorClass(anchor);
-    return klass.create(
-      {
-        ...anchor,
-        zIndex: this.zIndex,
-        size: klass.SIZE,
-        lineWidth: klass.LINE_WIDTH,
-        port: this.getAnchorPort(anchor.id),
-      },
-      { key: anchor.id }
+    const klass = list && list.length === this.model.anchors?.length ? list[index] : this.getAnchorClass(anchor);
+    const custom =
+      this.describeAnchor !== Block.prototype.describeAnchor ? this.anchorInputs?.[index] : this.getAnchorProps(anchor);
+    const props: TAnchorProps = { size: klass.SIZE, lineWidth: klass.LINE_WIDTH, zIndex: this.zIndex, ...custom };
+    if (anchor.interactive !== undefined) props.interactive = anchor.interactive;
+    if (anchor.affectsUsableRect !== undefined) props.affectsUsableRect = anchor.affectsUsableRect;
+    const mask = this.anchorLevels?.[index];
+    return new BoundAnchor(
+      klass,
+      props,
+      anchor,
+      this.ensureAnchorPort(anchor.id),
+      this.connectedState,
+      mask === undefined ? undefined : levelsOf(mask)
     );
   }
 
   protected isAnchorsAllowed(): boolean {
     return Boolean(
-      Array.isArray(this.state.anchors) && this.state.anchors.length && this.getConfigFlag("useBlocksAnchors")
+      Array.isArray(this.model.anchors) && this.model.anchors.length && this.getConfigFlag("useBlocksAnchors")
     );
   }
 
   /**
-   * The anchor components, created lazily: none until the block is in view at a level that draws anchors
-   * (`shouldCreateAnchors`), then all of them until the anchor list changes or `useBlocksAnchors` turns off. An export
-   * holds them meanwhile (`createExportAnchors`), without making them lazy anchors.
+   * Additional local children. Anchors with explicit lod mount with their owner, even for an empty list.
+   * Other anchors retain the legacy shouldCreateAnchors policy, including temporary export views.
    */
-  protected updateChildren(): ChildDescriptor[] {
+  protected override updateChildren(): readonly ChildDescriptor[] | void {
+    return [];
+  }
+  public override [describeChildren](): readonly ChildDescriptor[] {
+    const local = this.updateChildren === Block.prototype.updateChildren ? undefined : this.updateChildren();
+    const anchors = this.anchorChildren();
+    return local?.length ? local.concat(anchors) : anchors;
+  }
+  private anchorChildren(): ChildDescriptor[] {
     // An empty list, not undefined: undefined skips the reconcile and would leave anchors mounted.
     if (!this.isAnchorsAllowed()) {
       this.anchorsCreated = false;
       return [];
     }
-    if (this.anchorsCreated || this.shouldCreateAnchors()) {
+    const anchors = this.model.anchors ?? [];
+    if (this.anchorsCreated || this.anchorLevels?.every((level) => level !== undefined) || this.shouldCreateAnchors()) {
       this.anchorsCreated = true;
     } else if (!this.exportAnchors) {
-      return [];
+      // Only explicit LOD children opt into early logical mounting. Keep a live instance
+      // when the owner removes its restriction, even outside the camera.
+      const children: ChildDescriptor[] = [];
+      if (this.anchorLevels || this[placement].owned)
+        anchors.forEach((anchor, index) => {
+          if (this.anchorLevels?.[index] !== undefined || this.getAnchor(anchor.id)?.[placement].waiting !== undefined)
+            children.push(this.anchorDescriptor(anchor, index));
+        });
+      return children;
     }
-    return (this.state.anchors ?? []).map((anchor, index) => this.anchorDescriptor(anchor, index));
+    return anchors.map((anchor, index) => this.anchorDescriptor(anchor, index));
   }
 
   /* Returns rect of block size with padding */
   protected getContentRect(): TRect {
     return {
-      x: this.state.x + this.context.constants.text.PADDING,
-      y: this.state.y + this.context.constants.text.PADDING,
-      height: this.state.height - this.context.constants.text.PADDING * 2,
-      width: this.state.width - this.context.constants.text.PADDING * 2,
+      x: this.model.x + this.context.constants.text.PADDING,
+      y: this.model.y + this.context.constants.text.PADDING,
+      height: this.model.height - this.context.constants.text.PADDING * 2,
+      width: this.model.width - this.context.constants.text.PADDING * 2,
     };
   }
 
@@ -1122,7 +1107,6 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     this.blockHidden = hidden;
     if (hidden) {
       this.removeHitBox();
-      this.shouldRender = false;
     } else {
       const { x, y, width, height } = this.getHitBoxRect();
       this.setHitBox(x, y, x + width, y + height, true);
@@ -1140,7 +1124,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
    * target is the block or one of its descendants (its anchors, its children), as CSS `:hover`. Override to
    * decide by target, for example a block that is not hovered over its anchors: `return target === this;`.
    */
-  protected isHoveredBy(target: EventedComponent | undefined): boolean {
+  protected isHoveredBy(target: Component | undefined): boolean {
     return isWithinComponent(this, target);
   }
 
@@ -1153,7 +1137,7 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
   }
 
   private defaultLook(): TDefaultLook {
-    const { width, height, name } = this.state;
+    const { width, height, name } = this.model;
     const look = this.blockLook;
     const cached = this.defaultLookCache;
     if (cached && cached.width === width && cached.height === height && cached.name === name && cached.look === look) {
@@ -1229,35 +1213,10 @@ export class Block<T extends TBlock = TBlock, Props extends TBlockProps = TBlock
     );
   }
 
-  protected override unmount(): void {
-    this.connectedStateUnsubscribers.forEach((unsub) => unsub());
-    this.connectedStateUnsubscribers = [];
-
-    // Release ownership of all ports owned by this block
-    const connectionsList = this.context.graph.rootStore.connectionsList;
-
-    connectionsList.releasePort(createBlockPointPortId(this.state.id, true), this);
-    connectionsList.releasePort(createBlockPointPortId(this.state.id, false), this);
-
-    this.state.anchors?.forEach((anchor) => {
-      connectionsList.releasePort(createAnchorPortId(this.state.id, anchor.id), this);
-    });
-    // After the ports: the connections' endpoint computeds then read the released ports, and follow the component
-    // that claims them next (a block added back with this id after a frame).
-    this.unbindConnectedState(this.connectedState);
-
+  public override [releaseModel](): void {
+    if (this.connectedState?.getViewComponent() === this) this.connectedState.unsetViewComponent();
     this.unwatchLevel?.();
     this.unwatchLevel = undefined;
     this.htmlViews = undefined;
-
-    super.unmount();
-  }
-
-  /**
-   * The state no longer names this component: on a rebind to a new state (`subscribe`) and on unmount. A state that
-   * another component already took is left alone.
-   */
-  private unbindConnectedState(state: BlockState<T>): void {
-    if (state.getViewComponent() === this) state.unsetViewComponent();
   }
 }

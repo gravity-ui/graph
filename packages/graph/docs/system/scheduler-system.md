@@ -1,5 +1,9 @@
 # Scheduler System Documentation
 
+> **Earlier component tree.** This page describes the previous lifecycle. For the current hooks, state,
+> scene scheduling and examples, use [Migrating custom components](../migration-guides/scene-components.md)
+> and [Block component](../components/block-component.md).
+
 This document describes the scheduling system that coordinates component updates in the rendering engine, focusing on the `Scheduler` and `GlobalScheduler` classes.
 
 > **Note:** This document is part of a series on the rendering architecture. See also [Component Lifecycle](./component-lifecycle.md), [Rendering Mechanism](../rendering/rendering-mechanism.md), and the integration document [Component Rendering and Lifecycle Integration](./component-rendering-lifecycle.md).

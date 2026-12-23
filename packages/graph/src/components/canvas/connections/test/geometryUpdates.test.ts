@@ -94,16 +94,16 @@ describe("connection geometry updates", () => {
         this.invalidate();
       }
 
-      protected override shouldUpdateScene(): boolean {
+      protected override shouldRebuildDrawing(): boolean {
         return false;
       }
 
       public override get zIndex(): number {
-        return this.state.label === "raised" ? 250 : super.zIndex;
+        return this.model.label === "raised" ? 250 : super.zIndex;
       }
 
       protected override isRenderAllowed(): boolean {
-        return super.isRenderAllowed() && this.state.label !== "hidden";
+        return super.isRenderAllowed() && this.model.label !== "hidden";
       }
 
       protected override appendSceneLabels(primitives: TScenePrimitive[]): void {
@@ -173,7 +173,7 @@ describe("connection geometry updates", () => {
       { x: 300, y: 120 },
     ];
     class FilteredRoute extends MultipointConnection {
-      protected override shouldUpdateScene(): boolean {
+      protected override shouldRebuildDrawing(): boolean {
         return false;
       }
     }

@@ -1,4 +1,4 @@
-import type { GraphComponent, PortState, TBlockId, TPoint } from "@gravity-ui/graph";
+import type { Component, PortState, TBlockId, TPoint } from "@gravity-ui/graph";
 
 export type TConnectionEditingIcon = {
   path: string;
@@ -39,7 +39,7 @@ export interface IPortConnectionMeta {
 
 export type TConnectionStartContext = {
   sourcePort: PortState;
-  sourceComponent: GraphComponent;
+  sourceComponent: Component;
   event: PointerEvent;
 };
 

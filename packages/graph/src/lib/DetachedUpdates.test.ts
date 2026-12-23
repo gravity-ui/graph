@@ -134,3 +134,18 @@ describe("DetachedUpdates", () => {
     expect(queue.flush()).toBe(true);
   });
 });
+
+it("prepares scene owners before children, then connections before their own children", () => {
+  const events: string[] = [];
+  const queue = new DetachedUpdates();
+  for (const [label, phase, connection] of [
+    ["line label", 1, true],
+    ["line", 0, true],
+    ["button", 1, false],
+    ["block", 0, false],
+  ] as const) {
+    queue.enqueue({ ...entry(() => events.push(label)), phase, connection });
+  }
+  queue.flush();
+  expect(events).toEqual(["block", "button", "line", "line label"]);
+});

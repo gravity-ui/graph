@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 
-import { ChildDescriptor, Component, Graph, Layer, LayerProps } from "@gravity-ui/graph";
+import { Component, Graph, Layer, LayerProps } from "@gravity-ui/graph";
 import { act, renderHook } from "@testing-library/react";
 import isEqual from "lodash/isEqual";
 
@@ -308,9 +308,8 @@ describe("useLayer hook", () => {
 describe("useLayer destruction", () => {
   class LifecycleChild extends Component {
     public static readonly unmounted = jest.fn();
-    protected unmount(): void {
+    protected override onUnmount(): void {
       LifecycleChild.unmounted();
-      super.unmount();
     }
   }
 
@@ -321,8 +320,9 @@ describe("useLayer destruction", () => {
       super(props);
       LifecycleLayer.created.push(this);
     }
-    protected updateChildren(): ChildDescriptor[] {
-      return [LifecycleChild.create({}, { key: "child" })];
+    protected override afterInit(): void {
+      this.mountComponent(LifecycleChild.create({}));
+      super.afterInit();
     }
     protected unmount(): void {
       this.unmounted();

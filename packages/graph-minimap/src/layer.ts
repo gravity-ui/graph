@@ -1,11 +1,4 @@
-import {
-  Layer,
-  LayerContext,
-  LayerProps,
-  LegacyCanvasBlock,
-  TCameraState,
-  computeCssVariable,
-} from "@gravity-ui/graph";
+import { Layer, LayerContext, LayerProps, TCameraState, computeCssVariable } from "@gravity-ui/graph";
 import type { TSceneElementView } from "@gravity-ui/graph";
 
 type MiniMapPosition = Pick<CSSStyleDeclaration, "top" | "left" | "bottom" | "right">;
@@ -52,9 +45,6 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
   private picture?: HTMLCanvasElement;
 
   private pictureDirty = true;
-
-  /** Whether the last picture drew a `LegacyCanvasBlock`: such a picture is drawn again on every camera move. */
-  private pictureHasLegacy = false;
 
   /** Scene clock (ms) when the last picture was drawn. */
   private pictureDrawnAt = -Infinity;
@@ -225,8 +215,6 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
   }
 
   protected onCameraChange(_camera: TCameraState): void {
-    // Legacy blocks may draw from data the scene does not see: a picture with them is drawn again, as before.
-    if (this.pictureHasLegacy) this.pictureDirty = true;
     this.performRender();
   }
 
@@ -442,12 +430,8 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
   }
 
   /**
-   * The blocks in the list order (`$blocks`), as v1: runs of scene blocks through the interpreter, from the scene's
-   * elements in the minimap's view of the entity types the blocks use, each with its own metadata, and
-   * `LegacyCanvasBlock`s with their own minimalistic method in between. The list decides what is drawn, so a block
-   * subclass with an `entityType` of its own stays on the minimap. The minimap's own rules: the minimalistic level
-   * whatever the main view's, no text, blocks handed to HTML and in collapsed groups included, no anchors or other
-   * elements.
+   * Draw each block's scene element in list order, including custom entity types and blocks hidden
+   * behind HTML or collapsed groups. The minimap uses the minimalistic level and omits text and anchors.
    */
   private renderBlocks(ctx: CanvasRenderingContext2D): void {
     const { graph } = this.props;
@@ -461,31 +445,21 @@ export class MiniMapLayer extends Layer<MiniMapLayerProps, MiniMapLayerContext> 
     const byId = new Map<string, TSceneElementView>();
     const query = { level: "minimalistic", includeHidden: true, entityTypes } as const;
     for (const element of graph.scene.queryLive(rect, query)) byId.set(element.id, element);
-    let run: TSceneElementView[] = [];
-    let legacy = false;
+    const run: TSceneElementView[] = [];
     // The types of the block views on the list: each is followed while such a view is there.
     const seen = new Set<string>();
-    const flush = (): void => {
-      if (run.length === 0) return;
-      graph.scene.drawInterpreted(ctx, run, this.scale, { level: "minimalistic", skipText: true, drawHidden: true });
-      run = [];
-    };
     graph.rootStore.blocksList.$blocks.value.forEach((block) => {
       const view = block.getViewComponent();
-      if (view instanceof LegacyCanvasBlock) {
-        legacy = true;
-        flush();
-        view.renderMinimalisticBlock(ctx, { text: false });
-        return;
-      }
+
       if (!view) return;
       const type = (view.constructor as { entityType?: string }).entityType;
       if (type !== undefined) seen.add(type);
       const element = byId.get(view.getSceneElementId());
       if (element) run.push(element);
     });
-    flush();
-    this.pictureHasLegacy = legacy;
+    if (run.length) {
+      graph.scene.drawInterpreted(ctx, run, this.scale, { level: "minimalistic", skipText: true, drawHidden: true });
+    }
     this.reconcileMetTypes(seen);
   }
 

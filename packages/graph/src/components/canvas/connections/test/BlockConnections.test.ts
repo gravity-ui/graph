@@ -1,12 +1,12 @@
 import { Graph } from "../../../../graph";
 import { globalScheduler } from "../../../../lib/Scheduler";
+import { Component } from "../../../../lib/scene/Component";
 import { applyStyle } from "../../../../lib/scene/styles/style";
 import { entityKey } from "../../../../services/tags/TagStore";
 import { hoveredTag, selectedTag } from "../../../../services/tags/builtinTags";
 import { defineTag } from "../../../../services/tags/defineTag";
 import type { TConnection } from "../../../../store/connection/ConnectionState";
 import { pointer } from "../../../../test/pointer";
-import { SceneComponent } from "../../scene/SceneComponent";
 import { BaseConnection } from "../BaseConnection";
 import type { TBaseConnectionState } from "../BaseConnection";
 import { BlockConnection } from "../BlockConnection";
@@ -62,17 +62,13 @@ class CustomHitConnection extends BlockConnection {
   public static override line = CustomHitLine;
 }
 
-class ConnectionDecoration extends SceneComponent {
+class ConnectionDecoration extends Component {
   protected override createSceneElementId(): string {
     return "decoration";
   }
 }
 
-class ImmediateConnection extends BlockConnection {
-  public static override readonly mode = "immediate";
-
-  public override render(): void {}
-
+class ParentConnection extends BlockConnection {
   protected override updateChildren() {
     return [ConnectionDecoration.create({})];
   }
@@ -105,18 +101,13 @@ describe("connection drawing ownership", () => {
     return graph;
   }
 
-  afterEach(() => {
-    graph?.unmount();
-    document.body.innerHTML = "";
-  });
-
   it("publishes the default shaft, arrow, and label and uses that connection's hit target", () => {
     const graph = mount();
     const id = entityKey("connection", "edge");
     const view = graph.connections.getConnectionState("edge")?.getViewComponent();
     const element = graph.scene.store.get(id);
     expect(view).toBeInstanceOf(BaseConnection);
-    expect(view).toBeInstanceOf(SceneComponent);
+    expect(view).toBeInstanceOf(Component);
     expect(view?.getSceneElementView()).toBe(element);
     expect(view?.getSceneKey()).toEqual({ elementId: id, sub: 0 });
     expect(element?.zIndex).toBe(100);
@@ -238,12 +229,40 @@ describe("connection drawing ownership", () => {
     expect(colors()).toEqual(resting);
   });
 
-  it("keeps the shaft of an immediate connection on the same Canvas as its render hook", () => {
-    const graph = mount(ImmediateConnection);
+  it("publishes a connection and its local child together", () => {
+    const graph = mount(ParentConnection);
     const view = graph.connections.getConnectionState("edge")?.getViewComponent();
-    expect(view).toBeInstanceOf(ImmediateConnection);
-    expect(graph.scene.store.get(entityKey("connection", "edge"))).toBeUndefined();
-    expect(graph.scene.store.get("decoration")).toMatchObject({ id: "decoration", parent: undefined });
+    expect(view).toBeInstanceOf(ParentConnection);
+    expect(graph.scene.store.get(entityKey("connection", "edge"))).toBeDefined();
+    expect(graph.scene.store.get("decoration")).toMatchObject({
+      id: "decoration",
+      parent: entityKey("connection", "edge"),
+    });
+  });
+
+  it("keeps a local child under its connection when a missing endpoint arrives later", () => {
+    const root = document.createElement("div");
+    graph = new Graph(
+      {
+        connections: [{ id: "edge", sourcePortId: "s", targetPortId: "t" }],
+        settings: { connection: ParentConnection },
+      },
+      root
+    );
+    graph.start();
+    frames();
+    const id = entityKey("connection", "edge");
+    const store = graph.scene.store;
+    const child = store.get("decoration");
+    expect(child?.parent).toBe(id);
+    expect(store.get(id)?.hidden).toBe(true);
+    const state = graph.connections.getConnectionState("edge");
+    state?.$sourcePortState.value.updatePort({ x: 100, y: 100, lookup: false });
+    state?.$targetPortState.value.updatePort({ x: 400, y: 100, lookup: false });
+    globalScheduler.performUpdate();
+    expect(store.get(id)?.hidden).toBe(false);
+    expect(store.get("decoration")).toBe(child);
+    expect(child?.parent).toBe(id);
   });
 
   it("draws a Canvas decoration initialized as a connection field", () => {
@@ -362,5 +381,25 @@ describe("connection drawing ownership", () => {
     expect(graph.scene.store.get(entityKey("connection", "edge"))).toBeDefined();
     expect(graph.scene.$renderer.value).toBe("canvas");
     expect(getContext.mock.calls.map(([type]) => type)).not.toContain("webgl2");
+  });
+
+  it("supplies the final coordinates to custom connections before the same paint", () => {
+    class CustomRoute extends BlockConnection {}
+    const root = document.createElement("div");
+    Object.defineProperties(root, { clientWidth: { value: 900 }, clientHeight: { value: 600 } });
+    graph = new Graph({ settings: { connection: CustomRoute, useBezierConnections: false } }, root);
+    graph.setEntities({
+      blocks: ["a", "b"].map((id, i) => ({ id, is: "Block", x: i * 400, y: 100, width: 200, height: 100, name: id })),
+      connections: [{ id: "edge", sourceBlockId: "a", targetBlockId: "b" }],
+    });
+    graph.start();
+    frames();
+    const edge = graph.connections.getConnectionState("edge")?.getViewComponent();
+    if (!(edge instanceof CustomRoute)) throw new Error("Missing edge");
+    graph.api.updateBlock({ id: "a", x: 50 });
+    graph.api.updateBlock({ id: "b", x: 500 });
+    globalScheduler.performUpdate();
+    expect(edge.connectionPoints?.[0].x).toBe(250);
+    expect(edge.connectionPoints?.[1].x).toBe(500);
   });
 });

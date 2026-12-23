@@ -1,6 +1,6 @@
 import { Graph } from "../../../../graph";
-import type { Component } from "../../../../lib/Component";
 import { globalScheduler } from "../../../../lib/Scheduler";
+import type { Component } from "../../../../lib/scene/Component";
 import { LEVEL_BIT } from "../../../../lib/scene/levels";
 import { ECameraScaleLevel } from "../../../../services/camera/cameraScaleEnums";
 import { entityKey } from "../../../../services/tags/TagStore";
@@ -32,7 +32,7 @@ const block = (id: string, x: number, anchors: TBlock["anchors"] = []): TBlock =
 describe("anchors as child elements of their block", () => {
   let graph: Graph;
   const anchor = (blockId: string, anchorId: string): Anchor => {
-    const view = graph.rootStore.blocksList.getBlockState(blockId)?.getAnchorById(anchorId)?.getViewComponent();
+    const view = graph.rootStore.blocksList.getBlockState(blockId)?.getViewComponent()?.getAnchor(anchorId);
     if (!(view instanceof Anchor)) throw new Error("no anchor");
     return view;
   };
@@ -65,6 +65,29 @@ describe("anchors as child elements of their block", () => {
     expect(style?.base?.anchor?.color).toBe(graph.graphColors.anchor.background);
     // The ring is hidden until the anchor is selected.
     expect(style?.base?.border).toEqual({ color: graph.graphColors.anchor.selectedBorder, visible: false });
+  });
+
+  it("shares only immutable stock geometry while retaining separate inputs, selection and hit boxes", () => {
+    graph.api.updateBlock({ id: "upper", anchors: [{ id: "in", blockId: "upper", type: "IN" }] });
+    frames();
+    const lower = anchor("lower", "out");
+    const upper = anchor("upper", "in");
+    const shape = anchorElement("lower", "out")?.primitives;
+    expect(anchorElement("upper", "in")?.primitives).toBe(shape);
+    expect(Object.isFrozen(shape)).toBe(true);
+    expect(upper.hitBox).not.toBe(lower.hitBox);
+    lower.toggleSelected();
+    frames();
+    expect([lower.getBlockState().isAnchorSelected("out"), upper.getBlockState().isAnchorSelected("in")]).toEqual([
+      true,
+      false,
+    ]);
+    expect(anchorElement("lower", "out")?.styleId).not.toBe(anchorElement("upper", "in")?.styleId);
+    upper.setProps({ size: 12, lineWidth: 1 });
+    frames();
+    expect(anchorElement("upper", "in")?.primitives[1]).toMatchObject({ r: 6, border: { width: 4 } });
+    expect(anchorElement("lower", "out")?.primitives).toBe(shape);
+    expect(shape?.[1]).toMatchObject({ r: 9, border: { width: 5 } });
   });
 
   it("uses the detailed hover factor when a custom strategy selects Detailed at a low scale", () => {
@@ -256,10 +279,12 @@ describe("anchors as child elements of their block", () => {
   });
 
   it("is never walked", () => {
-    const iterate = jest.spyOn(anchor("lower", "out"), "iterate");
+    const component = anchor("lower", "out");
+    expect("iterate" in component).toBe(false);
+    const render = jest.spyOn(component, "performRender");
     graph.getGraphLayer().performRender();
     frames();
-    expect(iterate).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
   });
 
   it("leaves the scene and the hit test when block anchors are turned off", () => {
@@ -267,14 +292,14 @@ describe("anchors as child elements of their block", () => {
     graph.updateSettings({ useBlocksAnchors: false });
     frames();
     expect(graph.scene.store.get(id)).toBeUndefined();
-    expect(graph.rootStore.blocksList.getBlockState("lower")?.getAnchorById("out")?.getViewComponent()).toBeUndefined();
+    expect(graph.rootStore.blocksList.getBlockState("lower")?.getViewComponent()?.getAnchor("out")).toBeUndefined();
   });
 });
 
-describe("an anchor whose constructor finds no anchor state", () => {
+describe("an anchor whose constructor finds no anchor data", () => {
   /** Builds its anchors with an id their block does not have: the Anchor constructor throws before it binds. */
   class MissingAnchor<T extends TAnchorProps = TAnchorProps> extends Anchor<T> {
-    constructor(props: T, parent: Component) {
+    constructor(props: T, parent?: Component) {
       super({ ...props, id: "missing" }, parent);
     }
   }
@@ -303,7 +328,7 @@ describe("an anchor whose constructor finds no anchor state", () => {
     } catch (failure) {
       thrown = failure;
     }
-    expect(String(thrown)).toContain("Cannot bind Anchor to missing anchor missing in block a");
+    expect(String(thrown)).toContain("Missing anchor missing");
     const messages = error.mock.calls.map((call) => call.map(String).join(" "));
     expect(messages.filter((message) => message.includes("unmount() after its constructor threw failed"))).toEqual([]);
     error.mockRestore();

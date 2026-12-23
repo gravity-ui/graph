@@ -1,6 +1,7 @@
 import intersects from "intersects";
 
-import type { TComponentMode } from "../../../lib/CoreComponent";
+import type { ChildInputs, Component, TComponentState } from "../../../lib/scene/Component";
+import { arrange, attachModel, releaseModel } from "../../../lib/scene/lifecycle";
 import type { TPathGap, TPathInteraction, TScenePrimitive, TSceneStroke, TSceneStyle } from "../../../lib/scene/types";
 import { resolveSceneSize } from "../../../lib/scene/utils/size";
 import { largestSize } from "../../../lib/scene/webgl/order/levelBounds";
@@ -17,7 +18,7 @@ import { TPoint, TRect } from "../../../utils/types/shapes";
 
 import { BaseConnection, TBaseConnectionProps, TBaseConnectionState } from "./BaseConnection";
 import { Path2DRenderInstance, TPathBounds } from "./BatchPath2D";
-import { BlockConnections, TGraphConnectionsContext } from "./BlockConnections";
+import { TGraphConnectionsContext } from "./BlockConnections";
 import { ConnectionLabel } from "./Label";
 import type { IConnectionLabelOwner } from "./Label";
 import { blockGeometry } from "./geometry";
@@ -127,7 +128,7 @@ function samePrimitive(a: TScenePrimitive, b: TScenePrimitive): boolean {
 }
 
 export class BlockConnection<T extends TConnection = TConnection>
-  extends BaseConnection<TConnectionProps, TBaseConnectionState, TGraphConnectionsContext, T>
+  extends BaseConnection<TConnectionProps, TComponentState, TGraphConnectionsContext, T>
   implements IConnectionLabelOwner
 {
   /**
@@ -135,7 +136,6 @@ export class BlockConnection<T extends TConnection = TConnection>
    * relies on other per-frame hooks declares
    * `static override readonly mode = "immediate";`.
    */
-  public static override readonly mode: TComponentMode = "retained";
 
   /** The line's appearance and optional Canvas drawing hooks. The graph scene picks its renderer. */
   public static line: TConnectionLineClass = SceneLine;
@@ -196,7 +196,7 @@ export class BlockConnection<T extends TConnection = TConnection>
    * @param props - The connection properties including showConnectionArrows setting
    * @param parent - The parent BlockConnections component
    */
-  constructor(props: TConnectionProps, parent: BlockConnections) {
+  constructor(props: TConnectionProps, parent?: Component) {
     super(props, parent);
     if (HAS_NODE_ENV && process.env.NODE_ENV !== "production")
       warnRemovedConnectionMethods(this.constructor, BlockConnection);
@@ -205,7 +205,6 @@ export class BlockConnection<T extends TConnection = TConnection>
     // The line class checks the connection type on its side (see TConnectionLineClass); the connection is this one.
     this.line = new LineClass(this as never);
     this.lineUsesCanvasHooks = this.line.usesCanvasDrawing();
-    this.updateLine(this.state, props);
   }
 
   /**
@@ -213,9 +212,9 @@ export class BlockConnection<T extends TConnection = TConnection>
    *
    * Takes the props explicitly: during `propsChanged()` `this.props` still holds the previous values.
    */
-  private updateLine(state: TBaseConnectionState = this.state, props: TConnectionProps = this.props): void {
+  private updateLine(state: TBaseConnectionState = this.lineInputs(), props: TConnectionProps = this.props): void {
     if (this.usesSceneDrawing() && this.geometryContext) {
-      // Visibility can change before a queued data update. Refresh widths and bounds together.
+      // Refresh widths and bounds together on visibility changes.
       if (!this.geometryDirty) this.invalidateLine();
       return;
     }
@@ -232,8 +231,7 @@ export class BlockConnection<T extends TConnection = TConnection>
   }
 
   private usesSceneDrawing(): boolean {
-    const mode = (this.constructor as typeof BlockConnection).mode;
-    return mode === "retained" && !this.lineUsesCanvasHooks && !this.hasCanvasDecorations();
+    return !this.lineUsesCanvasHooks && !this.hasCanvasDecorations();
   }
 
   /** @internal Only the built-in connection delegates its selection appearance to the scene. */
@@ -241,7 +239,7 @@ export class BlockConnection<T extends TConnection = TConnection>
     return this.constructor === BlockConnection && this.line.constructor === SceneLine && this.usesSceneDrawing();
   }
 
-  private updateDrawing(state: TBaseConnectionState = this.state, props: TConnectionProps = this.props): void {
+  private updateDrawing(state: TBaseConnectionState = this.lineInputs(), props: TConnectionProps = this.props): void {
     if (this.usesSceneDrawing()) {
       this.syncScene(state, props);
     } else {
@@ -264,7 +262,19 @@ export class BlockConnection<T extends TConnection = TConnection>
     const pathBounds = this.pathBounds;
     const visible = this.isRenderAllowed();
     if (!visible || !geometry || !pathBounds) {
-      this.updateScenePlacement(true);
+      if (this.updateChildren && !this.getSceneElementView()) {
+        // An unresolved connection can still own local decorations. Give them a hidden parent
+        // so their nesting does not depend on when the first endpoint arrives.
+        this.writeSceneElement({
+          x: 0,
+          y: 0,
+          zIndex: this.zIndex,
+          bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+          primitives: [],
+          hidden: true,
+          childOrder: 0,
+        });
+      } else this.updateScenePlacement(true);
       return;
     }
     const primitives = this.scenePrimitives(geometry, state, props);
@@ -458,7 +468,7 @@ export class BlockConnection<T extends TConnection = TConnection>
   }
 
   /** Batch z-level: selected and hovered connections are drawn above the others. */
-  public getBatchZIndex(state: TBaseConnectionState = this.state): number {
+  public getBatchZIndex(state: TBaseConnectionState = this.lineInputs()): number {
     return this.isSelected() || state.hovered ? this.zIndex + 10 : this.zIndex;
   }
 
@@ -498,24 +508,21 @@ export class BlockConnection<T extends TConnection = TConnection>
     this.renderLabelText(ctx);
   }
 
-  protected override willMount(): void {
-    super.willMount();
-    // The first value needs no update: mounting has just registered the line (BaseConnection.willMount).
-    let mounting = true;
-    this.subscribeSignal(this.connectedState.$hidden, () => {
-      if (!mounting) this.updateLine();
-    });
-    mounting = false;
+  protected override invalidateAppearance() {
+    this.pendingSceneUpdate = "appearance";
+    this.performRender();
+  }
+  public override [attachModel]() {
+    super[attachModel]();
     this.syncLabelSubscription();
   }
-
   private routeLabelSpecs() {
     return this.shape?.labels && this.usesSceneDrawing() ? this.shape.labels : undefined;
   }
 
   private syncLabelSubscription(props: TConnectionProps = this.props): void {
     const specs = this.routeLabelSpecs();
-    if (!props.showConnectionLabels || (specs ? specs.length === 0 : !this.state.label)) {
+    if (!props.showConnectionLabels || (specs ? specs.length === 0 : !this.model.label)) {
       this.unsubscribeLabelFontSize?.();
       this.unsubscribeLabelFontSize = undefined;
     } else if (!this.unsubscribeLabelFontSize) {
@@ -566,79 +573,33 @@ export class BlockConnection<T extends TConnection = TConnection>
     return this.pathBounds;
   }
 
-  protected override shouldReceiveParentProps(props: Readonly<TConnectionProps> | undefined): boolean {
-    // Extensions keep their full reconciliation lifecycle; only the built-in view skips unchanged parent props.
-    return (
-      this.constructor !== BlockConnection ||
-      hasChangedValue(props, this.__data.nextProps ?? this.props) ||
-      this.hasDispatchObserver("graph-component-change")
-    );
-  }
-
-  protected override propsChanged(nextProps: TConnectionProps) {
-    super.propsChanged(nextProps);
-    if (!this.usesSceneDrawing() && hasChangedValue(nextProps, this.props)) this.updateLine(this.state, nextProps);
-  }
-
-  protected override stateChanged(nextState: TBaseConnectionState) {
-    super.stateChanged(nextState);
-    if (!this.usesSceneDrawing()) this.updateLine(nextState);
-  }
-
-  /** An explicit connection update can refresh a custom stroke supplied outside the component data. */
-  protected override shouldUpdateScene(
-    _nextProps: TConnectionProps,
-    _nextState: TBaseConnectionState,
-    _nextContext: TGraphConnectionsContext
-  ): boolean {
-    return true;
-  }
-
-  protected override willApplyData(
-    nextProps: TConnectionProps,
-    nextState: TBaseConnectionState,
-    nextContext: TGraphConnectionsContext,
-    derivedAfterProps = false
-  ): void {
-    if (!this.geometryContext) return; // The initial port subscription builds from the applied data.
+  public override [arrange](prev: ChildInputs<TComponentState, TConnectionProps, T>, changed: boolean, tags: boolean) {
     const scene = this.usesSceneDrawing();
-    if (scene && !derivedAfterProps && !this.shouldUpdateScene(nextProps, nextState, nextContext)) {
-      // Vetoing an appearance rebuild still applies standard route edits, visibility and painter order.
-      if (
-        (nextState as Partial<TMultipointConnection>).points ===
-          (this.state as Partial<TMultipointConnection>).points &&
-        !hasChangedValue(nextProps, this.props)
-      ) {
-        this.pendingSceneUpdate ??= "placement";
-        return;
-      }
-    }
+    if (!scene) this.context.requestBatch?.();
+    const geometry = this.geometryDirty || this.geometryContext !== this.context || tags;
     if (
-      derivedAfterProps ||
-      nextContext !== this.geometryContext ||
-      hasChangedValue(nextProps, this.props) ||
-      hasChangedValue(nextState, this.state)
+      !geometry &&
+      changed &&
+      scene &&
+      this.shouldRebuildDrawing &&
+      (prev.model as Partial<TMultipointConnection>).points === (this.model as Partial<TMultipointConnection>).points &&
+      !hasChangedValue(this.props, prev.props) &&
+      !this.shouldRebuildDrawing(prev, { state: this.state, model: this.model, props: this.props })
     ) {
-      this.geometryDirty = true;
-    } else if (scene && this.__data.nextState) {
-      // Re-read custom strokes on an explicit update even when the stored fields are equal.
-      this.pendingSceneUpdate = "appearance";
-    }
-  }
-
-  protected override checkData(): boolean {
-    const changed = super.checkData();
-    const pending = this.pendingSceneUpdate;
-    if (pending) {
-      this.pendingSceneUpdate = undefined;
       const visible = this.isRenderAllowed();
-      if (pending === "appearance" || (visible && this.getSceneElementView()?.hidden !== false)) this.updateLine();
+      if (this.pendingSceneUpdate || (visible && this.getSceneElementView()?.hidden !== false)) this.updateLine();
       else this.updateScenePlacement(!visible, this.zIndex);
+      return;
     }
-    if (changed) this.syncLabelSubscription();
-    return changed;
+    if (changed || geometry) {
+      this.pendingSceneUpdate = undefined;
+      this.updatePoints();
+      this.syncLabelSubscription();
+    } else if (this.pendingSceneUpdate) {
+      this.pendingSceneUpdate = undefined;
+      this.updateLine();
+    }
   }
-
   public get zIndex() {
     return this.context.constants.connection.DEFAULT_Z_INDEX;
   }
@@ -716,10 +677,11 @@ export class BlockConnection<T extends TConnection = TConnection>
     const previousLabels = this.shape?.labels;
     this.shape = this.computeGeometry(props);
     this.routeDistances = undefined;
-    this.line.readStrokes(this.state, props);
+    const inputs = this.lineInputs();
+    this.line.readStrokes(inputs, props);
     this.updateBounds(additionalPoints, props);
     this.updateCullingBounds(props);
-    this.updateDrawing(this.state, props);
+    this.updateDrawing(inputs, props);
     if (previousLabels !== this.shape?.labels) this.syncLabelSubscription(props);
   }
 
@@ -890,7 +852,7 @@ export class BlockConnection<T extends TConnection = TConnection>
   }
 
   protected renderLabelText(ctx: CanvasRenderingContext2D) {
-    if (!this.state.label || !this.labelPaintGeometry) {
+    if (!this.model.label || !this.labelPaintGeometry) {
       return;
     }
 
@@ -901,7 +863,7 @@ export class BlockConnection<T extends TConnection = TConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.background;
     }
 
-    if (this.state.hovered && this.context.colors.connectionLabel?.hoverBackground) {
+    if (this.isHovered && this.context.colors.connectionLabel?.hoverBackground) {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverBackground;
     }
 
@@ -915,7 +877,7 @@ export class BlockConnection<T extends TConnection = TConnection>
       ctx.fillStyle = this.context.colors.connectionLabel.text;
     }
 
-    if (this.state.hovered && this.context.colors.connectionLabel?.hoverText) {
+    if (this.isHovered && this.context.colors.connectionLabel?.hoverText) {
       ctx.fillStyle = this.context.colors.connectionLabel.hoverText;
     }
 
@@ -926,7 +888,7 @@ export class BlockConnection<T extends TConnection = TConnection>
     ctx.textBaseline = "top";
     ctx.font = this.labelFont;
     ctx.textAlign = "left";
-    ctx.fillText(this.state.label, rectX + labelInnerLeftPadding, rectY + labelInnerTopPadding);
+    ctx.fillText(this.model.label, rectX + labelInnerLeftPadding, rectY + labelInnerTopPadding);
   }
 
   protected updateLabelGeometry(props: TConnectionProps): void {
@@ -936,7 +898,7 @@ export class BlockConnection<T extends TConnection = TConnection>
     const fontSize = this.context.connectionLabelFontSize.peek();
     if (!props.showConnectionLabels || !this.connectionPoints || !fontSize) return;
     const specs = this.routeLabelSpecs();
-    if (!specs && !this.state.label) return;
+    if (!specs && !this.model.label) return;
     const padding = this.context.constants.connection.LABEL.INNER_PADDINGS;
     if (specs && this.shape) {
       if (specs.length) {
@@ -954,10 +916,10 @@ export class BlockConnection<T extends TConnection = TConnection>
       }
       return;
     }
-    if (!this.state.label) return;
+    if (!this.model.label) return;
     const [top, right, bottom, left] = padding;
     this.labelFont = `${fontSize}px sans-serif`;
-    const measure = cachedMeasureText(this.state.label, { font: this.labelFont });
+    const measure = cachedMeasureText(this.model.label, { font: this.labelFont });
     const width = measure.width + left + right;
     const height = measure.height + top + bottom;
     const [source, target] = this.connectionPoints;
@@ -975,13 +937,13 @@ export class BlockConnection<T extends TConnection = TConnection>
     this.labelGeometry = { x, y, width, height };
   }
 
-  protected unmount(): void {
+  public override [releaseModel](): void {
     this.unsubscribeLabelFontSize?.();
     this.unsubscribeLabelFontSize = undefined;
     this.submittedPrimitives = undefined;
-    super.unmount();
+    super[releaseModel]();
     this.syncSelectionColor();
-    this.line.dispose();
+    this.line?.dispose();
     this.context.labels.delete(this.labelShape);
   }
 }

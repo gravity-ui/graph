@@ -1,9 +1,8 @@
-import { GraphComponent } from "../../../components/canvas/GraphComponent";
-import type { TGraphComponentProps } from "../../../components/canvas/GraphComponent";
-import { TestLayer, frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
+import { frames } from "../../../components/canvas/scene/test/utils/sceneTestKit";
 import { Graph } from "../../../graph";
-import { Component } from "../../../lib/Component";
-import type { ChildDescriptor } from "../../../lib/CoreComponent";
+import { Component } from "../../../lib/scene/Component";
+import type { ComponentProps } from "../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../lib/scene/descriptors";
 import { findDragTarget } from "../utils/findDragTarget";
 
 /**
@@ -11,10 +10,10 @@ import { findDragTarget } from "../utils/findDragTarget";
  * draggable ancestor; nothing when the chain has no draggable graph component.
  */
 
-type TNodeProps = TGraphComponentProps & { id: string; draggable: boolean; children?: ChildDescriptor[] };
+type TNodeProps = ComponentProps & { id: string; draggable: boolean; children?: ChildDescriptor[] };
 
 /** A graph component whose draggability is a prop, with the given children. */
-class Node extends GraphComponent<TNodeProps> {
+class Node extends Component<TNodeProps> {
   public static entityType = "node";
 
   public override getEntityId(): string {
@@ -30,10 +29,11 @@ class Node extends GraphComponent<TNodeProps> {
   }
 }
 
-/** A container that is not a graph component. Its `isDraggable` says yes, and the walk must not take it. */
+/** A plain container can explicitly opt into dragging. */
 class Wrapper extends Component<{ children: ChildDescriptor[] }> {
-  public isDraggable(): boolean {
-    return true;
+  public draggable = false;
+  public override isDraggable(): boolean {
+    return this.draggable;
   }
 
   protected override updateChildren(): ChildDescriptor[] {
@@ -68,13 +68,12 @@ describe("findDragTarget", () => {
       }
     );
 
-  /** Mounts the given tree under a test layer: layer → container (not graph components) → the tree. */
   function mount(...children: ChildDescriptor[]): void {
     nodes = {};
     wrapper = undefined;
     graph = new Graph({}, document.createElement("div"));
     graph.start();
-    graph.addLayer(TestLayer, { children });
+    graph.scene.runtime.mount(Wrapper.create({ children }));
     frames(5);
   }
 
@@ -107,15 +106,16 @@ describe("findDragTarget", () => {
     expect(findDragTarget(undefined)).toBeUndefined();
   });
 
-  it("passes over parents that are not graph components, and never returns one", () => {
+  it("passes over passive wrappers and accepts an explicitly draggable wrapper", () => {
     mount(node("block", true, [wrap([node("button", false)])]), node("free", false, [wrap([node("lonely", false)])]));
     // The wrapper between the button and the block is passed over: the block is the drag target.
     expect(findDragTarget(nodes.button) === nodes.block).toBe(true);
-    // Above `lonely`: a wrapper whose `isDraggable` says yes, a non-draggable node, the test container and the layer.
     expect(findDragTarget(nodes.lonely)).toBeUndefined();
-    expect(wrapper?.isDraggable()).toBe(true);
-    // The layer's camera is not a graph component either.
-    expect(findDragTarget(graph.getGraphLayer().$.camera)).toBeUndefined();
+    if (!wrapper) throw new Error("Missing wrapper");
+    expect(nodes.lonely.getParent() === wrapper).toBe(true);
+    wrapper.draggable = true;
+    expect(findDragTarget(nodes.lonely) === wrapper).toBe(true);
+    expect(findDragTarget(graph.getGraphLayer().camera)).toBeUndefined();
   });
 
   it("does not check availability: an unavailable draggable ancestor is still the drag target", () => {

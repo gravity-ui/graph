@@ -1,15 +1,10 @@
 import { Graph } from "../../../graph";
-import { Component } from "../../../lib";
+import { Component } from "../../../lib/scene/Component";
 
 import { PortState, TPortId } from "./Port";
 import { PortsStore } from "./PortList";
 
-// Mock component for testing
-class MockComponent extends Component {
-  constructor() {
-    super({}, undefined);
-  }
-}
+class MockComponent extends Component {}
 
 describe("PortsStore", () => {
   let graph: Graph;
@@ -19,8 +14,10 @@ describe("PortsStore", () => {
   beforeEach(() => {
     graph = new Graph({});
     store = new PortsStore(graph.rootStore, graph);
-    mockComponent = new MockComponent();
+    mockComponent = graph.scene.runtime.mount(MockComponent.create({}));
   });
+
+  afterEach(() => graph.unmount());
 
   describe("Port Creation", () => {
     it("should create a new port", () => {
@@ -70,7 +67,7 @@ describe("PortsStore", () => {
   describe("Port Lifecycle - Main Test Cases", () => {
     it("should handle complete port lifecycle with all key phases", () => {
       const portId: TPortId = "main-lifecycle-port";
-      const owner = new MockComponent();
+      const owner = graph.scene.runtime.mount(MockComponent.create({}));
       const observer1 = {};
       const observer2 = {};
 
@@ -150,7 +147,7 @@ describe("PortsStore", () => {
 
     it("should handle lazy creation with component assignment", () => {
       const portId: TPortId = "lazy-assignment-port";
-      const component = new MockComponent();
+      const component = graph.scene.runtime.mount(MockComponent.create({}));
 
       // First call without component - creates lookup port
       const port1 = store.getOrCreatePort(portId);

@@ -1,6 +1,6 @@
-import type { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import type { Graph } from "../../graph";
 import type { GraphEventContext, GraphEventTarget } from "../../graphEvents";
+import { Component } from "../../lib/scene/Component";
 import type { CameraPoint } from "../camera/CameraPoint";
 import type { DragOperationOptions } from "../drag";
 import { GraphEvent } from "../events/GraphEvent";
@@ -107,7 +107,7 @@ export type RecognizedInput =
   | Pick<GraphPinchEvent, "type" | "phase" | "distance" | "pointers">;
 
 export function createGestureEvent(
-  target: Graph | EventedComponent,
+  target: Graph | Component,
   event: PointerEvent,
   point: CameraPoint,
   kind: RecognizedInput

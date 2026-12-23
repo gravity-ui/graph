@@ -1,5 +1,5 @@
-import { GraphComponent } from "../../components/canvas/GraphComponent";
 import { Graph } from "../../graph";
+import { Component } from "../../lib/scene/Component";
 
 import { MultipleSelectionBucket } from "./MultipleSelectionBucket";
 import { SingleSelectionBucket } from "./SingleSelectionBucket";
@@ -148,19 +148,19 @@ describe("Selection Resolver Integration", () => {
   });
 
   describe("Component resolution", () => {
-    // Mock GraphComponent-like entity
-    class MockComponent extends GraphComponent {
-      constructor(
-        public id: string,
-        public name: string
-      ) {
-        super({}, new Graph({}).getGraphLayer());
-      }
-
-      public getEntityId() {
-        return this.id;
+    class MockComponent extends Component<{ id: string; name: string }> {
+      public override getEntityId() {
+        return this.props.id;
       }
     }
+
+    let graph: Graph;
+    beforeEach(() => {
+      graph = new Graph({});
+    });
+    afterEach(() => graph.unmount());
+
+    const mount = (id: string, name: string) => graph.scene.runtime.mount(MockComponent.create({ id, name }));
 
     // Mock State with getViewComponent
     class MockState {
@@ -175,8 +175,8 @@ describe("Selection Resolver Integration", () => {
     }
 
     it("should resolve entities to components via getViewComponent()", () => {
-      const component1 = new MockComponent("comp1", "Component 1");
-      const component2 = new MockComponent("comp2", "Component 2");
+      const component1 = mount("comp1", "Component 1");
+      const component2 = mount("comp2", "Component 2");
 
       const states = [new MockState("state1", component1), new MockState("state2", component2)];
 
@@ -196,13 +196,15 @@ describe("Selection Resolver Integration", () => {
     });
 
     it("should resolve entities that are already components", () => {
-      const component1 = new MockComponent("comp1", "Component 1");
-      const component2 = new MockComponent("comp2", "Component 2");
+      const component1 = mount("comp1", "Component 1");
+      const component2 = mount("comp2", "Component 2");
 
       const components = [component1, component2];
 
       const resolver = (ids: string[]): MockComponent[] => {
-        return ids.map((id) => components.find((c) => c.id === id)).filter((c): c is MockComponent => c !== undefined);
+        return ids
+          .map((id) => components.find((c) => c.getEntityId() === id))
+          .filter((c): c is MockComponent => c !== undefined);
       };
 
       const bucket = new MultipleSelectionBucket<string, MockComponent>("test", undefined, undefined, resolver);
@@ -238,8 +240,8 @@ describe("Selection Resolver Integration", () => {
     });
 
     it("should reactively update components when selection changes", () => {
-      const component1 = new MockComponent("comp1", "Component 1");
-      const component2 = new MockComponent("comp2", "Component 2");
+      const component1 = mount("comp1", "Component 1");
+      const component2 = mount("comp2", "Component 2");
 
       const states = [new MockState("state1", component1), new MockState("state2", component2)];
 
@@ -248,10 +250,10 @@ describe("Selection Resolver Integration", () => {
       };
 
       const bucket = new MultipleSelectionBucket<string, MockState>("test", undefined, undefined, resolver);
-      const updates: MockComponent[][] = [];
+      const updates: Component[][] = [];
 
       const unsubscribe = bucket.$selectedComponents.subscribe((components) => {
-        updates.push([...(components as unknown as MockComponent[])]);
+        updates.push([...components]);
       });
 
       bucket.select(["state1"], ESelectionStrategy.REPLACE);
@@ -263,7 +265,7 @@ describe("Selection Resolver Integration", () => {
       expect(updates).toHaveLength(4); // Initial + 3 changes
       expect(updates[0]).toHaveLength(0); // Initial empty
       expect(updates[1]).toHaveLength(1);
-      expect(updates[1][0].name).toBe("Component 1");
+      expect(updates[1][0]).toBe(component1);
       expect(updates[2]).toHaveLength(2);
       expect(updates[3]).toHaveLength(0); // Cleared
     });

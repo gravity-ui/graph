@@ -9,21 +9,23 @@ import {
   type LayerProps,
   type ConnectionState,
   type TConnection,
-  type AnchorState,
+  type TAnchor,
+  type BlockState,
+  type Anchor,
   type TConnectionId,
   type TPoint,
   type TPort,
 } from "@gravity-ui/graph";
 
 // Compile in strict and non-strict consumers, against source and packed declarations.
-export function coreOperations(graph: Graph, connection: ConnectionState, anchor: AnchorState) {
-  const selectedAnchor: AnchorState | undefined = anchor.block.getSelectedAnchor();
+export function coreOperations(graph: Graph, connection: ConnectionState, block: BlockState, anchor: TAnchor) {
+  const selectedAnchor: TAnchor | undefined = block.getSelectedAnchor();
   void selectedAnchor;
   const id: TConnectionId = connection.id;
   const snapshotId: TConnectionId = connection.toJSON().id;
   const endpoints: [TPoint, TPoint] | undefined = connection.$geometry.value;
   const view: GraphComponent | undefined = connection.getViewComponent();
-  const anchorView: GraphComponent | undefined = anchor.getViewComponent();
+  const anchorView: Anchor | undefined = block.getViewComponent()?.getAnchor(anchor.id);
   const tile = { id: "custom", x: 0, y: 0, zIndex: 1, primitives: [] };
   graph.scene.entities.add({ ...tile, entityType: CanvasBlock });
   graph.scene.entities.update({ id: tile.id, x: 1 });
@@ -52,7 +54,7 @@ export function coreOperations(graph: Graph, connection: ConnectionState, anchor
 }
 
 type Meta = { label: string; count: number };
-class TypedBlock<T extends Meta = Meta> extends CanvasBlock<TBlock<T>, TBlockProps> {
+class TypedBlock<T extends Meta = Meta> extends CanvasBlock<TBlock<T>, {}, TBlockProps> {
   metadata(): T | undefined {
     return this.connectedState.asTBlock().meta;
   }

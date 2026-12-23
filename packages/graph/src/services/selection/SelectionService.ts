@@ -1,6 +1,6 @@
 import { batch, computed, signal } from "@preact/signals-core";
 
-import { GraphComponent } from "../../components/canvas/GraphComponent";
+import { Component } from "../../lib/scene/Component";
 
 import { ESelectionStrategy, ISelectionBucket, TMultiEntitySelection, TSelectionEntityId } from "./types";
 
@@ -69,11 +69,11 @@ export class SelectionService {
   });
 
   /**
-   * Computed signal aggregating GraphComponent instances from all buckets
-   * Returns a flat array of all selected GraphComponent instances that have resolvers and return GraphComponent
+   * Computed signal aggregating Component instances from all buckets
+   * Returns a flat array of all selected Component instances that have resolvers and return Component
    */
   public readonly $selectedComponents = computed(() => {
-    const result: GraphComponent[] = [];
+    const result: Component[] = [];
     for (const bucket of this.buckets.value.values()) {
       result.push(...bucket.$selectedComponents.value);
     }
@@ -116,11 +116,11 @@ export class SelectionService {
     return this.buckets.value.get(entityType);
   }
 
-  public getBucketByElement(element: GraphComponent): ISelectionBucket | undefined {
+  public getBucketByElement(element: Component): ISelectionBucket | undefined {
     return Array.from(this.buckets.value.values()).find((bucket) => bucket.isRelatedElement?.(element));
   }
 
-  public selectRelatedElements(elements: GraphComponent[], strategy: ESelectionStrategy): void {
+  public selectRelatedElements(elements: Component[], strategy: ESelectionStrategy): void {
     const result = elements.reduce(
       (acc, element) => {
         const bucket = this.getBucketByElement(element);

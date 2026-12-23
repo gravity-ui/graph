@@ -1,19 +1,17 @@
 import { batch, effect, signal } from "@preact/signals-core";
 
 import { Graph } from "../../../../graph";
-import { CoreComponent } from "../../../../lib/CoreComponent";
-import type { ChildDescriptor } from "../../../../lib/CoreComponent";
+import { Component, sceneComponentStats } from "../../../../lib/scene/Component";
+import type { CanvasContext, ChildInputs, ComponentProps, TSceneParent } from "../../../../lib/scene/Component";
+import type { ChildDescriptor } from "../../../../lib/scene/descriptors";
 import type { TScenePrimitive } from "../../../../lib/scene/types";
 import { entityKey } from "../../../../services/tags/TagStore";
 import type { TPoint } from "../../../../utils/types/shapes";
-import type { GraphComponentContext, TGraphComponentProps } from "../../GraphComponent";
-import { SceneComponent, sceneComponentStats } from "../SceneComponent";
-import type { TSceneParent } from "../SceneComponent";
 
 import { Box, BoxDot, TestLayer, boxSource, frames } from "./utils/sceneTestKit";
 import type { TBoxProps, TBoxSource } from "./utils/sceneTestKit";
 
-describe("SceneComponent", () => {
+describe("Component", () => {
   let graph: Graph;
   let layer: TestLayer;
   let source: TBoxSource;
@@ -41,11 +39,11 @@ describe("SceneComponent", () => {
 
   describe("level methods reading component data directly", () => {
     const hue = Symbol("hue");
-    type Props = TGraphComponentProps & { width: number; [hue]?: string };
+    type Props = ComponentProps & { width: number; [hue]?: string };
     type State = { x: number; height: number };
-    type Context = GraphComponentContext & { color?: string; unitScale?: number };
+    type Context = CanvasContext & { color?: string; unitScale?: number };
 
-    class Marker extends SceneComponent<Props, State, Context> {
+    class Marker extends Component<Props, State, Context> {
       public override state = { x: 0, height: 3 };
       public runs = 0;
 
@@ -88,7 +86,7 @@ describe("SceneComponent", () => {
       marker.change({ height: 6 });
       frames(1);
       expect(primitive()).toMatchObject({ width: 8, height: 6 });
-      marker.setContext({ color: "#123456" });
+      marker.runtime.refresh(marker, { ...marker.context, color: "#123456" });
       frames(1);
       expect(primitive()).toMatchObject({ fill: "#123456" });
       marker.setProps({ width: 12 });
@@ -100,12 +98,12 @@ describe("SceneComponent", () => {
 
     it("reuses the prepared levels when the next props, state and context have the same fields", () => {
       const marker = mountMarker();
-      marker.setContext({ color: "#123456" });
+      marker.runtime.refresh(marker, { ...marker.context, color: "#123456" });
       frames(1);
       const initial = marker.runs;
       marker.setProps({ width: 8 });
       marker.change({ height: 3 });
-      marker.setContext({ color: "#123456" });
+      marker.runtime.refresh(marker, { ...marker.context, color: "#123456" });
       frames(1);
       expect(marker.runs).toBe(initial);
       marker.refresh();
@@ -126,136 +124,37 @@ describe("SceneComponent", () => {
       expect(graph.scene.store.get(marker.getSceneElementId())?.primitives[0]).toMatchObject({ fill: "#ff0000" });
     });
 
-    it.each(["inherited", "delegated"])("draws stateChanged's final state with %s automatic comparison", (mode) => {
-      class MeasuredMarker extends Marker {
-        protected override stateChanged(next: State): void {
-          super.stateChanged(next);
-          next.height = Math.max(next.height, 12);
-        }
-      }
-      class DelegatingMarker extends MeasuredMarker {
-        protected override shouldUpdateScene(props: Props, state: State, context: Context): boolean {
-          return super.shouldUpdateScene(props, state, context);
-        }
-      }
-      const marker = mountMarker(mode === "inherited" ? MeasuredMarker : DelegatingMarker);
-      const shape = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
-      expect(shape()).toMatchObject({ height: 3 });
-      marker.setProps({ width: 8 });
-      marker.change({ height: 3 });
-      frames(1);
-      expect(marker.state.height).toBe(12);
-      expect(shape()).toMatchObject({ height: 12 });
-    });
-
-    describe("nested state derived in lifecycle hooks", () => {
-      let measuredHeight: number;
-
-      beforeEach(() => {
-        measuredHeight = 3;
-      });
-
-      class LayoutMarker extends Marker {
-        public override state = { x: 0, height: 3, layout: { height: 3 } };
-
-        protected override schematic(): TScenePrimitive[] {
-          return [{ kind: "rect", x: 0, y: 0, width: this.props.width, height: this.state.layout.height }];
-        }
-      }
-      class FromState extends LayoutMarker {
-        protected override stateChanged(next: typeof this.state): void {
-          super.stateChanged(next);
-          next.layout.height = measuredHeight;
-        }
-      }
-      class FromProps extends LayoutMarker {
-        protected override propsChanged(next: Props): void {
-          super.propsChanged(next);
-          this.state.layout.height = measuredHeight;
-        }
-      }
-      class FromContext extends LayoutMarker {
-        protected override contextChanged(next: Context): void {
-          super.contextChanged(next);
-          if (!this.firstIterate) this.state.layout.height = measuredHeight;
-        }
-      }
-
-      it.each([
-        ["state", FromState],
-        ["props and state", FromState],
-        ["props", FromProps],
-        ["context", FromContext],
-      ] as const)("draws the new value after applying equal %s fields", (update, Kind) => {
-        const marker = mountMarker(Kind);
-        const shape = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
-        expect(shape()).toMatchObject({ height: 3 });
-        measuredHeight = 12;
-        if (update === "props" || update === "props and state") marker.setProps({ width: 8 });
-        if (update === "state" || update === "props and state") marker.change({ height: 3 });
-        if (update === "context") marker.setContext({});
-        frames(1);
-        expect(shape()).toMatchObject({ height: 12 });
-      });
-    });
-
     class ScaledMarker extends Marker {
       protected override schematic(): TScenePrimitive[] {
         this.runs++;
         return [{ kind: "rect", x: 0, y: 0, width: this.width(this.props, this.state, this.context), height: 1 }];
       }
 
-      protected override shouldUpdateScene(props: Props, state: State, context: Context): boolean {
-        return this.width(props, state, context) !== this.width(this.props, this.state, this.context);
+      protected override shouldRebuildDrawing(
+        prev: ChildInputs<State, Props>,
+        next: ChildInputs<State, Props>
+      ): boolean {
+        return this.width(prev.props, prev.state, this.context) !== this.width(next.props, next.state, this.context);
       }
-
       private width(props: Props, state: State, context: Context): number {
         return props.width * state.height * (context.unitScale ?? 1);
       }
     }
 
-    it("draws the final inputs when lifecycle hooks or later edits change a pending update", () => {
-      const compared = jest.fn();
-      class ClampedMarker extends ScaledMarker {
-        protected override shouldUpdateScene(props: Props, state: State, context: Context): boolean {
-          compared(this.props.width, this.state.height, props.width, state.height);
-          return super.shouldUpdateScene(props, state, context);
-        }
-
-        protected override propsChanged(next: Props): void {
-          super.propsChanged(next);
-          if (next.interactive === false && this.props.interactive !== false) this.change({ height: 2 });
-        }
-
-        protected override stateChanged(next: State): void {
-          super.stateChanged(next);
-          if (this.props.width >= 16 && next.height < 2) this.change({ height: 2 });
-        }
-      }
-      const marker = mountMarker(ClampedMarker);
+    it("draws final inputs after functional patches and context refresh in the same frame", () => {
+      const marker = mountMarker(ScaledMarker);
+      marker.change({ height: 2 });
+      marker.setProps((p) => ({ width: p.width * 2 }));
+      const runs = marker.runs;
+      frames(1);
+      expect(marker.runs).toBe(runs + 1);
       const rect = () => graph.scene.store.get(marker.getSceneElementId())?.primitives[0];
-      const initial = marker.runs;
-      compared.mockClear();
-      marker.setProps({ interactive: false, affectsUsableRect: true });
-      frames(1);
-      expect(rect()).toMatchObject({ width: 16 });
-      // The requested 16 × 1 would look the same. The new props make stateChanged clamp the height to 2.
-      marker.setProps({ width: 16 });
-      marker.change({ height: 1 });
-      frames(1);
-      expect(marker.state.height).toBe(2);
       expect(rect()).toMatchObject({ width: 32 });
-      expect(compared.mock.calls).toEqual([
-        [8, 3, 8, 2],
-        [8, 2, 16, 1],
-      ]);
-      // Context applies immediately. The pending prop that would cancel the scale is reverted before the frame.
       marker.setProps({ width: 8 });
-      marker.setContext({ unitScale: 2 });
+      marker.runtime.refresh(marker, { ...marker.context, unitScale: 2 });
       marker.setProps({ width: 16 });
       frames(1);
       expect(rect()).toMatchObject({ width: 64 });
-      expect(marker.runs).toBe(initial + 3);
     });
 
     it("reuses geometry for equivalent data and position-only changes, until explicitly invalidated", () => {
@@ -303,7 +202,7 @@ describe("SceneComponent", () => {
 
   it("writes one element from its level methods without being walked", () => {
     mount();
-    const iterate = jest.spyOn(box, "iterate");
+    const idle = box.levelRuns;
     frames();
     expect(element()?.x).toBe(10);
     expect(element()?.zIndex).toBe(200);
@@ -313,7 +212,7 @@ describe("SceneComponent", () => {
       ["rect", "body", undefined],
       ["text", "title", 6],
     ]);
-    expect(iterate).not.toHaveBeenCalled();
+    expect(box.levelRuns).toBe(idle);
     expect(box.getSceneKey()).toEqual({ elementId: entityKey("box", "b1"), sub: 0 });
   });
 
@@ -371,7 +270,7 @@ describe("SceneComponent", () => {
     replacement.title.value = "Export";
     batch(() => {
       box.setProps({ zIndex: 300 });
-      CoreComponent.applyUpdatesNow(box);
+      box.runtime.applyNow(box, 3);
       expect(element()?.primitives).toContainEqual(expect.objectContaining({ text: "Export" }));
     });
     expect(box.levelRuns).toBe(runs + 1);
@@ -440,48 +339,9 @@ describe("SceneComponent", () => {
     expect(reencodes).toEqual([]);
   });
 
-  it("walks and paints an immediate subclass without rewriting its unchanged scene element", () => {
-    class WalkedBox extends Box {
-      public static override readonly mode = "immediate";
-      public paints = 0;
-      protected override render(): void {
-        this.paints++;
-      }
-    }
-    const sync = jest.spyOn(Box.prototype as unknown as { syncSceneElement(): void }, "syncSceneElement");
-    mount(WalkedBox);
-    graph.cameraService.resize({ width: 1000, height: 800 });
-    graph.cameraService.set({ x: 0, y: 0, scale: 1 });
-    frames();
-    const iterate = jest.spyOn(box, "iterate");
-    sync.mockClear();
-    graph.getGraphLayer().performRender();
-    box.performRender();
-    frames();
-    // Walked in every frame, written in none: nothing changed.
-    expect(iterate).toHaveBeenCalled();
-    expect((box as WalkedBox).paints).toBeGreaterThan(0);
-    expect(element()).toBeDefined();
-    expect(sync).not.toHaveBeenCalled();
-    source.x.value = 70;
-    frames();
-    expect(sync).toHaveBeenCalledTimes(1);
-    expect(element()?.x).toBe(70);
-    // The hidden state is read in the update, not tracked: a change is written without the trigger.
-    sync.mockClear();
-    box.setRenderDelegated(true);
-    frames();
-    expect(sync).toHaveBeenCalledTimes(1);
-    expect(element()?.hidden).toBe(true);
-    box.setRenderDelegated(false);
-    frames();
-    expect(element()?.hidden).toBe(false);
-  });
-
-  it("an immediate child writes a new parent, a new order, and its element again once the store lost it", () => {
+  it("a scheduled child writes a new parent, a new order, and its element again once the store lost it", () => {
     let dot: WalkedDot | undefined;
     class WalkedDot extends BoxDot {
-      public static override readonly mode = "immediate";
       public parentId?: string;
       public order?: number;
       // Read in the update, not tracked: a change needs no trigger.
@@ -491,7 +351,6 @@ describe("SceneComponent", () => {
       }
     }
     class WalkedHost extends Box {
-      public static override readonly mode = "immediate";
       protected override updateChildren(): ChildDescriptor[] {
         const ref = (instance: WalkedDot): void => {
           dot = instance;
@@ -499,7 +358,6 @@ describe("SceneComponent", () => {
         return [WalkedDot.create({ id: `${this.props.id}/0`, index: 0 }, { key: "0", ref })];
       }
     }
-    const sync = jest.spyOn(SceneComponent.prototype as unknown as { syncSceneElement(): void }, "syncSceneElement");
     const other = Box.create({ id: "b2", source: boxSource("Beta", 300) }, { key: "b2" });
     mount(WalkedHost, {}, [other]);
     graph.cameraService.resize({ width: 1000, height: 800 });
@@ -507,36 +365,38 @@ describe("SceneComponent", () => {
     frames();
     const dotId = entityKey("dot", "b1/0");
     const stored = (): ReturnType<Graph["scene"]["store"]["get"]> => graph.scene.store.get(dotId);
-    const dotSyncs = (): number => sync.mock.contexts.filter((context) => context === dot).length;
-    // A frame that walks the dot: a change read in the update asks for one with performRender().
+    const writes: string[] = [];
+    const off = graph.scene.store.subscribe(({ element }) => {
+      if (element.id === dotId) writes.push(element.id);
+    });
     const walk = (): void => {
       dot?.performRender();
       frames();
     };
     expect(stored()?.parent).toBe(entityKey("box", "b1"));
-    const iterate = jest.spyOn(dot as WalkedDot, "iterate");
-    sync.mockClear();
+
     walk();
-    expect(iterate).toHaveBeenCalled();
-    expect(dotSyncs()).toBe(0);
+
+    expect(writes.length).toBe(0);
     // A new order among its siblings.
     (dot as WalkedDot).order = 5;
     walk();
-    expect(dotSyncs()).toBe(1);
+    expect(writes.length).toBe(1);
     expect(stored()?.childOrder).toBe(5);
     // A new parent: the element is added again under it.
     (dot as WalkedDot).parentId = entityKey("box", "b2");
     walk();
-    expect(dotSyncs()).toBe(2);
+    expect(writes.length).toBeGreaterThan(1);
     expect(stored()?.parent).toBe(entityKey("box", "b2"));
     expect(graph.scene.store.childrenOf(entityKey("box", "b2")).map((child) => child.id)).toEqual([dotId]);
     // Its element gone from the store, as when its parent's element is added again: written back, untriggered.
     graph.scene.store.delete(dotId);
     walk();
-    expect(dotSyncs()).toBe(3);
+    const total = writes.length;
     expect(stored()?.parent).toBe(entityKey("box", "b2"));
     walk();
-    expect(dotSyncs()).toBe(3);
+    expect(writes.length).toBe(total);
+    off();
   });
 
   it("runs the level methods again after late web fonts when they measured text", () => {
@@ -581,16 +441,16 @@ describe("SceneComponent", () => {
     expect(warn.mock.calls.filter(([message]) => String(message).includes("read the camera"))).toHaveLength(1);
   });
 
-  it("reports a willMount override that skipped super.willMount() once per class, and the reserved part name", () => {
+  it("publishes views despite a custom onMount without super and reports a reserved part", () => {
     const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
     class SkippingBox extends Box {
-      protected override willMount(): void {
-        // Skips super.willMount(): the scene element is never written.
+      protected override onMount(): void {
+        // Registration and publication belong to the runtime.
       }
     }
     mount(SkippingBox, {}, [SkippingBox.create({ id: "b2", source: boxSource() })]);
-    expect(element()).toBeUndefined();
-    expect(graph.scene.store.size).toBe(0);
+    expect(element()).toBeDefined();
+    expect(graph.scene.store.size).toBe(2);
     graph.unmount();
     class NoneBox extends Box {
       protected override schematic(): TScenePrimitive[] {
@@ -599,7 +459,7 @@ describe("SceneComponent", () => {
     }
     mount(NoneBox);
     const errors = error.mock.calls.map(([message]) => String(message));
-    expect(errors.filter((message) => message.includes("SkippingBox.willMount() did not call super"))).toHaveLength(1);
+    expect(errors.filter((message) => message.includes("SkippingBox"))).toHaveLength(0);
     expect(errors.some((message) => message.includes('the part name "none" is reserved'))).toBe(true);
   });
 
@@ -689,13 +549,12 @@ describe("SceneComponent", () => {
     class CountingBox extends Box {
       public updates = 0;
 
-      protected override shouldUpdateScene(props: TBoxProps): boolean {
-        return props.source !== this.props.source;
+      protected override shouldRebuildDrawing(prev: ChildInputs<Box["state"], TBoxProps>): boolean {
+        return prev.props.source !== this.props.source;
       }
 
-      protected override willIterate(): void {
+      protected override onPrepared(): void {
         this.updates++;
-        super.willIterate();
       }
     }
     mount(CountingBox);

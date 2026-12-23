@@ -1,9 +1,10 @@
 import { Graph } from "../../../../graph";
-import { Component } from "../../../../lib";
+import type { Component } from "../../../../lib/scene/Component";
 import { TConnection } from "../../../../store/connection/ConnectionState";
 import { BlockConnection, TConnectionProps } from "../BlockConnection";
-import { BlockConnections } from "../BlockConnections";
 import { MultipointConnection } from "../MultipointConnection";
+
+import { mountLine } from "./mountLine";
 
 const baseProps: TConnectionProps = {
   id: "c",
@@ -22,7 +23,7 @@ interface ITestView extends Component {
   applyProps<K extends keyof TConnectionProps>(nextProps: Pick<TConnectionProps, K>): void;
 }
 
-type TTestViewConstructor = new (props: TConnectionProps, parent: BlockConnections) => ITestView;
+type TTestViewConstructor = typeof TestConnection | typeof TestMultipointConnection;
 
 class TestConnection extends BlockConnection<TConnection> implements ITestView {
   public refresh(): void {
@@ -35,7 +36,7 @@ class TestConnection extends BlockConnection<TConnection> implements ITestView {
 
   public applyProps<K extends keyof TConnectionProps>(nextProps: Pick<TConnectionProps, K>): void {
     this.setProps(nextProps);
-    this.checkData();
+    this.runtime.applyNow(this, 1);
   }
 }
 
@@ -50,7 +51,7 @@ class TestMultipointConnection extends MultipointConnection implements ITestView
 
   public applyProps<K extends keyof TConnectionProps>(nextProps: Pick<TConnectionProps, K>): void {
     this.setProps(nextProps);
-    this.checkData();
+    this.runtime.applyNow(this, 1);
   }
 }
 
@@ -66,7 +67,7 @@ function createGraph(): Graph {
 
 function createView(View: TTestViewConstructor, props: TConnectionProps): ITestView {
   const graph = createGraph();
-  const view = new View(props, new BlockConnections({}, graph.getGraphLayer()));
+  const view = mountLine(graph, View.create(props));
   view.refresh();
   return view;
 }
@@ -74,7 +75,7 @@ function createView(View: TTestViewConstructor, props: TConnectionProps): ITestV
 function getBBox(View: TTestViewConstructor, props: TConnectionProps): TBBox {
   const view = createView(View, props);
   const bBox = view.bounds();
-  Component.unmount(view);
+  view.runtime.unmount(view);
   return bBox;
 }
 
@@ -95,13 +96,13 @@ describe.each([
 
     view.applyProps({ useTightBezierBounds: true });
     expect(view.bounds()).toEqual(tightBBox);
-    Component.unmount(view);
+    view.runtime.unmount(view);
   });
 });
 
 it("keeps the next showConnectionArrows value when bounds mode changes in the same update", () => {
   const graph = createGraph();
-  const view = new TestConnection(baseProps, new BlockConnections({}, graph.getGraphLayer()));
+  const view = mountLine(graph, TestConnection.create(baseProps));
   view.refresh();
   const { store } = graph.scene;
   const elementId = view.getSceneKey()?.elementId ?? "";
@@ -119,5 +120,5 @@ it("keeps the next showConnectionArrows value when bounds mode changes in the sa
 
   expect(publishedArrow).toBe(false);
   expect(drawnParts()).toEqual(["line"]);
-  Component.unmount(view);
+  view.runtime.unmount(view);
 });

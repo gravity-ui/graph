@@ -1,9 +1,9 @@
 import { batch } from "@preact/signals-core";
 
-import { GraphComponent } from "../components/canvas/GraphComponent";
 import { TBlock } from "../components/canvas/blocks/Block";
 import { Graph } from "../graph";
 import { TGraphColors, TGraphColorsPatch, TGraphConstants, TGraphConstantsPatch } from "../graphConfig";
+import { Component } from "../lib/scene/Component";
 import { ESelectionStrategy } from "../services/selection/types";
 import { TBlockId } from "../store/block/Block";
 import { TConnection, TConnectionId } from "../store/connection/ConnectionState";
@@ -51,8 +51,8 @@ export class PublicGraphApi {
   }
 
   /**
-   * Zooms to GraphComponent instances. An empty list returns false without moving the camera.
-   * @param instances -  {@link GraphComponent} instances to zoom to
+   * Zooms to Component instances. An empty list returns false without moving the camera.
+   * @param instances -  {@link Component} instances to zoom to
    * @param zoomConfig - {@link ZoomConfig} zoom config
    * @returns {boolean} true if zoom is successful, false otherwise
    *
@@ -62,7 +62,7 @@ export class PublicGraphApi {
    * graph.zoomToElements([component1, component2], { transition: 1000, padding: 50 });
    * ```
    */
-  public zoomToElements<T extends GraphComponent = GraphComponent>(elements: T[], zoomConfig?: ZoomConfig) {
+  public zoomToElements<T extends Component = Component>(elements: T[], zoomConfig?: ZoomConfig) {
     if (elements.length === 0) {
       return false;
     }

@@ -1,17 +1,23 @@
-import type { Signal } from "@preact/signals-core";
-import { computed, signal } from "@preact/signals-core";
+import type { ReadonlySignal, Signal } from "@preact/signals-core";
+import { batch, computed, signal } from "@preact/signals-core";
 import cloneDeep from "lodash/cloneDeep";
 
-import { TAnchor, TAnchorId } from "../../components/canvas/anchors";
+import type { Anchor, TAnchor, TAnchorId } from "../../components/canvas/anchors";
 import { Block, TBlock } from "../../components/canvas/blocks/Block";
 import { ESelectionStrategy, ISelectionBucket } from "../../services/selection/types";
-import { AnchorState } from "../anchor/Anchor";
+import { anchorEntityId, parseAnchorEntityId } from "../anchor/anchorEntityId";
 
 import { BlockListStore } from "./BlocksList";
 
 export type TBlockId = string | number;
 
 export const IS_BLOCK_TYPE = "Block" as const;
+
+const EMPTY_ANCHORS: TAnchor[] = [];
+Object.freeze(EMPTY_ANCHORS);
+
+/** @internal Bound a short scan of individual anchors, for data and for mounted children. */
+export const LINEAR_ANCHOR_LIMIT = 12;
 
 export class BlockState<T extends TBlock = TBlock> {
   public static fromTBlock(store: BlockListStore, block: TBlock): BlockState<TBlock> {
@@ -21,13 +27,12 @@ export class BlockState<T extends TBlock = TBlock> {
   protected $rawState: Signal<T>;
 
   /**
-   * Block state signal
-   *
-   * @returns {ReadonlySignal<T>} Block state
+   * Current model snapshot. Publish by replacement. Nested fields (including anchor data and custom metadata)
+   * are immutable inputs: pass a new object for each changed branch. A position update reuses those fields.
    */
-  public $state = computed(() => ({
-    ...this.$rawState.value,
-  }));
+  public get $state(): ReadonlySignal<T> {
+    return this.$rawState;
+  }
 
   /**
    * Block id
@@ -69,8 +74,6 @@ export class BlockState<T extends TBlock = TBlock> {
     return this.blockSelectionBucket.isSelected(this.$rawState.peek().id);
   }
 
-  public readonly $anchorStates: Signal<AnchorState[]> = signal([]);
-
   /**
    * Block geometry signal
    *
@@ -93,42 +96,52 @@ export class BlockState<T extends TBlock = TBlock> {
    *
    * @returns {ReadonlySignal<Map<string, number>>} Block anchor indexes
    */
-  public $anchorIndexs = computed(() => {
-    const typeIndex = new Map<string, number>();
-    return new Map(
-      this.$anchorStates.value
-        ?.sort((a, b) => (a.state.index || 0) - (b.state.index || 0))
-        .map((anchorState) => {
-          const type = anchorState.state.type;
-          const index = typeIndex.get(type) ?? 0;
-          typeIndex.set(type, index + 1);
-          return [anchorState.id, index];
-        }) || []
-    );
-  });
+  private declare indexSignal?: ReadonlySignal<Map<string, number>>;
+  public get $anchorIndexs(): ReadonlySignal<Map<string, number>> {
+    return (this.indexSignal ??= computed(() => {
+      const typeIndex = new Map<string, number>();
+      return new Map(
+        this.$anchors.value
+          .slice()
+          .sort((a, b) => (a.index || 0) - (b.index || 0))
+          .map(({ id, type }) => {
+            const index = typeIndex.get(type) ?? 0;
+            typeIndex.set(type, index + 1);
+            return [id, index];
+          })
+      );
+    }));
+  }
 
   /**
    * Block anchors signal
    *
    * @returns {ReadonlySignal<TAnchor[]>} Block anchors
    */
-  public $anchors = computed(() => {
-    return this.$anchorStates.value?.map((anchorState) => anchorState.asTAnchor()) || [];
-  });
+  public $anchors = computed(() => this.$rawState.value.anchors ?? EMPTY_ANCHORS);
 
   /**
    * The selected anchors of this block (the anchor selection bucket holds block-qualified ids, see `anchorEntityId`)
    *
-   * @returns {AnchorState[]} Block selected anchors
+   * @returns {TAnchor[]} Block selected anchors
    */
-  public $selectedAnchors = computed(() => {
-    const selected = this.store.anchorSelectionBucket.$selected.value;
-    return this.$anchorStates.value?.filter((anchorState) => selected.has(anchorState.entityId)) || [];
-  });
+  private declare selectedAnchorsSignal?: ReadonlySignal<TAnchor[]>;
+  public get $selectedAnchors(): ReadonlySignal<TAnchor[]> {
+    return (this.selectedAnchorsSignal ??= computed(() => {
+      for (const id of this.store.anchorSelectionBucket.$selected.value) {
+        const address = parseAnchorEntityId(id);
+        if (address?.blockId === this.id && this.isAttached()) {
+          const selected = this.getAnchorData(address.anchorId);
+          if (selected) return [selected];
+        }
+      }
+      return [];
+    }));
+  }
 
   public readonly $viewComponent = signal<Block | undefined>(undefined);
 
-  private pendingHidden?: boolean;
+  private declare pendingHidden?: boolean;
 
   /** Reactive flag that mirrors the canvas component's hidden state. */
   public readonly $hidden = signal<boolean>(false);
@@ -138,11 +151,11 @@ export class BlockState<T extends TBlock = TBlock> {
     block: T,
     private readonly blockSelectionBucket: ISelectionBucket<string | number>
   ) {
-    this.$rawState = signal(block);
-    this.$anchorStates.value = block.anchors?.map((anchor) => new AnchorState(this, anchor)) ?? [];
+    // Keep membership independent of edits to the caller's array. The block and its anchors share this list.
+    this.$rawState = signal(block.anchors ? { ...block, anchors: block.anchors.slice() } : { ...block });
   }
 
-  public onAnchorSelected(anchorId: AnchorState["id"], selected: boolean) {
+  public onAnchorSelected(anchorId: TAnchorId, selected: boolean) {
     if (!this.isAttached()) return;
     this.store.setAnchorSelection(this.id, anchorId, selected);
   }
@@ -157,12 +170,54 @@ export class BlockState<T extends TBlock = TBlock> {
     this.store.updateBlocksSelection([this.id], selected, strategy);
   }
 
-  public getSelectedAnchor(): AnchorState | undefined {
+  public getSelectedAnchor(): TAnchor | undefined {
     return this.$selectedAnchors.value[0];
   }
 
-  public getAnchorState(id: AnchorState["id"]) {
-    return this.$anchorStates.value.find((state) => state.id === id);
+  /** Selection belongs to the qualified address even before a view exists. */
+  public isAnchorSelected(id: TAnchorId): boolean {
+    return (
+      this.isAttached() &&
+      this.getAnchorData(id) !== undefined &&
+      this.store.anchorSelectionBucket.isSelected(anchorEntityId(this.id, id))
+    );
+  }
+
+  private declare longList?: { items: TAnchor[]; index: Map<TAnchorId, TAnchor> };
+
+  /** Reactive data lookup independent of the current level of detail. */
+  public getAnchorData(id: TAnchorId): TAnchor | undefined {
+    const items = this.$anchors.value;
+    if (items.length <= LINEAR_ANCHOR_LIMIT) return items.find((anchor) => anchor.id === id);
+    if (this.longList?.items !== items) this.longList = { items, index: new Map(items.map((item) => [item.id, item])) };
+    return this.longList.index.get(id);
+  }
+
+  private declare selectedView?: { id: TAnchorId; view: Signal<Anchor | undefined> };
+
+  /** @internal Only the currently selected anchor needs a reactive view for SelectionService. */
+  public observeSelectedAnchor(id: TAnchor["id"]): Anchor | undefined {
+    if (this.selectedView?.id !== id) {
+      const view = signal(this.$viewComponent.peek()?.getAnchor(id), {
+        unwatched: () => {
+          if (this.selectedView?.view === view) this.selectedView = undefined;
+        },
+      });
+      this.selectedView = { id, view };
+    }
+    return this.selectedView.view.value;
+  }
+
+  /** @internal A visual anchor may mount before or after selection. */
+  public bindAnchorView(id: TAnchorId, view: Anchor): void {
+    if (this.selectedView?.id === id) this.selectedView.view.value = view;
+  }
+
+  /** @internal Ignore cleanup from an earlier instance after a class change. */
+  public unbindAnchorView(id: TAnchorId, view: Anchor): void {
+    if (this.selectedView?.id === id && this.selectedView.view.peek() === view) {
+      this.selectedView.view.value = undefined;
+    }
   }
 
   public updateXY(x: number, y: number, forceUpdate = false) {
@@ -175,16 +230,13 @@ export class BlockState<T extends TBlock = TBlock> {
 
   public setViewComponent(blockComponent: Block): void {
     this.$viewComponent.value = blockComponent;
-    if (this.pendingHidden !== undefined) {
-      blockComponent.setHiddenBlock(this.pendingHidden);
+    if (this.pendingHidden !== undefined || this.$hidden.peek()) {
+      blockComponent.setHiddenBlock(this.$hidden.peek());
       this.pendingHidden = undefined;
     }
   }
 
-  /**
-   * The block's component no longer shows this state: the block was removed and added back with its id before a
-   * frame, and its kept component bound to the new state. This state then names no component.
-   */
+  /** The scene no longer presents this block. */
   public unsetViewComponent(): void {
     this.$viewComponent.value = undefined;
   }
@@ -216,23 +268,38 @@ export class BlockState<T extends TBlock = TBlock> {
     this.store.anchorSelectionBucket.reset();
   }
 
+  private publish(next: T): void {
+    batch(() => {
+      this.$rawState.value = next;
+      const view = this.$viewComponent.peek();
+      // A $viewComponent subscriber may write while the subclass constructor is still running.
+      // Initial input commit already reads the latest model.
+      if (view?.isMounted()) view.performRender();
+    });
+  }
+
   public setName(newName: string) {
-    this.$rawState.value = {
-      ...this.$rawState.value,
-      name: newName,
-    };
+    this.publish({ ...this.$rawState.value, name: newName });
   }
 
   public updateAnchors(anchors: TAnchor[]) {
-    const anchorsMap = new Map(this.$anchorStates.value.map((a) => [a.id, a]));
-    this.$anchorStates.value = anchors.map((anchor) => {
-      const anchorState = anchorsMap.get(anchor.id);
-      if (anchorState) {
-        anchorState.update(anchor);
-        return anchorState;
-      }
-      return new AnchorState(this, anchor);
-    });
+    this.applyBlock({ ...this.$rawState.peek(), anchors }, true);
+  }
+
+  private syncAnchors(before: TAnchor[], after: TAnchor[]): void {
+    if (this.longList) this.longList = undefined;
+    const block = this.$viewComponent.peek();
+    if (!block && !this.selectedView) return;
+    // The usual case is an edit in place. Only a structural change needs a temporary index.
+    if (before.every((anchor, index) => anchor.id === after[index]?.id)) return;
+    const remaining = new Set(after.map((anchor) => anchor.id));
+    for (const entry of before) {
+      const { id } = entry;
+      if (remaining.has(id)) continue;
+      // The retiring view may still be held by a press. It must keep its old binding until reconciliation.
+      block?.noteRemovedAnchor(entry);
+      if (this.selectedView?.id === id) this.selectedView.view.value = undefined;
+    }
   }
 
   /**
@@ -242,28 +309,28 @@ export class BlockState<T extends TBlock = TBlock> {
    * @returns void
    */
   public updateBlock(block: Partial<T>): void {
-    // Update anchors first to ensure they have correct state when geometry changes
-    if (block.anchors) this.updateAnchors(block.anchors);
     const previous = this.$rawState.value;
-    this.applyBlock(Object.assign({}, previous, block, { id: previous.id }));
+    this.applyBlock(Object.assign({}, previous, block, { id: previous.id }), "anchors" in block);
   }
 
   /** @internal Replaces the data of a retained block when applying a complete snapshot. */
   public replaceBlock(block: T): void {
-    this.getViewComponent()?.clearRemovedData(this.$state.peek(), block);
-    if (block.anchors || this.$anchorStates.peek().length) this.updateAnchors(block.anchors ?? []);
-    this.applyBlock({ ...block, id: this.$rawState.value.id });
+    this.applyBlock({ ...block, id: this.$rawState.value.id }, true);
   }
 
-  private applyBlock(next: T): void {
+  private applyBlock(next: T, replaceAnchors: boolean): void {
     if (next.is !== this.$rawState.value.is) this.store.noteViewClassChange();
-    this.$rawState.value = next;
+    if (replaceAnchors) {
+      const before = this.$anchors.peek();
+      if (next.anchors) next.anchors = next.anchors.slice();
+      batch(() => {
+        this.syncAnchors(before, next.anchors ?? EMPTY_ANCHORS);
+        this.publish(next);
+      });
+    } else {
+      this.publish(next);
+    }
     this.getViewComponent()?.updateHitBox(this.$geometry.value, true);
-  }
-
-  /** The anchor state of an anchor id; data read from JSON can carry number anchor ids (`TAnchorId`). */
-  public getAnchorById(anchorId: TAnchorId): AnchorState | undefined {
-    return this.$anchorStates.value.find((anchor) => anchor.id === anchorId);
   }
 
   /**

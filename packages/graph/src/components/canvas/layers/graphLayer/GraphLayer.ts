@@ -1,10 +1,9 @@
 import type { Graph } from "../../../../graph";
-import type { Component } from "../../../../lib/Component";
 import { Layer, LayerContext, LayerProps } from "../../../../services/Layer";
-import { Camera, TCameraProps } from "../../../../services/camera/Camera";
+import { Camera } from "../../../../services/camera/Camera";
 import type { ICamera } from "../../../../services/camera/CameraService";
-import { Blocks } from "../../blocks/Blocks";
-import { BlockConnections } from "../../connections/BlockConnections";
+import { BlockViews } from "../../blocks/Blocks";
+import { ConnectionViews } from "../../connections/BlockConnections";
 
 export type TGraphLayerProps = LayerProps & {
   camera: ICamera;
@@ -20,7 +19,7 @@ export type TGraphLayerContext = LayerContext & {
 };
 
 export class GraphLayer extends Layer<TGraphLayerProps, TGraphLayerContext> {
-  public declare $: Component["$"] & { camera?: Camera };
+  public camera?: Camera;
 
   constructor(props: TGraphLayerProps) {
     super({
@@ -42,22 +41,49 @@ export class GraphLayer extends Layer<TGraphLayerProps, TGraphLayerContext> {
     return this.requireCanvas();
   }
 
-  protected afterInit(): void {
-    this.onSignal(this.context.graph.rootStore.blocksList.$blocks, () => {
-      this.performRender();
-    });
-    this.onSignal(this.context.graph.rootStore.connectionsList.$connections, () => {
-      this.performRender();
-    });
-    super.afterInit();
+  private blockViews?: BlockViews;
+  private connectionViews?: ConnectionViews;
+  private painted = false;
+
+  /** Models keep the roots. The camera target serves wheel, background presses and pan only. */
+  public prepareModels(): void {
+    if (!this.attached) return;
+    const { runtime } = this.context.graph.scene;
+    this.camera ??= runtime.mount(Camera.create({ root: this.root }));
+    const blocks = (this.blockViews ??= new BlockViews(this.context));
+    const connections = (this.connectionViews ??= new ConnectionViews(this.context));
+    blocks.sync(this.context);
+    connections.sync(this.context);
   }
 
-  public updateChildren() {
-    const cameraProps: TCameraProps = {
-      children: [BlockConnections.create({}), Blocks.create()],
-      root: this.root,
-    };
+  protected override render(): void {
+    super.render();
+    this.painted = true;
+  }
 
-    return [Camera.create(cameraProps, { ref: "camera" })];
+  public paintConnections(): void {
+    const surface = this.connectionViews;
+    if (!this.attached) return;
+    if (surface && (this.painted || surface.dirty)) {
+      if (!this.painted) this.resetTransform();
+      surface.paint(this.getCullingViewport(), this.shouldRenderChildren);
+    }
+    this.painted = false;
+  }
+
+  // Model views and their HTML delegates outlive a temporary detach. Layer resources do not.
+  protected override unmount(): void {
+    this.connectionViews?.dispose();
+    this.blockViews?.dispose();
+    this.blockViews = this.connectionViews = undefined;
+    super.unmount();
+  }
+
+  protected override unmountLayer(): void {
+    if (this.camera) {
+      this.context.graph.scene.runtime.unmount(this.camera);
+      delete this.camera;
+    }
+    super.unmountLayer();
   }
 }

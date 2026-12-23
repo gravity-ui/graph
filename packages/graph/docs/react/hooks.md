@@ -15,7 +15,7 @@ This document describes all available React hooks for working with @gravity-ui/g
 ### State Hooks
 - [useBlockState](#useblockstate) - Gets and subscribes to block state changes
 - [useBlockViewState](#useblockviewstate) - Gets the view component of a block
-- [useBlockAnchorState](#useblockanchorstate) - Gets and subscribes to anchor state changes
+- [Anchor hooks](#anchor-hooks) - Follow data, ports and live views
 
 ### Signal Hooks
 - [useSignal](#usesignal) - Subscribes to signal values for reactive updates
@@ -46,7 +46,9 @@ import {
   useLayer,
   useBlockState,
   useBlockViewState,
-  useBlockAnchorState,
+  useBlockAnchorData,
+  useBlockAnchorView,
+  useBlockAnchorPosition,
   useSignal,
   useComputedSignal,
   useSignalEffect,
@@ -358,44 +360,17 @@ function BlockView({ graph, blockId }: Props): JSX.Element | null {
 
 Returns the block's view component (`CanvasBlock`) or `undefined`.
 
-### useBlockAnchorState
+### Anchor hooks
 
-Hook to get and subscribe to anchor state changes.
+- `useBlockAnchorData(graph, anchor)` follows the current `TAnchor` by block and local ID, even
+  before the owner creates an anchor component.
+- `useBlockAnchorView(graph, anchor, ref)` follows the current view, its props, state, tags and port
+  position. The snapshot can be absent, and `view.anchor` can be absent while the port exists.
+  Use `view.invoke(action)` to run behavior on the current live target.
+- `useBlockAnchorPosition(graph, anchor, ref)` also writes the local coordinates to
+  `--graph-block-anchor-x` and `--graph-block-anchor-y` on the referenced element.
 
-```typescript
-import { useBlockAnchorState } from "@gravity-ui/graph-react";
-import type { Graph } from "@gravity-ui/graph";
-import type { TAnchor, AnchorState } from "@gravity-ui/graph";
-
-interface Props {
-  graph: Graph;
-  anchor: TAnchor;
-}
-
-function AnchorInfo({ graph, anchor }: Props): JSX.Element | null {
-  // Returns: AnchorState | undefined
-  const anchorState: AnchorState | undefined = useBlockAnchorState(graph, anchor);
-
-  if (!anchorState) return null;
-
-  return (
-    <div className={anchorState.$selected.value ? "selected" : ""}>
-      Anchor: {anchor.id}
-    </div>
-  );
-}
-```
-
-#### Parameters
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `graph` | `Graph` | Graph instance |
-| `anchor` | `TAnchor` | Anchor object (must include `blockId`) |
-
-#### Returns
-
-Returns `AnchorState | undefined` - the anchor state object.
+`GraphBlockAnchor` uses the same binding. See [custom components](../migration-guides/scene-components.md).
 
 ## Signal Hooks
 

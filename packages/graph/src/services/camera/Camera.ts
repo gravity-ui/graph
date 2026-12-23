@@ -1,10 +1,10 @@
 import { effect } from "@preact/signals-core";
 
-import { EventedComponent } from "../../components/canvas/EventedComponent/EventedComponent";
 import { TGraphLayerContext } from "../../components/canvas/layers/graphLayer/GraphLayer";
-import { Component, ESchedulerPriority } from "../../lib";
+import { ESchedulerPriority } from "../../lib";
 import { TComponentProps, TComponentState } from "../../lib/Component";
-import { ChildDescriptor } from "../../lib/CoreComponent";
+import { Component } from "../../lib/scene/Component";
+import { releaseModel } from "../../lib/scene/lifecycle";
 import { getXY } from "../../utils/functions";
 import { clamp } from "../../utils/functions/clamp";
 import { EWheelIntent, isPinchZoomGesture, normalizeWheelDelta } from "../../utils/functions/wheelIntent";
@@ -17,7 +17,6 @@ import { ICamera } from "./CameraService";
 
 export type TCameraProps = TComponentProps & {
   root?: HTMLElement;
-  children: ChildDescriptor[];
 };
 
 // Capture reaches the innermost graph even when a closed shadow root hides it from the outer bubble listener.
@@ -46,7 +45,7 @@ function canScroll(element: Element, panX: number, panY: number): boolean {
   );
 }
 
-export class Camera extends EventedComponent<TCameraProps, TComponentState, TGraphLayerContext> {
+export class Camera extends Component<TCameraProps, TComponentState, TGraphLayerContext> {
   private camera: ICamera;
 
   private ownerDocument: Document;
@@ -59,7 +58,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
 
   private unsubscribeCamera?: () => void;
 
-  constructor(props: TCameraProps, parent: Component) {
+  constructor(props: TCameraProps, parent?: Component) {
     super(props, parent);
 
     this.camera = this.context.camera;
@@ -84,13 +83,9 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     this.context.graph.api.unsetSelection();
   }
 
-  protected setRoot() {
-    this.setContext({
-      root: this.props.root,
-    });
-    this.addWheelListener(this.props.root);
+  protected override usesSceneLevels() {
+    return false;
   }
-
   protected addWheelListener(root = this.props.root) {
     root?.addEventListener("wheel", claimWheel, { capture: true, passive: true });
     root?.addEventListener("wheel", this.handleWheelEvent, { passive: false });
@@ -101,17 +96,8 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     root?.removeEventListener("wheel", this.handleWheelEvent);
   }
 
-  protected propsChanged(nextProps: TCameraProps) {
-    if (this.props.root !== nextProps.root) {
-      this.removeWheelListener();
-      this.addWheelListener(nextProps.root);
-    }
-    super.propsChanged(nextProps);
-  }
-
-  protected unmount() {
+  public override [releaseModel]() {
     if (this.dragEmitter) stopDragListening(this.dragEmitter);
-    super.unmount();
 
     this.stopAutoPanning();
     this.removeWheelListener();
@@ -200,12 +186,7 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
   }
 
   /** @internal Pan by the pointer displacement in CSS pixels, including the threshold-crossing move. */
-  public startPan(
-    hit: EventedComponent | undefined,
-    down: PointerEvent,
-    move: DragStartMove,
-    signal: AbortSignal
-  ): void {
+  public startPan(hit: Component | undefined, down: PointerEvent, move: DragStartMove, signal: AbortSignal): void {
     if (this.dragEmitter) stopDragListening(this.dragEmitter);
     let previous = down;
     const session = createDragSession(this.ownerDocument, {
@@ -310,9 +291,5 @@ export class Camera extends EventedComponent<TCameraProps, TComponentState, TGra
     } // bottom
 
     this.camera.move(deltaX, deltaY);
-  }
-
-  public updateChildren() {
-    return this.props.children;
   }
 }

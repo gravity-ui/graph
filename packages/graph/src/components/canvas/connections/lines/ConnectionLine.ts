@@ -131,7 +131,7 @@ export abstract class ConnectionLine<C extends BlockConnection<TConnection> = Bl
    * dirty chunk. Called by the component.
    */
   public update(
-    state: TBaseConnectionState = this.connection.state,
+    state: TBaseConnectionState = this.connection.lineInputs(),
     props: TConnectionProps = this.connection.props
   ): void {
     this.readStrokes(state, props);
@@ -143,7 +143,7 @@ export abstract class ConnectionLine<C extends BlockConnection<TConnection> = Bl
    * state and keeps them, without telling the batch. The component reads the widths for its bounds in between.
    */
   public readStrokes(
-    state: TBaseConnectionState = this.connection.state,
+    state: TBaseConnectionState = this.connection.lineInputs(),
     props: TConnectionProps = this.connection.props
   ): void {
     this.stroke = this.getStroke(state);
@@ -165,7 +165,7 @@ export abstract class ConnectionLine<C extends BlockConnection<TConnection> = Bl
    * read last.
    */
   public updateItems(
-    state: TBaseConnectionState = this.connection.state,
+    state: TBaseConnectionState = this.connection.lineInputs(),
     props: TConnectionProps = this.connection.props
   ): void {
     // A connection subclass can initialize its decoration as a field after constructing the line.
@@ -222,12 +222,12 @@ export abstract class ConnectionLine<C extends BlockConnection<TConnection> = Bl
 
   /** The stroke of the last update(), for style() and encoding. */
   protected getCurrentStroke(): TLineStroke {
-    this.stroke ??= this.getStroke(this.connection.state);
+    this.stroke ??= this.getStroke(this.connection.lineInputs());
     return this.stroke;
   }
 
   protected getCurrentArrowStroke(): TLineStroke {
-    this.arrowStroke ??= this.getArrowStroke(this.connection.state);
+    this.arrowStroke ??= this.getArrowStroke(this.connection.lineInputs());
     return this.arrowStroke;
   }
 

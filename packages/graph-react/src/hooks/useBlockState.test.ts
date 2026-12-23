@@ -2,7 +2,7 @@ import { Graph } from "@gravity-ui/graph";
 import type { TBlock } from "@gravity-ui/graph";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
-import { useBlockAnchorState } from "./useBlockAnchorState";
+import { useBlockAnchorData } from "./useBlockAnchorPosition";
 import { useBlockState, useBlockViewState, useSyncBlockState } from "./useBlockState";
 
 const block = {
@@ -23,7 +23,7 @@ test("block and anchor hooks follow missing, added, removed and recreated IDs", 
     state: useBlockState(graph, "block"),
     sync: useSyncBlockState(graph, "block"),
     view: useBlockViewState(graph, "block"),
-    anchor: useBlockAnchorState(graph, anchor),
+    anchor: useBlockAnchorData(graph, anchor),
   }));
   expect(result.current.state).toBeUndefined();
   expect(result.current.sync).toBeUndefined();
@@ -31,7 +31,7 @@ test("block and anchor hooks follow missing, added, removed and recreated IDs", 
   act(() => graph.setEntities({ blocks: [block] }));
   expect(result.current.state?.id).toBe("block");
   expect(result.current.sync).toBe(result.current.state);
-  expect(result.current.anchor?.asTAnchor()).toEqual(block.anchors[0]);
+  expect(result.current.anchor).toEqual(block.anchors[0]);
   expect(result.current.state?.$anchors.value[0]).toEqual(block.anchors[0]);
   act(() => graph.api.updateBlock({ id: "block", anchors: [] }));
   expect(result.current.anchor).toBeUndefined();
@@ -41,7 +41,7 @@ test("block and anchor hooks follow missing, added, removed and recreated IDs", 
   expect(result.current.sync).toBeUndefined();
   expect(result.current.view).toBeUndefined();
   act(() => graph.setEntities({ blocks: [block] }));
-  expect(result.current.anchor?.asTAnchor()).toEqual(block.anchors[0]);
+  expect(result.current.anchor).toEqual(block.anchors[0]);
   expect(result.current.state?.$anchors.value[0]).toEqual(block.anchors[0]);
   unmount();
   graph.unmount();

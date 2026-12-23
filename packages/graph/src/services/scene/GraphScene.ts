@@ -3,8 +3,8 @@ import type { ReadonlySignal, Signal } from "@preact/signals-core";
 
 import type { Graph } from "../../graph";
 import { Component } from "../../lib/Component";
-import type { CoreComponent } from "../../lib/CoreComponent";
 import type { TTileRect } from "../../lib/culling/TileIndex";
+import type { Component as SceneTarget } from "../../lib/scene/Component";
 import { drawElements } from "../../lib/scene/canvas/drawPrimitives";
 import { watchSceneLimits } from "../../lib/scene/diagnostics/sceneLimits";
 import { SceneRendererLayer } from "../../lib/scene/renderer/SceneRendererLayer";
@@ -32,6 +32,7 @@ import { TagStore, entityKey } from "../tags/TagStore";
 import type { TEntityAddress, TEntityId, TEntityType, TTagSet } from "../tags/types";
 import { cameraWorldViewport } from "../visibilityCulling";
 
+import { ComponentRuntime } from "./ComponentRuntime";
 import { DelegatedRanks } from "./DelegatedRanks";
 import { SceneClock } from "./SceneClock";
 import { followSceneAnimation } from "./sceneAnimation";
@@ -97,6 +98,15 @@ export const sceneExportStats = {
 
 const defaultLoader = (): Promise<ISceneBackendModule> => import("../../lib/scene/webgl/WebGLSceneBackend");
 
+type TStyleBinding = {
+  readonly target: TStyleTarget;
+  readonly elementId: string;
+  readonly record: string | TSceneElement;
+  readonly shared: boolean;
+  /** Zero before the first acquire, undefined once detached (including during a store notification). */
+  current: number | undefined;
+};
+
 /** The fields of an update from a row change (`SceneStore.useRow`): the row, its encode key and its raise. */
 const ROW_FIELDS: ReadonlySet<keyof TSceneElement> = new Set<keyof TSceneElement>(["styleId", "primitives", "zIndex"]);
 
@@ -122,6 +132,23 @@ function movesNested(fields: ReadonlySet<keyof TSceneElement> | undefined): bool
 export class GraphScene implements IGraphScene {
   /** Tags of graph entities; rules of the stylesheet read them. */
   public readonly tags = new TagStore();
+  public readonly runtime = new ComponentRuntime(
+    () => this.graph.getGraphLayer().context,
+    () =>
+      this.graph.rootStore.settings.getConfigFlag("viewportCulling") === false
+        ? undefined
+        : cameraWorldViewport(this.graph.$camera.peek()),
+    this
+  );
+  public get hitTest() {
+    return this.graph.hitTest;
+  }
+  public eventRoot() {
+    return this.graph.getGraphLayer()?.camera;
+  }
+  public forgetComponent(view: SceneTarget) {
+    this.graph.input?.forgetComponent(view);
+  }
 
   /** Style rules: target classes, tags, root tags and scopes mapped to part values. */
   public readonly styles = new SceneStyleSheet();
@@ -281,7 +308,9 @@ export class GraphScene implements IGraphScene {
   private readonly resolver: StyleResolver;
 
   /** Style bindings by entity key, latest last; `explain` reads the target of the latest. */
-  private readonly styleBindings = new Map<string, { readonly target: TStyleTarget; readonly elementId: string }[]>();
+  private readonly styleBindings = new Map<string, TStyleBinding[]>();
+
+  private readonly stopTagChanges: () => void;
 
   /** Unbind functions of live style bindings; dispose() calls them. */
   private readonly styleUnbinds = new Set<() => void>();
@@ -305,6 +334,7 @@ export class GraphScene implements IGraphScene {
   private exporting = false;
 
   /** Listener to unsubscribe function. Copy on registration changes so a frame visits its original subscriptions. */
+  private presentationRevision = 0;
   private frameEndListeners = new Map<() => void, () => void>();
 
   /** One counter per entity type a caller asked for (`revisionOf`); "" for elements without a type. */
@@ -385,6 +415,10 @@ export class GraphScene implements IGraphScene {
     this.$styleGeneration = this.resolver.$generation;
     this.$styleCascadeGeneration = this.resolver.$cascadeGeneration;
 
+    this.stopTagChanges = this.tags.subscribeChanges(
+      (key, tags) => this.updateBindings(key, tags),
+      (key) => this.styleBindings.has(key)
+    );
     this.stopConfiguredStyles = effect(() => {
       const targets: (TStyleTarget | undefined)[] = Object.values(settings.$blockComponents.value);
       targets.push(settings.$connection.value);
@@ -448,9 +482,11 @@ export class GraphScene implements IGraphScene {
     return this.$renderer.peek() === "webgl" ? undefined : this.layer.getDRP();
   }
 
-  /** @internal Called by Graph's frame task after layers.update(). */
-  public update(contentRevision = this.replacement): void {
+  /** @internal Prepare producers before immediate layers, then finish their local children and routes. */
+  public update(contentRevision = this.replacement, prepareLayers?: () => void): void {
     if (this.disposed) return;
+    this.runtime.flush(prepareLayers);
+    this.graph.getGraphLayer().paintConnections();
     this.delegatedRanks.flush();
     const camera = this.graph.$camera.peek();
     const level = this.$level.peek();
@@ -460,6 +496,14 @@ export class GraphScene implements IGraphScene {
     const previous = this.cameraFrame.peek();
     if (previous?.camera !== camera || previous.level !== level || previous.canvasDpr !== canvasDpr) {
       this.cameraFrame.value = { camera, level, canvasDpr };
+    }
+    // A logical child can receive its first box during this very draw. Do not
+    // expose a frame with stale targets to HTML and other input consumers.
+    const presentation = this.runtime.deferredViews;
+    if (presentation && presentation.revision !== this.presentationRevision) {
+      this.presentationRevision = presentation.revision;
+      if (this.graph.hitTest.hasPendingUpdates()) this.graph.hitTest.flush();
+      this.graph.input.onPresentationChange();
     }
     // Before the frame-end listeners: a change they make steps at the next frame's end.
     this.stepRevisions();
@@ -725,53 +769,112 @@ export class GraphScene implements IGraphScene {
     if (this.disposed) return noop;
     const elementId = typeof record === "string" ? record : record.id;
     const key = entityKey(entity.type, entity.id);
-    const binding = { target, elementId };
+    const binding: TStyleBinding = { target, elementId, record, shared: !onStyleChange, current: 0 };
+    let stop: (() => void) | undefined;
+    const unbind = (): void => {
+      if (!this.styleUnbinds.delete(unbind)) return;
+      const current = binding.current;
+      binding.current = undefined;
+      stop?.();
+      const list = this.styleBindings.get(key);
+      if (list) {
+        list.splice(list.indexOf(binding), 1);
+        if (!list.length) {
+          this.styleBindings.delete(key);
+          this.tags.releaseBinding(key);
+        }
+      }
+      const element = this.store.get(elementId);
+      if (current) {
+        try {
+          if (element && (typeof record === "string" || element === record)) this.store.setStyle(elementId, 0);
+        } finally {
+          this.resolver.release(current);
+        }
+      }
+    };
+    const bindings = this.styleBindings.get(key);
+    if (bindings) bindings.push(binding);
+    else this.styleBindings.set(key, [binding]);
+    this.styleUnbinds.add(unbind);
+    try {
+      if (onStyleChange) {
+        stop = this.watchStyle(binding, entity, onStyleChange);
+        if (!this.styleUnbinds.has(unbind)) stop();
+      } else {
+        const tags = this.tags.peekOf(entity.type, entity.id);
+        batch(() => untracked(() => this.applyStyle(binding, tags)));
+      }
+    } catch (error) {
+      unbind();
+      throw error;
+    }
+    return unbind;
+  }
+
+  private updateBindings(key: string, tags: TTagSet): void {
+    const bindings = this.styleBindings.get(key);
+    if (!bindings) return;
+    if (bindings.length === 1) {
+      if (bindings[0].shared) this.applyStyle(bindings[0], tags);
+      return;
+    }
+    // A synchronous store observer may detach a sibling while we publish a row.
+    let failure: { error: unknown } | undefined;
+    for (const binding of [...bindings]) {
+      if (!binding.shared) continue;
+      try {
+        this.applyStyle(binding, tags);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+    if (failure) throw failure.error;
+  }
+
+  private applyStyle(binding: TStyleBinding, tags: TTagSet): void {
+    const { record, elementId, target } = binding;
+    if (binding.current === undefined || (typeof record !== "string" && this.store.get(elementId) !== record)) return;
+    // Acquire before release: shared signatures keep their row, even across a tag change.
+    const next = this.resolver.acquire(target, tags);
+    // Defining a new row may synchronously detach the writer or replace its record.
+    const current = binding.current;
+    const element = this.store.get(elementId);
+    if (current === undefined || (typeof record !== "string" && element !== record)) {
+      this.resolver.release(next);
+      return;
+    }
+    binding.current = next;
+    try {
+      // A child draws the inherited row, but owns the one bound here.
+      if (element && this.store.ownStyleOf(elementId) !== next) this.store.setStyle(elementId, next);
+    } finally {
+      if (current) this.resolver.release(current);
+    }
+  }
+
+  /** Custom hooks also observe the global cascade, independently of tag delivery. */
+  private watchStyle(binding: TStyleBinding, entity: TEntityAddress, onStyleChange: (style: TSceneStyle) => void) {
     const $tags = this.tags.$of(entity.type, entity.id);
-    let current = 0;
     let previousTags: TTagSet | undefined;
     let previousStyle: TSceneStyle | undefined;
-    const stop = effect(() => {
+    return effect(() => {
       const tags = $tags.value;
-      if (onStyleChange) track(this.$styleCascadeGeneration);
+      track(this.$styleCascadeGeneration);
       untracked(() => {
-        const element = this.store.get(elementId);
-        if (typeof record !== "string" && element !== record) return;
         if (tags !== previousTags) {
-          // Acquire before release: a row both signatures share is not freed and defined again.
-          const next = this.resolver.acquire(target, tags);
-          // A child's styleId is its drawn row; the row bound here is its own row.
-          if (element && this.store.ownStyleOf(elementId) !== next) this.store.setStyle(elementId, next);
-          if (current !== 0) this.resolver.release(current);
-          current = next;
+          this.applyStyle(binding, tags);
           previousTags = tags;
         }
-        if (element && onStyleChange) {
-          const style = this.store.getStyles()[current];
-          if (style !== previousStyle) {
-            previousStyle = style;
-            onStyleChange(style);
-          }
+        const element = this.store.get(binding.elementId);
+        if (!element || !binding.current || (typeof binding.record !== "string" && element !== binding.record)) return;
+        const style = this.store.getStyles()[binding.current];
+        if (style !== previousStyle) {
+          previousStyle = style;
+          onStyleChange(style);
         }
       });
     });
-    // Recorded after effect(): a throwing first run leaves no binding.
-    const bindings = this.styleBindings.get(key) ?? [];
-    bindings.push(binding);
-    this.styleBindings.set(key, bindings);
-    const unbind = (): void => {
-      if (!this.styleUnbinds.delete(unbind)) return;
-      stop();
-      const element = this.store.get(elementId);
-      if (element && (typeof record === "string" || element === record)) this.store.setStyle(elementId, 0);
-      if (current !== 0) this.resolver.release(current);
-      current = 0;
-      const list = this.styleBindings.get(key) ?? [];
-      const index = list.indexOf(binding);
-      if (index >= 0) list.splice(index, 1);
-      if (list.length === 0) this.styleBindings.delete(key);
-    };
-    this.styleUnbinds.add(unbind);
-    return unbind;
   }
 
   /**
@@ -865,7 +968,7 @@ export class GraphScene implements IGraphScene {
    * parent), then by the key's sub-order; other components (groups and layer components) by
    * (zIndex, renderOrder), above scene components of the same zIndex.
    */
-  public compareOrder(a: CoreComponent, b: CoreComponent): number {
+  public compareOrder(a: SceneTarget, b: SceneTarget): number {
     const left = this.sceneElementOf(a);
     const right = this.sceneElementOf(b);
     if (left && right) return this.store.compareOrder(left.element, right.element) || left.sub - right.sub;
@@ -881,7 +984,7 @@ export class GraphScene implements IGraphScene {
    * A key whose element is not in the store (not written yet, or deleted) gives none: the component then compares by
    * its tree (zIndex, renderOrder), as one without a key.
    */
-  private sceneElementOf(component: CoreComponent): { element: TSceneElement; sub: number } | undefined {
+  private sceneElementOf(component: SceneTarget): { element: TSceneElement; sub: number } | undefined {
     const key = isSceneKeyed(component) ? component.getSceneKey() : undefined;
     const element = key ? this.store.get(key.elementId) : undefined;
     return key && element ? { element, sub: key.sub } : undefined;
@@ -997,6 +1100,17 @@ export class GraphScene implements IGraphScene {
         const cleanup = prepare({ rect: image.rect, level: image.level });
         if (cleanup) cleanups.push(cleanup);
       }
+      const { x, y, width, height } = image.rect;
+      this.runtime.deferredViews?.prepareExport(
+        image.level,
+        {
+          minX: x,
+          minY: y,
+          maxX: x + width,
+          maxY: y + height,
+        },
+        cleanups
+      );
       if (stats) stats.prepareMs = lap();
       this.drawImage(ctx, image);
       if (stats) stats.drawMs = lap();
@@ -1130,6 +1244,7 @@ export class GraphScene implements IGraphScene {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.runtime.dispose();
     for (const record of this.dataEntities.keys()) this.store.delete(record.id);
     this.contentPaint = undefined;
     this.drawnCamera = undefined;
@@ -1142,6 +1257,7 @@ export class GraphScene implements IGraphScene {
     this.delegatedRanks.dispose();
     this.unsubscribeRenderer?.();
     this.unsubscribeRenderer = undefined;
+    this.stopTagChanges();
     this.stopConfiguredStyles();
     this.stopTheme?.();
     this.stopTheme = undefined;

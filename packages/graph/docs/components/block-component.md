@@ -1,51 +1,8 @@
-# Block Component
+# Block component
 
-`CanvasBlock` (the `Block` class) is the canvas component of a graph block. It is a scene component: `graph.scene`
-draws it on the scene canvas, with Canvas 2D or WebGL, from primitives that its level methods return, and tags and
-style rules paint its parts. `GraphLayer` stays its parent: the block receives events, is hit-tested and is dragged
-there. Its anchors are [`Anchor`](anchors.md) components that draw as child elements of the block's element.
-
-```mermaid
-classDiagram
-    GraphComponent <|-- SceneComponent
-    SceneComponent <|-- Block
-    Block <|-- CustomBlock
-    Block <|-- LegacyCanvasBlock
-    Block -- BlockState
-    Block *-- Anchor
-
-    class SceneComponent {
-        +static mode: "retained"
-        +static entityType
-        +static hitLevels
-        #shouldUpdateScene(nextProps, nextState, nextContext)
-        #minimalistic()
-        #schematic()
-        #detailed()
-        #invalidate()
-        #measureText(text, font)
-        #getHitRect(bounds)
-        +getSceneKey()
-        +isRendered()
-        +isHitOnLevel(level)
-    }
-
-    class Block {
-        +static IS: string
-        +connectedState: BlockState
-        +$viewState: ReadonlySignal
-        +getGeometry()
-        +updatePosition()
-        +getAnchorPosition()
-        +delegateRender(request)
-        +isHeldByHtml()
-        +isRenderDelegated()
-        #getAnchorClass(anchor)
-        #shouldCreateAnchors()
-        #isHoveredBy(target)
-        #raiseOnDragStart()
-    }
-```
+`Block` (also exported as `CanvasBlock`) extends `GraphComponent`. Graph binds one component to each
+block model using `settings.blockComponents`. The block owns the port layout, anchor instances and any
+additional children. See the [migration guide](../migration-guides/scene-components.md) for a typed example.
 
 ## Data and props
 
@@ -64,15 +21,16 @@ type TBlock<T extends Record<string, unknown> = {}> = {
   meta?: T;                  // Custom data
 };
 
-type TBlockProps = TGraphComponentProps & {
+type TBlockProps = ComponentProps & {
   id: TBlockId;
-  font?: string;             // Read by LegacyCanvasBlock's renderText only
+  font?: string;
 };
 ```
 
 Read the current selection with `this.isSelected()` in a block or `blockState.isSelected()` in application code.
-Both read the block selection bucket immediately, even before the next frame. The component state holds block data.
-Changing selection alone leaves that data unchanged and does not trigger the component's `onChange`.
+Both read the block selection bucket immediately, even before the next frame. Selection alone leaves
+`this.model` and local state unchanged. Use `static override geometryTags = [selectedTag]` if selection
+changes the shape, child descriptions or layout.
 
 Use `graph.selectionService.$selection` to observe committed changes. The subscription receives the current value
 immediately. A `blocks-selection-change` listener can inspect the proposed IDs in `event.list` and cancel the change
@@ -89,59 +47,17 @@ stop();
 
 ## Scene components
 
-`SceneComponent` is the base class of components that the scene draws. It owns one scene element, or one child element
-nested in its parent's element (an anchor, a [child component](#child-components)).
-
-- **`static override readonly mode = "retained"`** (the default of `SceneComponent`): the frame walk never visits the component. When an
-  input of its element changes, it queues an update, and its tree applies it before painting (see
-  [Component lifecycle](../system/component-lifecycle.md#7-scene-components)). Unchanged blocks cost a frame nothing.
-  `static override readonly mode = "immediate"` puts a class back into the walk: its update then runs every frame, and its `render()`
-  draws on its layer's canvas.
-- **`static entityType`** (`"block"`, `"anchor"`) is the type of its tag address, the prefix of its element id and the
-  element's `entityType` (`graph.scene.query()` filters by it). The element is styled by the tags of
-  `(entityType, getEntityId())`. A class without one draws with its primitives' own paints: no rule styles it, and it
-  takes no tags.
-- Children of a retained component must be retained, or mounting them throws: a block that draws child components in
-  `render()` extends [`LegacyCanvasBlock`](#legacycanvasblock).
+Pass the data, local state and props types as `Block<Data, LocalState, Props>`. The registry supplies
+the block ID. Use `this.model` for the data applied to this update, `this.connectedState` to access
+the live binding and `this.state` for local values such as an expanded section. Update graph data
+through `graph.api.updateBlock` and local values through `setState`.
 
 ## Updating the look
 
-Declare a component's data with `SceneComponent<Props, State, Context>`. Level methods read the applied
-`this.props`, `this.state` and `this.context`. A custom block can add to the stock shape in one method:
-
-```typescript
-import { CanvasBlock } from "@gravity-ui/graph";
-import type { TScenePrimitive } from "@gravity-ui/graph";
-
-class SubtitledBlock extends CanvasBlock {
-  protected override schematic(): readonly TScenePrimitive[] {
-    const { width, height } = this.state;
-    const subtitle: TScenePrimitive = {
-      kind: "text",
-      part: "title",
-      text: `#${this.props.id}`,
-      family: "sans-serif",
-      size: 12,
-      lineHeight: 14,
-      x: 8,
-      y: height - 22,
-      width: width - 16,
-    };
-    return [...super.schematic(), subtitle];
-  }
-}
-```
-
-The stock block supplies world coordinates through its origin, so dragging it reuses its local primitives.
-If a subclass's shape changes with its coordinates, include that dependency in its
-[`shouldUpdateScene()`](../system/component-lifecycle.md#7-scene-components) override. When a child draws from
-the parent's data, pass it the fields it needs in `updateChildren()` and reconcile its props when those fields
-change.
-
-By default, the scene applies [style rules for selectedTag](../system/tags-and-styles.md) and raises the block
-without rebuilding its primitives. If a level method or `getAnchorClass()` reads `this.isSelected()`, declare
-`static override readonly selectionAffectsPrimitives: boolean = true` on the block class. The view then watches
-the selected tag of its own block and rebuilds on selection changes. Other tags, such as hover, do not trigger this rebuild.
+Graph applies pending inputs together. A move translates the block's local drawing and updates ports
+and hits. A width change also changes the outline. If a custom look depends on world coordinates,
+override `shouldRebuildDrawing(previous, next)` to include those coordinates alongside the default
+check. Use `shouldUpdateChildren` for additional child dependencies or omit it to keep the default.
 
 ## Level methods
 
@@ -244,7 +160,6 @@ rule and shown by a state rule. WebGL supports up to 15 distinct names per resol
   `block-drag-start` does not raise it. The drag service batches the raises of a multi-block drag.
 - Hit-testing follows the same order ([`compareOrder`](../system/scene.md#compareorder)): the block drawn on top is hit
   first, and the anchors of a lower block are covered by an upper block.
-- The tree `zIndex` and `renderOrder` of a block component do not order scene blocks.
 - `$viewState` is a read-only signal for React containers: `{ zIndex: 0, order: rank }`, where `rank` is the dense
   rank, in scene order, among the blocks that React containers show. A container's CSS z-index is `zIndex + order`.
   The rank of a container that has just mounted arrives with the next graph frame.
@@ -295,179 +210,52 @@ through `delegateRender()`.
 
 ## Lifecycle notes
 
-- An override of `willMount()` must call `super.willMount()`: it creates the element's computeds. Without it the
-  element is never written, and development builds log an error.
-- A prevented `block-change` does not move a scene block: its origin reads the store.
-- See [Component lifecycle](../system/component-lifecycle.md#7-scene-components) for the queued update.
+`onMount` may return a cleanup function. Use `didUpdate(previous)` for work after a commit and
+`onUnmount` for cleanup. The runtime manages the scene element and hit registration independently
+of these hooks. See [Component lifecycle](../system/component-lifecycle.md).
 
 ## Anchors
 
-A block creates its [`Anchor`](anchors.md) components lazily, once the camera shows it at a level its anchor classes
-are created on (`CREATION_LEVELS`), and owns and positions their ports until then.
-
-- `getAnchorClass(anchor)` returns the class of one anchor's component (default `Anchor`). The block creates the
-  component with the anchor's data, its port and the class's `SIZE` and `LINE_WIDTH`, keyed by the anchor's id. It is
-  a pure function of the anchor and the block's data. The block calls it in its update after that data changed (a move
-  excepted), and swaps the components when a class changes. A subclass that overrides `stateChanged()` or
-  `propsChanged()` calls `super`: the block learns of a data change there. See
-  [Custom anchors](anchors.md#drawing-and-lazy-creation).
-- `shouldCreateAnchors()` decides when the block creates them; override it to create anchors on other terms.
-- `getAnchorPosition(anchor)` returns an anchor's position relative to the block, `getConnectionAnchorPosition(anchor)`
-  the absolute one, and `getAnchorPort(anchorId)` its port. `getConnectionPoint("in" | "out")` returns the block's own
-  connection points.
+Declare each [anchor](anchors.md) in `describeAnchor(anchor)` by returning a descriptor from
+`MyAnchor.create(props, options)`. The block supplies the anchor's ID, position and port binding.
+Use `getAnchorPosition(anchor)` to calculate its local position. Keep the methods pure. For a class-only
+choice the default descriptor also supports `getAnchorClass(anchor)`.
 
 ## Child components
 
-A scene component returned from a block's `updateChildren()` is a child component. It draws in a child element of the
-block's element, at the block's origin: its primitives are in the block's frame. By default its hit box is its
-element's bounds, so it is hit where it draws (on the levels below). It is a pointer target of its own, and the cursor
-follows its `cursor`.
+Return local children from `updateChildren()`. Keep a stable key and constructor to retain state.
+Use `[]` to remove local children. The block handles its anchors separately. Local children precede
+anchors in the default order, so an anchor can receive input over a button. A child can stop
+propagation to prevent the parent from handling a gesture.
 
-Its events walk up to the block, as in the DOM. The block's listeners hear the child's `click`, `pointerenter` and
-`pointerleave` too. The click gesture names the child in `gesture.target`. Hover events carry
-`event.target` (the child) and `event.relatedTarget` (the other side of the target change). A child that stops an
-event keeps it from the block. Keep the anchors in the list: return `[...yours, ...super.updateChildren()]` (yours
-under the anchors) or the other way round.
+```ts
+import { Block, Component, type Click } from "@gravity-ui/graph";
 
-`hoveredTag` is written by components on themselves, for styles only. The library `Block` tags itself while the
-pointer is on it or on any of its descendants, as CSS `:hover`. Override `isHoveredBy(target)` to change that: for
-example, `return target === this;` to hover only the block body. A scene child can call `this.onHover()` in
-`willMount` to tag itself on direct pointer entry and clear the tag on exit. An optional callback receives the
-new hover state. Use `this.onClick(handler)` to handle a bubbling click at the child.
+class Button extends Component<{}, { clicks: number }> {
+  public override state = { clicks: 0 };
 
-```typescript
-import { CanvasBlock, SceneComponent, hoveredTag } from "@gravity-ui/graph";
-import type { ChildDescriptor, Graph, TGraphComponentProps, TScenePrimitive } from "@gravity-ui/graph";
-
-declare const graph: Graph;
-
-class CloseButton extends SceneComponent<TGraphComponentProps & { blockId: string }> {
-  public static override entityType = "closeButton";
-  public override readonly cursor = "pointer";
-
-  public override getEntityId(): string {
-    return this.props.blockId;
+  protected override onClick(event: Click) {
+    event.stopPropagation();
+    this.setState(previous => ({ clicks: previous.clicks + 1 }));
   }
 
-  protected override willMount(): void {
-    super.willMount();
-    this.onHover();
-    this.onClick(() => this.context.graph.api.deleteSelected());
-  }
-
-  protected override minimalistic(): readonly TScenePrimitive[] {
-    return [];
-  }
-
-  protected override schematic(): readonly TScenePrimitive[] {
-    // A rect draws only with a paint: the fill here, or a rule's colour for its part.
-    return [{ kind: "rect", part: "button", x: 170, y: 8, width: 24, height: 24, radius: 4, fill: "#e8f0fe" }];
+  protected override schematic() {
+    return [{ kind: "rect" as const, x: 8, y: 8, width: 18, height: 18,
+      fill: this.state.clicks ? "#065" : "#ccc" }];
   }
 }
 
-class ToolbarBlock extends CanvasBlock {
-  protected override updateChildren(): ChildDescriptor[] {
-    return [CloseButton.create({ blockId: String(this.props.id) }, { key: "close" }), ...super.updateChildren()];
-  }
-}
-
-// The button's hover look: a rule on its class and part, for the tag it puts on itself.
-graph.scene.styles.add([
-  { target: CloseButton, tags: [hoveredTag], style: { parts: { button: { color: "#c6dafc" } } } },
-]);
-```
-
-`graph.api.deleteSelected()` deletes the selection; any action of the application fits there. The button stops its
-click, so the block does not select itself. A block that lets its children's clicks through tells them apart with
-`gesture.target`:
-
-```typescript
-import { CanvasBlock } from "@gravity-ui/graph";
-
-class ReportingBlock extends CanvasBlock {
-  protected override willMount(): void {
-    super.willMount();
-    this.on("click", (event) => {
-      if (event.target === this) console.log("a click on the block itself");
-    });
+class BlockWithButton extends Block {
+  protected override updateChildren() {
+    return [Button.create({}, { key: "run", lod: ["schematic", "detailed"] })];
   }
 }
 ```
-
-- **Identity.** The element id is the class's `static entityType` and `getEntityId()`, so the entity id must be unique
-  within that type: the block's id fits one child of a class per block. Rules, tags and `hoveredTag` address the child
-  by them.
-- **Levels.** A child is hit on the levels its look is drawn on: `minimalistic()` returning `[]` above keeps it unhit
-  there. While its block is shown outside the scene (`isShownOutsideScene()`: held by an HTML view at the detailed
-  level, or `setRenderDelegated(true)`), it is hit on that level too. A class that declares `static hitLevels` is hit on
-  those levels only, HTML or not; this holds for a block class too.
-- **No look.** A child without primitives is hit only on the levels its class declares in `static hitLevels`. Without
-  a declaration it is not hit, and development builds warn once per class when it has a hit box. Its hit box is not
-  its bounds, as it has none: override `getHitRect()` to return one in world units (a region of its block's own look,
-  for example), or call `setHitBox()` yourself.
-- **Hidden.** A child takes no hits, on any level, as under `display: none` in the DOM, while one of these hides it:
-  - `setVisibility(false, …)` on the child itself, on its block or on a scene component between them, with or
-    without `removeHitbox`;
-  - a collapsed group that hides its block (`setHiddenBlock`);
-  - an `isSceneHidden()` or `isHitBarrier()` override of one of them that returns true.
-
-  The handover is not such a reason: the children of a block held by an HTML view, or delegated with
-  `setRenderDelegated(true)`, are hit. A child is hidden in the scene with its block, whatever the reason.
-- **Styles.** Its look is restyled by rules on its class (`hoveredTag` for hover, which it puts on itself). Its
-  primitives count toward its block's sub-order width in WebGL, so many children with looks on one block can make
-  WebGL fall back (see [Limits](../system/scene.md#limits)).
-- **Nesting.** Children nest to any depth: a child's own children are nested in its element. The scene keeps the
-  nesting, so a child's subtree draws after it and moves with it. Hiding a child, or giving it an element `dim` or
-  `opacity`, applies to everything nested in it. Child keys must differ from the block's anchor ids (an anchor's key
-  is its id); development builds report two children with one key.
-- **Presses.** A press on a child that is not draggable drags its nearest draggable ancestor, as in the DOM: a button
-  inside a draggable block drags the block. Every press reaches the child before the graph considers its default action. A child can claim its own drag in `on("dragstart", …)`. See
-  [Presses and drags](../system/event-model.md#presses-and-drags).
 
 ## Events
 
-- `click` selects the block (with the meta key, toggles it in the selection) as its default action. A click on a child also selects the block unless the child handles its own selection default or a listener calls `preventDefault()`.
-- The block's listeners also hear the events of its anchors and children that they do not stop. `gesture.target`
-  names the component that was hit. An anchor handles its own selection default.
-- `hoveredTag` is on while the pointer's target is the block or one of its descendants (`isHoveredBy`).
-- `block-drag-start`, `block-drag` and `block-drag-end` are emitted while the block is dragged. Preventing
-  `block-drag-start` cancels the drag and its raise; preventing `block-drag` keeps the block in place.
-
-## LegacyCanvasBlock
-
-`LegacyCanvasBlock` is deprecated and kept for one release. It is the block drawn imperatively on the `GraphLayer`
-canvas, as before the scene:
-
-- It keeps `render()`, which dispatches by level to `renderMinimalisticBlock(ctx, options)`, `renderSchematicView(ctx,
-  options)` and `renderDetailedView(ctx)`, and `renderBody`, `renderStroke`, `renderText`, `shouldRenderText`,
-  `willRender`, `calcZIndex`, `raiseBlock` and `getRenderIndex`. A selection raises its tree `zIndex`.
-- It is immediate (`static override readonly mode = "immediate"`): the frame walks it and it can have walked children.
-- Its scene element has no primitives: it orders and hit-tests the block. The element still takes the block's tags and
-  styles (the bucket and hit order they set, and the dim and opacity its anchors inherit), but its imperative body
-  drawing ignores scene styles, and it never draws in WebGL.
-- It draws under every scene block, because the `GraphLayer` canvas lies under the scene canvas. It is hit in scene
-  order, so where it overlaps scene blocks the picture and the hit order can disagree.
-- Its anchors draw in the scene, above it.
-- `isRendered()` keeps its walk meaning: `shouldRender && isVisible()`.
-- The minimap draws it with `renderMinimalisticBlock(ctx, { text: false })`. `toImage()` shows it only in an export of
-  the current view.
-
-To keep a v1 block for one release, switch its base class and keep the overrides:
-
-```typescript
-import { LegacyCanvasBlock } from "@gravity-ui/graph";
-
-class MyBlock extends LegacyCanvasBlock {
-  public override renderSchematicView(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = "#FFD700";
-    ctx.fillRect(this.state.x, this.state.y, this.state.width, this.state.height);
-  }
-}
-```
-
-In development builds a `CanvasBlock` subclass that defines `render`, `renderBody`, `renderSchematicView`,
-`renderMinimalisticBlock`, `renderDetailedView`, `renderStroke` or `renderText` logs one warning per class: these
-members never draw on a scene block.
+Use the component hooks or `on` with graph events. Picking follows scene order. See the
+[event model](../system/event-model.md) for gesture propagation and cancellation.
 
 ## Registering custom blocks
 
@@ -478,29 +266,29 @@ import type { TScenePrimitive } from "@gravity-ui/graph";
 class GoldBlock extends CanvasBlock {
   protected override schematic(): readonly TScenePrimitive[] {
     return [
-      { kind: "rect", part: "body", x: 0, y: 0, width: this.state.width, height: this.state.height, radius: 10, fill: "#FFD700" },
+      { kind: "rect", part: "body", x: 0, y: 0, width: this.model.width, height: this.model.height, radius: 10, fill: "#FFD700" },
       {
         kind: "rect",
         part: "border",
         x: 0,
         y: 0,
-        width: this.state.width,
-        height: this.state.height,
+        width: this.model.width,
+        height: this.model.height,
         radius: 10,
         border: { width: { px: 2, minWorld: 2, maxWorld: 10 }, align: "inside" },
       },
       {
         kind: "text",
         part: "title",
-        text: this.state.name,
+        text: this.model.name,
         family: "sans-serif",
         size: 13,
         cameraAware: { maxWorld: 60 },
         lineHeight: 16,
         x: 8,
         y: 8,
-        width: this.state.width - 16,
-        height: this.state.height - 16,
+        width: this.model.width - 16,
+        height: this.model.height - 16,
         align: "center",
         verticalAlign: "middle",
         color: "#000000",
@@ -510,6 +298,7 @@ class GoldBlock extends CanvasBlock {
   }
 }
 
+const container = document.body.appendChild(document.createElement("div"));
 const graph = new Graph(
   {
     blocks: [
@@ -529,7 +318,7 @@ const graph = new Graph(
     ],
     settings: { blockComponents: { gold: GoldBlock } },
   },
-  rootElement
+  container
 );
 ```
 

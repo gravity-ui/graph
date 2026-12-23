@@ -17,7 +17,7 @@ const block = { is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 
 
 test("stale port selection does not select or deselect a replacement block", () => {
   const graph = new Graph({ blocks: [{ ...block, id: "b" }] });
-  const view = new CanvasBlock({ id: "b" }, graph.getGraphLayer());
+  const view = graph.scene.runtime.mount(CanvasBlock.create({ id: "b" }), graph.getGraphLayer().context);
   const port = view.getPort("p");
   const layer = new TestLayer({ graph, camera: graph.cameraService });
   graph.blocks.deleteBlocks(["b"]);
@@ -37,8 +37,12 @@ test("repeated block port connections keep block IDs and allow endpoint updates"
       { ...block, id: "t" },
     ],
   });
-  const source = new CanvasBlock({ id: "s" }, graph.getGraphLayer()).getOutputPort();
-  const target = new CanvasBlock({ id: "t" }, graph.getGraphLayer()).getInputPort();
+  const source = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "s" }), graph.getGraphLayer().context)
+    .getOutputPort();
+  const target = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "t" }), graph.getGraphLayer().context)
+    .getInputPort();
   const layer = new TestLayer({ graph, camera: graph.cameraService });
   layer.connect(source, target);
   layer.connect(source, target);
@@ -52,7 +56,7 @@ test("repeated block port connections keep block IDs and allow endpoint updates"
 
 test("repeated custom port connections keep the actual symbol ports without duplicates", () => {
   const graph = new Graph({});
-  const component = new GraphComponent({}, graph.getGraphLayer());
+  const component = graph.scene.runtime.mount(GraphComponent.create({}));
   const source = component.getPort(Symbol("source"));
   const target = component.getPort(Symbol("target"));
   const layer = new TestLayer({ graph, camera: graph.cameraService });
@@ -72,8 +76,12 @@ test("a custom port on a block is written by port ID, not as the block's default
       { ...block, id: "t" },
     ],
   });
-  const source = new CanvasBlock({ id: "s" }, graph.getGraphLayer()).getPort("custom-out");
-  const target = new CanvasBlock({ id: "t" }, graph.getGraphLayer()).getInputPort();
+  const source = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "s" }), graph.getGraphLayer().context)
+    .getPort("custom-out");
+  const target = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "t" }), graph.getGraphLayer().context)
+    .getInputPort();
   const layer = new TestLayer({ graph, camera: graph.cameraService });
   layer.connect(source, target);
   const states = Array.from(graph.connections.$connectionsMap.value.values());
@@ -92,8 +100,10 @@ test("an anchor connected to a custom port is written with port IDs on both ends
   const graph = new Graph({
     blocks: [{ ...block, id: "s", anchors: [{ id: "out", blockId: "s", type: "OUT" }] }],
   });
-  const source = new CanvasBlock({ id: "s" }, graph.getGraphLayer()).getAnchorPort("out");
-  const component = new GraphComponent({}, graph.getGraphLayer());
+  const source = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "s" }), graph.getGraphLayer().context)
+    .requireAnchorPort("out");
+  const component = graph.scene.runtime.mount(GraphComponent.create({}));
   const target = component.getPort("custom-in");
   const layer = new TestLayer({ graph, camera: graph.cameraService });
   layer.connect(source, target);
@@ -112,8 +122,12 @@ test("block point ports and anchor ports are written by block and anchor IDs", (
       { ...block, id: "t" },
     ],
   });
-  const source = new CanvasBlock({ id: "s" }, graph.getGraphLayer()).getAnchorPort("out");
-  const target = new CanvasBlock({ id: "t" }, graph.getGraphLayer()).getInputPort();
+  const source = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "s" }), graph.getGraphLayer().context)
+    .requireAnchorPort("out");
+  const target = graph.scene.runtime
+    .mount(CanvasBlock.create({ id: "t" }), graph.getGraphLayer().context)
+    .getInputPort();
   const layer = new TestLayer({ graph, camera: graph.cameraService });
   layer.connect(source, target);
   const json = Array.from(graph.connections.$connectionsMap.value.values())[0]?.toJSON();

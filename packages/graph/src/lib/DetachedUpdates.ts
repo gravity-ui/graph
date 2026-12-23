@@ -2,6 +2,9 @@
 export type TDetachedEntry = {
   /** Position in the queue; -1 while not queued. */
   slot: number;
+  /** Owner depth for the scene. Connections read ports after these updates. */
+  phase?: number;
+  connection?: boolean;
   /** Frame in which the entry last applied: an entry applies at most once per frame. */
   appliedFrame: number;
   /** Applies the component's pending update. */
@@ -14,7 +17,13 @@ export type TDetachedEntry = {
  * follows the number of changed components. Entries keep their slot, so enqueueing and removal cost no hashing.
  */
 export class DetachedUpdates {
-  private readonly queue: Array<TDetachedEntry | undefined> = [];
+  private readonly levels: Array<Array<TDetachedEntry | undefined>> = [[]];
+  private readonly connections: Array<Array<TDetachedEntry | undefined>> = [];
+
+  private queueFor(entry: TDetachedEntry): Array<TDetachedEntry | undefined> {
+    const group = entry.connection ? this.connections : this.levels;
+    return (group[entry.phase ?? 0] ??= []);
+  }
 
   private frame = 0;
 
@@ -27,13 +36,15 @@ export class DetachedUpdates {
 
   public enqueue(entry: TDetachedEntry): void {
     if (entry.slot >= 0) return;
-    entry.slot = this.queue.length;
-    this.queue.push(entry);
+    const queue = this.queueFor(entry);
+    entry.slot = queue.length;
+    queue.push(entry);
   }
 
   public delete(entry: TDetachedEntry): void {
     if (entry.slot < 0) return;
-    this.queue[entry.slot] = undefined;
+    this.queueFor(entry)[entry.slot] = undefined;
+
     entry.slot = -1;
   }
 
@@ -46,38 +57,52 @@ export class DetachedUpdates {
    * asks again, so a broken update does not throw in every frame. The entries behind it stay queued in order.
    */
   public flush(): boolean {
-    if (this.flushing || !this.queue.length) return false;
+    if (this.flushing) return false;
     this.flushing = true;
-    const queue = this.queue;
-    let deferred: TDetachedEntry[] | undefined;
     let applied = false;
+    try {
+      // Lists grow during reconciliation. No sorting and no scan of clean owners.
+      for (const levels of [this.levels, this.connections]) {
+        for (let i = 0; i < levels.length; i++) {
+          const queue = levels[i];
+          if (queue?.length && this.drain(queue)) applied = true;
+        }
+      }
+      return applied;
+    } finally {
+      this.flushing = false;
+    }
+  }
+
+  private drain(queue: Array<TDetachedEntry | undefined>): boolean {
+    let applied = false;
+    let kept = 0;
     let index = 0;
     try {
       for (; index < queue.length; index++) {
         const entry = queue[index];
         if (!entry) continue;
         queue[index] = undefined;
-        entry.slot = -1;
         if (entry.appliedFrame === this.frame) {
-          (deferred ??= []).push(entry);
+          entry.slot = kept;
+          queue[kept++] = entry;
           continue;
         }
+        entry.slot = -1;
+
         entry.appliedFrame = this.frame;
         applied = true;
         entry.apply();
       }
     } finally {
-      // After a full pass nothing is behind `index`; after a failed update the entries behind it move to the front.
-      let length = 0;
-      for (let rest = index + 1; rest < queue.length; rest++) {
-        const entry = queue[rest];
-        if (!entry) continue;
-        entry.slot = length;
-        queue[length++] = entry;
+      for (let i = index + 1; i < queue.length; i++) {
+        const entry = queue[i];
+        if (entry) {
+          entry.slot = kept;
+          queue[kept++] = entry;
+        }
       }
-      queue.length = length;
-      this.flushing = false;
-      if (deferred) for (const entry of deferred) this.enqueue(entry);
+      queue.length = kept;
     }
     return applied;
   }
@@ -99,7 +124,10 @@ export class DetachedUpdates {
 
   /** Drops every queued entry, for example when the tree's root unmounts. */
   public clear(): void {
-    for (const entry of this.queue) if (entry) entry.slot = -1;
-    this.queue.length = 0;
+    for (const queue of [...this.levels, ...this.connections]) {
+      if (!queue) continue;
+      for (const entry of queue) if (entry) entry.slot = -1;
+      queue.length = 0;
+    }
   }
 }

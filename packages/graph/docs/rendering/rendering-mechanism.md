@@ -1,5 +1,9 @@
 # Rendering Mechanism Documentation
 
+> **Earlier component tree.** This page describes the previous lifecycle. For the current hooks, state,
+> scene scheduling and examples, use [Migrating custom components](../migration-guides/scene-components.md)
+> and [Block component](../components/block-component.md).
+
 This document provides a detailed explanation of the rendering mechanism implemented in the library, focusing on the Component and CoreComponent classes and their lifecycles.
 
 > **Note:** This document is part of a series on the rendering architecture. See also [Component Lifecycle](../system/component-lifecycle.md), [Scheduler System](../system/scheduler-system.md), and the integration document [Component Rendering and Lifecycle Integration](../system/component-rendering-lifecycle.md).

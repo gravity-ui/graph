@@ -3,9 +3,10 @@ import { signal } from "@preact/signals-core";
 import { Block } from "../../components/canvas/blocks/Block";
 import { GraphLayer } from "../../components/canvas/layers/graphLayer/GraphLayer";
 import { Graph } from "../../graph";
-import { Component } from "../../lib/Component";
-import type { ChildDescriptor } from "../../lib/CoreComponent";
 import { globalScheduler } from "../../lib/Scheduler";
+import { Component } from "../../lib/scene/Component";
+import { GraphComponent } from "../../lib/scene/GraphComponent";
+import { LayerNode } from "../../lib/scene/LayerNode";
 import { Layer } from "../Layer";
 import { Layers } from "../LayersService";
 
@@ -69,7 +70,7 @@ describe("Layer resources and lifecycle", () => {
     layer.detachLayer();
     layer.detachLayer();
     layer.attachLayer(root);
-    Component.unmount(layer);
+    LayerNode.unmount(layer);
     expect(changes).toEqual([false, true, false, true, false]);
     expect(layer.$attached.value).toBe(false);
     unsubscribe();
@@ -87,7 +88,7 @@ describe("Layer resources and lifecycle", () => {
     expect(layer.context.root).toBeUndefined();
     expect(layer.$attached.value).toBe(false);
     unsubscribe();
-    Component.unmount(layer);
+    LayerNode.unmount(layer);
   });
 
   it("does not publish attachment when afterInit detaches the layer", () => {
@@ -104,7 +105,7 @@ describe("Layer resources and lifecycle", () => {
     expect(changes).toEqual([false]);
     expect(layer.context.root).toBeUndefined();
     unsubscribe();
-    Component.unmount(layer);
+    LayerNode.unmount(layer);
   });
 
   it("fails explicitly when a configured canvas has no 2D context", () => {
@@ -153,26 +154,57 @@ describe("Layer resources and lifecycle", () => {
     expect(clear).toHaveBeenCalledTimes(1);
   });
 
-  it("cleans GraphLayer store subscriptions before reattachment", () => {
-    const blocksCleanup = jest.fn();
-    const connectionsCleanup = jest.fn();
-    const blocks = jest.spyOn(graph.rootStore.blocksList.$blocks, "subscribe").mockReturnValue(blocksCleanup);
-    const connections = jest
-      .spyOn(graph.rootStore.connectionsList.$connections, "subscribe")
-      .mockReturnValue(connectionsCleanup);
+  it("reattaches the background target without list subscriptions or another root per model", () => {
+    const blocks = jest.spyOn(graph.rootStore.blocksList.$blocks, "subscribe");
+    const connections = jest.spyOn(graph.rootStore.connectionsList.$connections, "subscribe");
     const layer = new GraphLayer({ graph, camera: graph.cameraService });
+    try {
+      layer.attachLayer(root);
+      layer.prepareModels();
+      const target = layer.camera;
+      expect(target).toBeDefined();
+      layer.detachLayer();
+      expect(layer.camera).toBeUndefined();
+      layer.attachLayer(root);
+      layer.prepareModels();
+      expect(layer.camera).toBeDefined();
+      expect(layer.camera).not.toBe(target);
+      expect(blocks).not.toHaveBeenCalled();
+      expect(connections).not.toHaveBeenCalled();
+    } finally {
+      LayerNode.unmount(layer);
+      blocks.mockRestore();
+      connections.mockRestore();
+    }
+  });
+
+  it("removes a layer's local scene roots including queued work at every detach", () => {
+    const cleanup = jest.fn();
+    const commit = jest.fn();
+    class Note extends GraphComponent {
+      protected override onPrepared() {
+        commit(this.context.root);
+      }
+      protected override onUnmount() {
+        cleanup();
+      }
+    }
+    class Notes extends Layer {
+      protected override afterInit() {
+        super.afterInit();
+        this.mountComponent(Note.create({}));
+      }
+    }
+    const layer = new Notes({ graph, camera: graph.cameraService, canvas: { zIndex: 3 }, html: { zIndex: 4 } });
     layer.attachLayer(root);
     layer.detachLayer();
-    expect(blocksCleanup).toHaveBeenCalledTimes(1);
-    expect(connectionsCleanup).toHaveBeenCalledTimes(1);
     layer.attachLayer(root);
-    expect(blocks).toHaveBeenCalledTimes(2);
-    expect(connections).toHaveBeenCalledTimes(2);
+    graph.scene.runtime.flush();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledWith(root);
     layer.detachLayer();
-    expect(blocksCleanup).toHaveBeenCalledTimes(2);
-    expect(connectionsCleanup).toHaveBeenCalledTimes(2);
-    blocks.mockRestore();
-    connections.mockRestore();
+    LayerNode.unmount(layer);
+    expect(cleanup).toHaveBeenCalledTimes(2);
   });
 
   it("preserves explicit hide across attach and reattach while restoring scale activation", () => {
@@ -266,13 +298,17 @@ describe("Layer resources and lifecycle", () => {
     expect(layer.getHTML()?.classList.contains("layer-with-camera-moving")).toBe(false);
   });
 
-  it("can unmount a block without anchors before its first iteration", () => {
+  it("can unmount a block without anchors before its first preparation", () => {
     graph.setEntities({ blocks: [{ id: "block", is: "Block", name: "Block", x: 0, y: 0, width: 100, height: 100 }] });
-    const parent = new GraphLayer({ graph, camera: graph.cameraService });
-    const block = new Block({ id: "block" }, parent);
+    const runtime = graph.scene.runtime;
+    const block = runtime.mount(Block.create({ id: "block" }));
     expect(block.connectedState.id).toBe("block");
-    expect(() => Component.unmount(block)).not.toThrow();
-    parent.detachLayer();
+    expect(block.isMounted()).toBe(false);
+    expect(() => runtime.unmount(block)).not.toThrow();
+    runtime.flush();
+    expect(block.connectedState.getViewComponent()).toBeUndefined();
+    expect(block.getSceneElementView()).toBeUndefined();
+    expect(graph.getElementOverPoint({ x: 10, y: 10 }, [Block])).toBeUndefined();
   });
 
   it("validates the service root before attaching and forgets destroyed layers", () => {
@@ -294,18 +330,18 @@ describe("Layer resources and lifecycle", () => {
 describe("Graph.removeLayer", () => {
   class LifecycleChild extends Component {
     public static readonly unmounted = jest.fn();
-    protected unmount(): void {
+    protected override onUnmount(): void {
       LifecycleChild.unmounted();
-      super.unmount();
     }
   }
 
   class LifecycleLayer extends Layer {
     public readonly unmounted = jest.fn();
-    protected updateChildren(): ChildDescriptor[] {
-      return [LifecycleChild.create({}, { key: "child" })];
+    protected override afterInit(): void {
+      super.afterInit();
+      this.mountComponent(LifecycleChild.create({}));
     }
-    protected unmount(): void {
+    protected override unmount(): void {
       this.unmounted();
       super.unmount();
     }
@@ -383,12 +419,12 @@ describe("Graph.removeLayer", () => {
 });
 
 describe("root layer scheduling", () => {
-  // Layers that forward events to the camera override getParent(), like BlockGroups.
-  class CameraForwardingLayer extends Layer {
+  // Overriding getParent must not turn a scheduled layer root into a child of another layer.
+  class ForwardingLayer extends Layer {
     public readonly iterated = jest.fn();
 
-    public getParent(): Component | undefined {
-      return this.props.graph.getGraphLayer().$.camera;
+    public override getParent(): GraphLayer {
+      return this.props.graph.getGraphLayer();
     }
 
     public iterate(): boolean {
@@ -401,9 +437,10 @@ describe("root layer scheduling", () => {
     const graph = new Graph({}, document.createElement("div"));
     graph.start();
     globalScheduler.performUpdate();
-    expect(graph.getGraphLayer().$.camera).toBeDefined();
+    expect(graph.getGraphLayer().camera).toBeDefined();
 
-    const layer = graph.addLayer(CameraForwardingLayer, {});
+    const layer = graph.addLayer(ForwardingLayer, {});
+    expect(layer.getParent()).toBe(graph.getGraphLayer());
     layer.performRender();
     globalScheduler.performUpdate();
     expect(layer.iterated).toHaveBeenCalled();
