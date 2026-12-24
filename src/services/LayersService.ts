@@ -28,10 +28,8 @@ export class Layers extends Emitter {
     layerCtor: T,
     props: T extends Constructor<Layer<infer Props>> ? Omit<Props, "root"> & { root?: Props["root"] } : never
   ): InstanceType<T> {
-    const layer = Component.mount(layerCtor, {
-      root: this.$root,
-      ...props,
-    }) as InstanceType<T>;
+    // A layer only participates in rendering while attached to a root.
+    const layer = Component.mount(layerCtor, { root: this.$root, ...props }, { deferStart: true }) as InstanceType<T>;
     this.layers.add(layer);
     if (this.attached) {
       layer.attachLayer(this.$root);

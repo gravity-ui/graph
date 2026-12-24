@@ -282,12 +282,16 @@ export class CoreComponent<
 
   public static mount<Props extends CoreComponentProps, Context extends CoreComponentContext>(
     Component: Constructor<CoreComponent<Props, Context>>,
-    props?: Props
+    props?: Props,
+    options?: { deferStart?: boolean }
   ) {
     const root = new Component(props);
 
     const scheduler = root.__comp.context.scheduler;
     scheduler.setRoot(root.__comp.treeNode);
+    if (!options?.deferStart) {
+      scheduler.start();
+    }
     scheduler.scheduleUpdate();
 
     return root;
@@ -295,5 +299,8 @@ export class CoreComponent<
 
   public static unmount(instance) {
     instance.__unmount();
+    if (!instance.__comp.parent) {
+      instance.__comp.context.scheduler.stop();
+    }
   }
 }

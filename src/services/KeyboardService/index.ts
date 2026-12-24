@@ -66,17 +66,22 @@ export class KeyboardService {
   protected keybordEvents = new EventTarget();
 
   protected startListening(): void {
-    this.graph.layers.$root?.ownerDocument?.addEventListener("keydown", this.handleKeyDown, {
+    // A full detach clears layers.$root before the state-change event.
+    const ownerDocument = this.graph.layers.$root?.ownerDocument;
+    if (!ownerDocument) {
+      return;
+    }
+    ownerDocument.addEventListener("keydown", this.handleKeyDown, {
       capture: true,
     });
-    this.graph.layers.$root?.ownerDocument?.addEventListener("keyup", this.handleKeyDown, {
+    ownerDocument.addEventListener("keyup", this.handleKeyDown, {
       capture: true,
     });
     this.unsubscribes.push(() => {
-      this.graph.layers.$root?.ownerDocument?.removeEventListener("keydown", this.handleKeyDown, {
+      ownerDocument.removeEventListener("keydown", this.handleKeyDown, {
         capture: true,
       });
-      this.graph.layers.$root?.ownerDocument?.removeEventListener("keyup", this.handleKeyDown, {
+      ownerDocument.removeEventListener("keyup", this.handleKeyDown, {
         capture: true,
       });
     });
