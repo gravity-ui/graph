@@ -14,8 +14,10 @@ describe("Scheduler registration", () => {
   });
 
   it("skips a root unmounted earlier in the same frame", () => {
-    const remove = globalScheduler.addScheduler({ performUpdate: () => Component.unmount(component) });
+    const unmount = jest.fn();
+    const remove = globalScheduler.addScheduler({ performUpdate: unmount });
     const component = Component.mount(Component, {});
+    unmount.mockImplementation(() => Component.unmount(component));
     const iterate = jest.spyOn(component, "iterate");
     try {
       globalScheduler.performUpdate();
@@ -26,8 +28,9 @@ describe("Scheduler registration", () => {
   });
 
   it("allows a callback to remove itself without skipping the next callback", () => {
-    const first = jest.fn(() => removeFirst());
+    const first = jest.fn();
     const removeFirst = globalScheduler.addScheduler({ performUpdate: first });
+    first.mockImplementation(removeFirst);
     const second = jest.fn();
     const removeSecond = globalScheduler.addScheduler({ performUpdate: second });
     try {
