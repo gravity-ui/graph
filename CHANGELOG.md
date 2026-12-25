@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.3](https://github.com/gravity-ui/graph/compare/v1.13.2...v1.13.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **graph:** release detached layers and unmounted graphs ([#522](https://github.com/gravity-ui/graph/issues/522)) ([f250a3b](https://github.com/gravity-ui/graph/commit/f250a3bb1e30228601c786c23131b4289e784c67))
+
 ## [1.13.2](https://github.com/gravity-ui/graph/compare/v1.13.1...v1.13.2) (2026-12-08)
 
 
