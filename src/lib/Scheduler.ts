@@ -19,6 +19,7 @@ export enum ESchedulerPriority {
 export class GlobalScheduler {
   private schedulers: [IScheduler[], IScheduler[], IScheduler[], IScheduler[], IScheduler[]];
   private _cAFID: number;
+  private updateDepth = 0;
   private toRemove: Array<[IScheduler, ESchedulerPriority]> = [];
   private visibilityChangeHandler: (() => void) | null = null;
 
@@ -76,7 +77,16 @@ export class GlobalScheduler {
   }
 
   public removeScheduler(scheduler: IScheduler, index = ESchedulerPriority.MEDIUM) {
-    this.toRemove.push([scheduler, index]);
+    // Only defer while iterating. A stopped graph may never get another frame.
+    if (this.updateDepth > 0) {
+      this.toRemove.push([scheduler, index]);
+      return;
+    }
+    const queue = this.schedulers[index];
+    const position = queue.indexOf(scheduler);
+    if (position !== -1) {
+      queue.splice(position, 1);
+    }
   }
 
   public start() {
@@ -106,24 +116,22 @@ export class GlobalScheduler {
 
   public performUpdate() {
     const startTime = getNow();
-    let schedulers: IScheduler[] = [];
-
-    for (let i = 0; i < this.schedulers.length; i += 1) {
-      schedulers = this.schedulers[i];
-
-      for (let j = 0; j < schedulers.length; j += 1) {
-        schedulers[j].performUpdate(getNow() - startTime);
+    this.updateDepth++;
+    try {
+      for (const queue of this.schedulers) {
+        for (const scheduler of queue) {
+          scheduler.performUpdate(getNow() - startTime);
+        }
+      }
+    } finally {
+      this.updateDepth--;
+      if (this.updateDepth === 0) {
+        for (const [scheduler, index] of this.toRemove) {
+          this.removeScheduler(scheduler, index);
+        }
+        this.toRemove.length = 0;
       }
     }
-
-    // Process deferred removals after all schedulers have been executed
-    for (const [scheduler, index] of this.toRemove) {
-      const schedulerIndex = this.schedulers[index].indexOf(scheduler);
-      if (schedulerIndex !== -1) {
-        this.schedulers[index].splice(schedulerIndex, 1);
-      }
-    }
-    this.toRemove.length = 0;
   }
 }
 
@@ -131,6 +139,7 @@ export const globalScheduler = new GlobalScheduler();
 
 export const scheduler = globalScheduler;
 export class Scheduler {
+  private unregister?: () => void;
   private sheduled: boolean;
   private root: Tree;
 
@@ -138,8 +147,6 @@ export class Scheduler {
     this.performUpdate = this.performUpdate.bind(this);
 
     this.sheduled = false;
-
-    globalScheduler.addScheduler(this);
   }
 
   public setRoot(root: Tree) {
@@ -147,11 +154,12 @@ export class Scheduler {
   }
 
   public start() {
-    globalScheduler.addScheduler(this);
+    this.unregister ??= globalScheduler.addScheduler(this);
   }
 
   public stop() {
-    globalScheduler.removeScheduler(this);
+    this.unregister?.();
+    this.unregister = undefined;
   }
 
   public update() {
@@ -167,7 +175,8 @@ export class Scheduler {
   }
 
   public performUpdate() {
-    if (this.sheduled) {
+    // A previous callback can stop this root during the same frame.
+    if (this.unregister && this.sheduled) {
       this.sheduled = false;
       this.update();
     }

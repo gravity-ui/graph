@@ -427,6 +427,8 @@ export class Layer<
   }
 
   protected unmountLayer() {
+    this.__comp.context.scheduler.stop();
+    this.stopCameraMoving.cancel();
     if (this.canvas) {
       const cameraState = this.context.camera.getCameraState();
       const context = this.canvas.getContext("2d");
@@ -448,7 +450,6 @@ export class Layer<
   }
 
   protected unmount(): void {
-    this.stopCameraMoving.cancel();
     this.unmountLayer();
     super.unmount();
   }
@@ -475,6 +476,7 @@ export class Layer<
     if (this.html) {
       root.appendChild(this.html);
     }
+    this.__comp.context.scheduler.start();
     this.attached = true;
     this.afterInit();
   }

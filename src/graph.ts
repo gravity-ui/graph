@@ -527,8 +527,9 @@ export class Graph {
     this.detach();
     this.layers.off("update-size", this.onUpdateSize);
     this.setGraphState(GraphState.INIT);
-    this.hitTest.clear();
     this.layers.unmount();
+    // Destroying components queues hit box removals, so clear the queue last.
+    this.hitTest.clear();
     clearTextCache();
     clearColorCache();
     this.rootStore.reset();

@@ -106,6 +106,8 @@ export class PortsStore {
 
   public reset(): void {
     this.clearPorts();
+    // A graph reset can run after the last animation frame.
+    this.notifyPortMapChanged.flush();
   }
 
   /**
